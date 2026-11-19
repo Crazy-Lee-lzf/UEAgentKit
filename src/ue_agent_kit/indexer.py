@@ -732,6 +732,14 @@ def _should_skip(existing: sqlite3.Row, canonical: dict[str, Any], canonical_sha
     if same_asset_revision and incoming_rank < existing_rank:
         return True, f"profile-downgrade:{existing['profile']}->{profile}"
 
+    # A registry-only catalogue (-RegistryOnly) carries no revision and no
+    # specialised details, so importing it over a row that already has a revision
+    # can only lose data: it would rewrite a logic row as asset-index, and it
+    # would blank the assetDetails a full rebuild just wrote for a same-profile
+    # row. Keep the detailed row and let a detailed export refresh it.
+    if not revision_value and str(existing["revision_value"]):
+        return True, "keep-revisioned-row-over-registry-only"
+
     return False, ""
 
 

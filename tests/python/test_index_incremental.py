@@ -402,5 +402,87 @@ class IndexUniqueConflictTests(unittest.TestCase):
         self.assertEqual((graph[0], node_rows, result.assets[0].nodes), (1, 1, 1))
 
 
+REGISTRY_ONLY_ASSET = "/Game/GameConfig/DT_Music.DT_Music"
+
+
+def _registry_only(asset: dict[str, Any]) -> dict[str, Any]:
+    """Downgrade a canonical to what an -RegistryOnly export writes."""
+    downgraded = dict(asset)
+    downgraded["profile"] = "asset-index"
+    downgraded["revision"] = {
+        "strategy": "package-stat-v1",
+        "available": False,
+        "packageDirty": False,
+        "value": "",
+        "packageGuid": "",
+        "fileSize": 1234,
+        "modifiedUtc": "2026-11-01T00:00:00.000Z",
+        "contentSha256": "",
+    }
+    return downgraded
+
+
+class RegistryOnlyDowngradeTests(unittest.TestCase):
+    """A registry-only catalogue must not overwrite a detailed row.
+
+    `assets.asset_path` is UNIQUE, so the nightly registry-only pass and the
+    detailed Blueprint/GameConfig exports share one row per asset. Importing the
+    revision-less pass over a row that already has a revision rewrites the
+    profile and blanks assetDetails, which is pure data loss.
+    """
+
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory(prefix="ueak_registry_only_")
+        self.root = Path(self.temporary.name)
+        self.database_path = self.root / "index" / "index.sqlite3"
+
+    def tearDown(self) -> None:
+        self.temporary.cleanup()
+
+    def test_registry_only_import_keeps_the_revisioned_row(self) -> None:
+        detailed_root = self.root / "detailed"
+        registry_root = self.root / "registry"
+        write_export(detailed_root, [_asset(REGISTRY_ONLY_ASSET)])
+        write_export(registry_root, [_registry_only(_asset(REGISTRY_ONLY_ASSET))])
+        with open_database(self.database_path) as connection:
+            first = build_index(connection, detailed_root, self.database_path)
+            second = build_index(connection, registry_root, self.database_path)
+            row = connection.execute(
+                "SELECT profile, revision_value, canonical_sha256 FROM assets WHERE asset_path = ?",
+                (REGISTRY_ONLY_ASSET,),
+            ).fetchone()
+        self.assertEqual((first.added, second.skipped, second.updated, second.failed), (1, 1, 0, 0))
+        self.assertEqual(second.assets[0].reason, "keep-revisioned-row-over-registry-only")
+        self.assertEqual(row["profile"], "logic")
+        self.assertEqual(row["revision_value"], "sha256:" + "a" * 64)
+
+    def test_registry_only_import_still_creates_an_unknown_asset(self) -> None:
+        registry_root = self.root / "registry"
+        write_export(registry_root, [_registry_only(_asset(REGISTRY_ONLY_ASSET))])
+        with open_database(self.database_path) as connection:
+            result = build_index(connection, registry_root, self.database_path)
+            row = connection.execute(
+                "SELECT profile, revision_value FROM assets WHERE asset_path = ?",
+                (REGISTRY_ONLY_ASSET,),
+            ).fetchone()
+        self.assertEqual((result.added, result.skipped, result.failed), (1, 0, 0))
+        self.assertEqual((row["profile"], row["revision_value"]), ("asset-index", ""))
+
+    def test_force_still_overrides_the_registry_only_guard(self) -> None:
+        detailed_root = self.root / "detailed"
+        registry_root = self.root / "registry"
+        write_export(detailed_root, [_asset(REGISTRY_ONLY_ASSET)])
+        write_export(registry_root, [_registry_only(_asset(REGISTRY_ONLY_ASSET))])
+        with open_database(self.database_path) as connection:
+            build_index(connection, detailed_root, self.database_path)
+            forced = build_index(connection, registry_root, self.database_path, force=True)
+            row = connection.execute(
+                "SELECT profile FROM assets WHERE asset_path = ?",
+                (REGISTRY_ONLY_ASSET,),
+            ).fetchone()
+        self.assertEqual((forced.updated, forced.skipped, forced.failed), (1, 0, 0))
+        self.assertEqual(row["profile"], "asset-index")
+
+
 if __name__ == "__main__":
     unittest.main()
