@@ -2,7 +2,8 @@ param(
     [string]$EngineRoot = "",
     [string]$ProjectPath = "",
     [string]$Output = "",
-    [switch]$CompactJson
+    [switch]$CompactJson,
+    [string]$McpPort = "auto"
 )
 
 $ErrorActionPreference = "Stop"
@@ -41,6 +42,7 @@ if ($CompactJson)
 {
     $Arguments += "-CompactJson"
 }
+$Arguments += @(Get-UeakCommandletPortArgument -McpPort $McpPort)
 
 Write-Host "Running ReflectionExport..."
 Write-Host "Engine  : $EngineRoot"

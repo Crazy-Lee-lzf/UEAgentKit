@@ -13,7 +13,8 @@ param(
     [string]$ValidationReport = "",
     [string]$BackupDir = "",
     [string]$Manifest = "",
-    [string]$TestFailureInjection = ""
+    [string]$TestFailureInjection = "",
+    [string]$McpPort = "auto"
 )
 
 $ErrorActionPreference = "Stop"
@@ -168,6 +169,7 @@ if (![string]::IsNullOrWhiteSpace($TestFailureInjection))
 {
     $Arguments += "-TestFailureInjection=$TestFailureInjection"
 }
+$Arguments += @(Get-UeakCommandletPortArgument -McpPort $McpPort)
 
 Write-Host "Running $Commandlet..."
 Write-Host "Engine    : $EngineRoot"

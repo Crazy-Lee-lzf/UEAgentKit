@@ -379,6 +379,19 @@ scripts\RunPatch.cmd ^
 
 成功 Commit 会生成外部备份与 Backup Manifest。完整格式见 [`../spec/BACKUP_AND_ROLLBACK.md`](../spec/BACKUP_AND_ROLLBACK.md)。
 
+**编辑器开着也能跑。** 每次落盘都会新起一个 `UnrealEditor-Cmd`，而它会重新加载工程的全部模块；如果工程里有插件占用固定端口（例如 UELLMToolkit 固定监听 `127.0.0.1:3000`），子进程就会 `HttpListener unable to bind` 然后 exit 1——补丁其实是成功的，但调用方只看到通用失败。四个命令件脚本（`RunPatch` / `RunAssetCatalog` / `RunExport` / `RunReflectionExport`）现在默认给子进程一个自己挑的空闲回环端口：
+
+```bat
+:: 默认 auto：自动挑一个空闲端口，编辑器可以继续保持打开
+scripts\RunPatch.cmd ... -Mode DryRun
+:: 需要固定端口（例如防火墙/日志对齐）
+scripts\RunPatch.cmd ... -McpPort 34567
+:: 明确不传（依赖工程自身默认行为）
+scripts\RunPatch.cmd ... -McpPort off
+```
+
+端口只是透传给命令件；工程没有该插件时它被 UE 当作无关参数忽略，行为与以前一致。
+
 ## 12. Rollback
 
 默认先 Dry Run：

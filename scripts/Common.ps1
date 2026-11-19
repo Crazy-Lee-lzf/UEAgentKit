@@ -7,6 +7,62 @@ function Get-UeakToolRoot
     return $script:UeakToolRoot
 }
 
+function Get-UeakFreeTcpPort
+{
+    # Ask the OS for an unused loopback port.  A small window remains between this
+    # call and the child process binding it; the failure mode in that window is the
+    # one we already have today, so no retry loop is warranted.
+    $Listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+    $Listener.Start()
+    try
+    {
+        return [int]$Listener.LocalEndpoint.Port
+    }
+    finally
+    {
+        $Listener.Stop()
+    }
+}
+
+function Get-UeakCommandletPortArgument
+{
+    [CmdletBinding()]
+    param(
+        [string]$McpPort = "auto"
+    )
+
+    # Every UnrealEditor-Cmd child re-runs the whole project module set, including
+    # any plugin that opens a fixed local HTTP/MCP port.  With the interactive
+    # Editor already owning that port the commandlet cannot bind, exits 1, and the
+    # caller sees a generic failure even though the patch itself was fine.
+    # `-MCPPort` is read by UELLMToolkit (UnrealClaudeModule.cpp) and ignored by
+    # projects that do not have it, so handing the child its own loopback port keeps
+    # the write chain usable while the Editor stays open.  "auto" picks a free port,
+    # "off" passes nothing, and an explicit number pins it.
+    $Value = "$McpPort".Trim()
+    if ([string]::IsNullOrWhiteSpace($Value))
+    {
+        $Value = "auto"
+    }
+    if ($Value -in @("off", "none", "disable"))
+    {
+        return @()
+    }
+
+    $Port = 0
+    if ($Value -eq "auto")
+    {
+        $Port = Get-UeakFreeTcpPort
+    }
+    elseif (-not [int]::TryParse($Value, [ref]$Port) -or $Port -lt 1 -or $Port -gt 65535)
+    {
+        throw "McpPort must be 'auto', 'off', or a TCP port between 1 and 65535 (got '$McpPort')."
+    }
+
+    Write-Host "Commandlet MCP port: $Port"
+    return @("-MCPPort=$Port")
+}
+
 function Assert-UeakPath
 {
     param(

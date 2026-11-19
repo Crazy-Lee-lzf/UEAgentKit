@@ -15,7 +15,8 @@ param(
     [switch]$NoNodeProperties,
     [switch]$IncludeUnchangedDefaults,
     [ValidateRange(0, [int]::MaxValue)][int]$Offset = 0,
-    [ValidateRange(0, [int]::MaxValue)][int]$Limit = 0
+    [ValidateRange(0, [int]::MaxValue)][int]$Limit = 0,
+    [string]$McpPort = "auto"
 )
 
 $ErrorActionPreference = "Stop"
@@ -104,6 +105,7 @@ if ($Limit -gt 0)
 {
     $Arguments += "-Limit=$Limit"
 }
+$Arguments += @(Get-UeakCommandletPortArgument -McpPort $McpPort)
 
 Write-Host "Running BlueprintContextExport..."
 Write-Host "Engine  : $EngineRoot"

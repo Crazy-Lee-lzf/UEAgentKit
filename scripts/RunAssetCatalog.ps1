@@ -9,7 +9,8 @@ param(
     [switch]$IncludeGenerated,
     [switch]$NoTags,
     [switch]$CompactJson,
-    [switch]$RegistryOnly
+    [switch]$RegistryOnly,
+    [string]$McpPort = "auto"
 )
 
 $ErrorActionPreference = "Stop"
@@ -86,6 +87,7 @@ if ($RegistryOnly)
 {
     $Arguments += "-RegistryOnly"
 }
+$Arguments += @(Get-UeakCommandletPortArgument -McpPort $McpPort)
 
 Write-Host "Running AssetCatalogExport..."
 Write-Host "Engine  : $EngineRoot"
