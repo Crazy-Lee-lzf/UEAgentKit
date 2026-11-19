@@ -417,3 +417,19 @@ Backups\
 ```
 
 其中 `.data` 和 `Backups` 可能包含你自己的项目索引、Memory 和恢复证据，删除前应确认不再需要。
+
+## 16. 文档指针目录
+
+设计文档不进 SQLite 索引（它们不属于资产、符号或反射数据）。要找"某个参数写在哪份文档里"，用 `docs` 子命令：它只返回**指针**（绝对路径、标题、少量命中标题），正文永远不进响应，需要内容就自己打开那个文件。
+
+```bat
+scripts\ue-agent.cmd docs build
+scripts\ue-agent.cmd docs search 蓝图导出分块
+scripts\ue-agent.cmd docs search 伤害 --asset /Game/Characters/BP_Player.BP_Player --limit 3
+```
+
+- 扫描范围默认是工具自身 `docs\`，加上各级祖先目录的 `Doc\`（递归）与散落文档目录（非递归）。`--root <dir>` 可重复指定，完全替换自动发现。
+- 支持 `.md` `.txt` `.xlsx` `.xlsm` `.docx` `.pptx`；表格取 sheet 名与表头字符串，Word/PPT 取段落。`.pdf` `.ppt` `.doc` `.xmind` 读不了，只计数并在 `unsupportedKindCounts` 里如实报告。
+- 缓存默认写到 `.data\doc_catalog.json`（`--cache` 覆盖）。缓存只是优化：删掉只是重新解析一遍，内容损坏会退化为全量扫描而不是报错；只有 `size` 与 `mtime` 都相同的文件才复用已解析结果。
+- `UEAK_DOC_ROOTS`（`;` 分隔的绝对路径）替换自动发现；`UEAK_DOC_CATALOG_DISABLE=1` 关闭该功能。
+- MCP 的 `ue_get_task_context` 会把命中结果作为可选的 `docPointers` 段返回，同样只有指针；未配置目录时该段不出现。

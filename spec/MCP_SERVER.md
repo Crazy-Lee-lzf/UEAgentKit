@@ -269,7 +269,9 @@ include_memory        默认 true
 max_output_tokens     默认 4096，范围 256–32768
 ```
 
-返回结构按 `request / project / targetAssets / relevantAssets / memory / activeWork / liveEditor / revisionState / changeSet / correlation / risks / nextExpansions / degradedSources / outputBudget` 组织。每个事实带 `source`；Revision 状态来自 SQLite / Revision Export / 磁盘 Package 三方 SHA-256 比较；Memory 摘要复用有界 `ue_memory(action="get_context")`；Live Editor 摘要复用 Bridge 的 `editor.getEditorContext`；Change Set 复用 journal 状态机。
+返回结构按 `request / project / targetAssets / relevantAssets / memory / activeWork / liveEditor / revisionState / changeSet / correlation / risks / nextExpansions / degradedSources / outputBudget` 组织，另可带 `docPointers`。每个事实带 `source`；Revision 状态来自 SQLite / Revision Export / 磁盘 Package 三方 SHA-256 比较；Memory 摘要复用有界 `ue_memory(action="get_context")`；Live Editor 摘要复用 Bridge 的 `editor.getEditorContext`；Change Set 复用 journal 状态机。
+
+- `docPointers` 是可选的文档指针段：只列出 `path / root / relativePath / title / kind / score / matchedTerms / matchedHeadings / sizeBytes / modifiedUtc`，**不含正文**，也不写入索引库。设计文档刻意不进 SQLite 索引（它们不属于资产、符号或反射数据），该段让 Agent 能定位到文件而不必先读全库 Markdown；拿到 `path` 后自行打开文件。未配置目录时（`UEAK_DOC_CATALOG_DISABLE` 生效、或自动发现不到任何根）整个键不出现，响应形状与旧版本一致。配置了但取不到结果时该段以 `included=false` + `reason` 返回（`doc-catalog-no-roots` / `doc-catalog-empty` / `doc-catalog-unavailable:<ExceptionType>` / `doc-catalog-failed`），并进入 `degradedSources`。指针默认最多 5 条；超预算时该段最后才被裁剪（先减条数并标 `truncated`，再整体标 `doc-pointers-omitted-by-budget`）。
 
 - `risks` 只包含确定性事实：`target-dirty-in-editor`、`asset-stale`、`asset-revision-unavailable`、`target-not-indexed`、`memory-stale-records`、`memory-conflicted-records`、`change-set-not-found`、`change-set-terminal`、`work-item-not-found`、`relevant-assets-search-failed` 等；不包含模型推断，禁止把猜测混成事实。
 - 某一来源不可用时只降级对应 section（例如 Offline 模式 `revisionState.available=false, reason=revision-export-not-configured`，Live Editor 未启用时 `liveEditor.reason=live-editor-disabled`），不会让整个请求失败；降级明细在 `degradedSources` 中显式列出。

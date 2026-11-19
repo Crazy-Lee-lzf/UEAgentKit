@@ -14,7 +14,7 @@ from .backups import (
     verify_rollback_export,
 )
 from .code_index import DEFAULT_SOURCE_ROOTS, build_code_index
-from .config import DEFAULT_DATABASE, DEFAULT_MEMORY_DATABASE
+from .config import DEFAULT_DATABASE, DEFAULT_MEMORY_DATABASE, TOOL_ROOT
 from .database import (
     assert_fts5_available,
     assert_index_schema_current,
@@ -22,6 +22,14 @@ from .database import (
     open_database,
     quiesce_database,
     rebuild_index_atomically,
+)
+from .doc_catalog import (
+    DOC_CATALOG_CACHE_NAME,
+    MAX_DOC_POINTERS,
+    DocCatalog,
+    DocCatalogConfig,
+    DocRoot,
+    default_doc_catalog_config,
 )
 from .fixtures import validate_fixture_plan, verify_fixture_export
 from .indexer import build_index, read_changed_path_attestation
@@ -124,6 +132,25 @@ def _add_memory_arguments(parser: argparse.ArgumentParser) -> None:
 def _add_pagination_arguments(parser: argparse.ArgumentParser, *, default_limit: int) -> None:
     parser.add_argument("--limit", type=int, default=default_limit)
     parser.add_argument("--offset", type=int, default=0)
+
+
+def _add_docs_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--root",
+        action="append",
+        dest="roots",
+        type=Path,
+        help=(
+            "Document root to scan; repeat for several. Defaults to the discovered "
+            "roots (the tool's docs/ tree plus ancestor Doc/* directories)."
+        ),
+    )
+    parser.add_argument(
+        "--cache",
+        type=Path,
+        default=None,
+        help=f"Pointer cache JSON path. Default: {DEFAULT_DATABASE.parent / DOC_CATALOG_CACHE_NAME}",
+    )
 
 
 def _serialize_json(value: Any, *, compact: bool) -> str:
@@ -265,6 +292,27 @@ def build_parser() -> argparse.ArgumentParser:
     asset_parser.add_argument("--reference-limit", type=int, default=500)
     asset_parser.add_argument("--node-limit", type=int, default=200)
     asset_parser.add_argument("--include-details", action="store_true")
+
+    docs_parser = subparsers.add_parser(
+        "docs",
+        help="Inspect the document pointer catalog (documents are not indexed).",
+    )
+    docs_subparsers = docs_parser.add_subparsers(dest="docs_command", required=True)
+
+    docs_build = docs_subparsers.add_parser(
+        "build",
+        help="Scan the configured document roots and refresh the pointer cache.",
+    )
+    _add_docs_arguments(docs_build)
+
+    docs_search = docs_subparsers.add_parser(
+        "search",
+        help="Return document pointers matching a query without reading their content.",
+    )
+    _add_docs_arguments(docs_search)
+    docs_search.add_argument("query")
+    docs_search.add_argument("--asset", action="append", dest="asset_paths")
+    docs_search.add_argument("--limit", type=int, default=MAX_DOC_POINTERS)
 
     memory_parser = subparsers.add_parser(
         "memory",
@@ -651,7 +699,56 @@ def _ensure_distill_embeddings(memory_service: ProjectMemoryService, *, produced
         return {"enabled": True, "error": "vector-backfill-failed"}
 
 
+def _docs_catalog(args: argparse.Namespace) -> DocCatalog:
+    """Build the document pointer catalog for one CLI invocation.
+
+    Documents are intentionally outside the SQLite index: this catalog only ever
+    stores paths, titles, headings and file metadata, and never opens the index
+    database.
+    """
+    cache_path = args.cache or (DEFAULT_DATABASE.parent / DOC_CATALOG_CACHE_NAME)
+    explicit = tuple(Path(root) for root in (args.roots or ()))
+    if explicit:
+        roots = tuple(
+            DocRoot(label=f"cli[{index}]", path=root, recursive=root.is_dir())
+            for index, root in enumerate(explicit)
+        )
+    else:
+        roots = default_doc_catalog_config(tool_root=TOOL_ROOT).roots
+    return DocCatalog(DocCatalogConfig(roots=roots, cache_path=cache_path))
+
+
 def run(args: argparse.Namespace) -> tuple[Any, int]:
+    if args.command == "docs":
+        catalog = _docs_catalog(args)
+        manifest = catalog.manifest(force=True)
+        if args.docs_command == "build":
+            return {
+                "roots": [
+                    {"label": root.label, "path": str(root.path), "recursive": root.recursive}
+                    for root in catalog.config.roots
+                ],
+                "cachePath": str(catalog.config.cache_path) if catalog.config.cache_path else "",
+                "fileCount": manifest["fileCount"],
+                "truncatedScan": manifest["truncatedScan"],
+                "files": [
+                    {"path": record["path"], "root": record["root"], "title": record["title"]}
+                    for record in manifest["files"]
+                ],
+            }, 0
+        pointers, terms = catalog.search(
+            args.query,
+            asset_paths=args.asset_paths or (),
+            limit=args.limit,
+        )
+        return {
+            "query": args.query,
+            "queryTerms": list(terms),
+            "fileCount": manifest["fileCount"],
+            "pointerCount": len(pointers),
+            "pointers": pointers,
+        }, 0
+
     if args.command == "knowledge-view":
         summary = serve_knowledge_view(
             KnowledgeViewConfig(

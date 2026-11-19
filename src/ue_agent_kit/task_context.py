@@ -194,12 +194,14 @@ class TaskContextService:
         live_editor_service: Any | None = None,
         workflow_service: Any | None = None,
         freshness_tracker: Any | None = None,
+        doc_catalog: Any | None = None,
     ) -> None:
         self.index_service = index_service
         self.memory_service = memory_service
         self.live_editor_service = live_editor_service
         self.workflow_service = workflow_service
         self.freshness = freshness_tracker
+        self.doc_catalog = doc_catalog
 
     def get_task_context(
         self,
@@ -258,6 +260,9 @@ class TaskContextService:
             excluded_paths=set(normalized_assets),
         )
         response["relevantAssets"] = relevant_assets
+        doc_section = self._build_doc_pointers(normalized_query, normalized_assets)
+        if doc_section is not None:
+            response["docPointers"] = doc_section
         memory_section, active_work_section = self._build_memory_and_work(
             normalized_query,
             normalized_assets,
@@ -515,6 +520,26 @@ class TaskContextService:
         for candidate in ordered:
             candidate.pop("firstTermIndex", None)
         return ordered[:MAX_TASK_CONTEXT_CANDIDATES], failures
+
+    def _build_doc_pointers(
+        self,
+        query: str,
+        asset_paths: Sequence[str],
+    ) -> dict[str, Any] | None:
+        """Return the document pointer section, or ``None`` when not configured.
+
+        Documents are deliberately not part of the SQLite index, so this section
+        only points at file paths and the headings that matched; it never inlines
+        document content. The key is omitted entirely when no catalog is
+        configured, which keeps the response shape unchanged for callers that do
+        not use document pointers.
+        """
+        if self.doc_catalog is None:
+            return None
+        try:
+            return self.doc_catalog.section(query, asset_paths=asset_paths)
+        except (OSError, ValueError, RuntimeError, TypeError):
+            return {"included": False, "reason": "doc-catalog-failed"}
 
     def _build_revision_state(self, asset_paths: Sequence[str]) -> dict[str, Any]:
         if self.freshness is None:
@@ -1636,6 +1661,9 @@ class TaskContextService:
         change_set = response.get("changeSet", {})
         if change_set.get("requested") and not change_set.get("found"):
             entries.append({"section": "changeSet", "reason": change_set.get("reason", "")})
+        docs = response.get("docPointers")
+        if isinstance(docs, dict) and not docs.get("included"):
+            entries.append({"section": "docPointers", "reason": docs.get("reason", "")})
         return entries
 
     @staticmethod
@@ -1819,6 +1847,25 @@ class TaskContextService:
         if "requestedWorkItem" in active:
             active.pop("requestedWorkItem")
             return self._record_reason(reasons, "requested-work-item")
+        # Document pointers go last: the section is only a few short pointers, but
+        # dropping it removes the only route to the design documents, whereas the
+        # sections above it lose cosmetic detail. Shrink before dropping.
+        docs = response.get("docPointers")
+        if isinstance(docs, dict):
+            doc_pointers = docs.get("pointers")
+            if isinstance(doc_pointers, list) and doc_pointers:
+                doc_pointers.pop()
+                docs["pointerCount"] = len(doc_pointers)
+                docs["truncated"] = True
+                return self._record_reason(reasons, "doc-pointers")
+            if docs.get("included"):
+                docs["pointers"] = []
+                docs["queryTerms"] = []
+                docs["pointerCount"] = 0
+                docs["truncated"] = True
+                docs["reason"] = "doc-pointers-omitted-by-budget"
+                docs["included"] = False
+                return self._record_reason(reasons, "doc-pointers-section")
         return False
 
     def _finalize_budget(self, response: dict[str, Any], max_output_tokens: int) -> None:

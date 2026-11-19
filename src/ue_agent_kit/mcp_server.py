@@ -35,7 +35,12 @@ from .agent_workflow import (
 )
 from .workflow_common import subprocess_workflow_enabled_for_project
 from .change_sets import register_change_set_tools
-from .config import DEFAULT_DATABASE, DEFAULT_MEMORY_DATABASE, resolve_project_policy
+from .config import (
+    DEFAULT_DATABASE,
+    DEFAULT_MEMORY_DATABASE,
+    resolve_project_policy,
+)
+from .doc_catalog import build_default_doc_catalog
 from .editor_bridge import (
     LiveEditorBridgeConfig,
     LiveEditorBridgeService,
@@ -2140,6 +2145,10 @@ def create_mcp_server(
             live_editor_service=live_editor_service,
             workflow_service=workflow_service,
             freshness_tracker=(getattr(workflow_service, "freshness", None) if workflow_service is not None else None),
+            doc_catalog=build_default_doc_catalog(
+                tool_root=TOOL_ROOT,
+                cache_directory=database_path.parent,
+            ),
         ),
         read_annotations=read_annotations,
         error_response=_error_response,

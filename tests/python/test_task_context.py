@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import importlib.util
+import json
 import sys
 import tempfile
 import unittest
@@ -23,6 +24,7 @@ from ue_agent_kit.agent_api import IndexQueryService  # noqa: E402
 from ue_agent_kit.agent_workflow import WorkflowError  # noqa: E402
 from ue_agent_kit.code_index import build_code_index  # noqa: E402
 from ue_agent_kit.database import open_database  # noqa: E402
+from ue_agent_kit.doc_catalog import DocCatalog, DocCatalogConfig, DocRoot  # noqa: E402
 from ue_agent_kit.editor_bridge import LiveEditorError  # noqa: E402
 from ue_agent_kit.freshness import IndexFreshnessTracker  # noqa: E402
 from ue_agent_kit.indexer import build_index  # noqa: E402
@@ -275,6 +277,36 @@ class TaskContextTests(unittest.TestCase):
         section = context["correlation"]
         links = section.get("links", [])
         return [link for link in links if link.get("kind") == kind]
+
+    def test_t1b_document_pointers_only_appear_with_a_catalog(self) -> None:
+        without_catalog = self.make_service(memory_service=None).get_task_context(
+            query="检查 BP_TestActor 的伤害",
+            asset_paths=[ASSET_A],
+        )
+        self.assertNotIn("docPointers", without_catalog)
+
+        docs = Path(self.temporary.name) / "design"
+        docs.mkdir(exist_ok=True)
+        (docs / "damage.md").write_text(
+            "# 伤害设计\n\n## BP_TestActor 伤害结算\n\n正文不应进入指针。\n",
+            encoding="utf-8",
+        )
+        catalog = DocCatalog(DocCatalogConfig(roots=(DocRoot("design", docs, True),)))
+        context = self.make_service(memory_service=None, doc_catalog=catalog).get_task_context(
+            query="检查 BP_TestActor 的伤害",
+            asset_paths=[ASSET_A],
+        )
+
+        section = context["docPointers"]
+        self.assertTrue(section["included"])
+        self.assertEqual(section["source"], "document-pointer-catalog")
+        self.assertEqual(section["roots"], ["design"])
+        self.assertEqual(section["pointerCount"], 1)
+        self.assertIn("bp_testactor", section["queryTerms"])
+        pointer = section["pointers"][0]
+        self.assertEqual(pointer["relativePath"], "damage.md")
+        self.assertEqual(pointer["matchedHeadings"], ["BP_TestActor 伤害结算"])
+        self.assertNotIn("正文不应进入指针", json.dumps(section, ensure_ascii=False))
 
     def test_t1_single_explicit_asset_with_memory_and_live_disabled(self) -> None:
         service = self.make_service(memory_service=None)
