@@ -124,6 +124,22 @@ scripts\RunExport.cmd ^
   -Format both
 ```
 
+### 分块导出与只看注册表
+
+整棵树一次性导出在真实项目里代价很高：夜间增量会把几千个 Blueprint 重复导出多遍，全量目录又会把 8 万个资产全部加载并算一遍内容哈希。两个参数分别解决这两件事。
+
+按块导出 Blueprint（命令件先按 Object Path 排序再切片，所以相邻块不会重叠也不会漏）：
+
+```bat
+scripts\RunExport.cmd -ProjectPath "<PROJECT>.uproject" -Root "/Game" -Offset 0 -Limit 600 -Output "Output\Chunk0"
+scripts\RunExport.cmd -ProjectPath "<PROJECT>.uproject" -Root "/Game" -Offset 600 -Limit 600 -Output "Output\Chunk1"
+```
+
+- `-Offset` / `-Limit` 默认都是 0，表示不限制；不带这两个参数时输出与以前逐字节一致。切片后为空沿用既有的 `No Blueprint assets found.` 退出码 2。
+- 只导出资产目录、不加载资产：`scripts\RunAssetCatalog.cmd -Root "/Game" -RegistryOnly -Output "Output\AssetCatalog"`。此时 `revision.strategy` 变成 `package-stat-v1`（只有文件大小与 mtime，没有内容哈希），`assetReaderStatus` 是 `not-handled`，`assetDetails` 为空；`assetRegistry` 段与 `dependencies` 与默认导出完全一致。
+
+> 注意：registry-only 输出不带 revision，**不能覆盖已有详细行**。索引侧已按此规则处理（入站 revision 为空且库中行有 revision 时跳过，理由为 `keep-revisioned-row-over-registry-only`）；如果要让某批资产改用详细数据，用详细导出而不是再加 `--force`。另外全量目录导出不要带 `-IncludeBlueprints`，否则蓝图行会先被目录覆盖、再被分块导出覆盖一次。
+
 **查看当前索引更新时间：** 两个导出脚本现在都会在结束时输出索引数据库路径、项目标识、最近索引构建时间（last_indexed_at_utc）和最近资产记录更新时间（MAX(assets.indexed_at_utc)）。如果 MCP 使用了自定义数据库，导出时必须传入相同的 -Database：
 
     scripts\RunExport.cmd -ProjectPath "<PROJECT>.uproject" -Asset "/Game/BP_Player" -Database "<INDEX>.sqlite3"
@@ -169,6 +185,12 @@ scripts\ue-agent.cmd search assets --class StaticMesh
 scripts\ue-agent.cmd search symbols MaxWalkSpeed
 scripts\ue-agent.cmd references --target-asset /Game/Characters/BP_Player.BP_Player
 ```
+
+### 写命令结束后的库收尾
+
+`index build` / `index code` / `index reflection` 结束时会自动把库收敛回单文件状态：checkpoint WAL、`journal_mode=delete`、删掉残留的 `-wal` / `-shm` / `-journal`，并把结果写进命令 JSON 的 `quiesce` 段（`journalMode`、`checkpointed`、`sidecarsRemoved`）。
+
+因为读端（MCP 的 `ue_get_*`）拒绝任何还带 sidecar 的库，写命令不做这一步的话，下一次读会直接报 `index-not-quiescent`。收尾失败不会改变索引命令自己的退出码，但会在 `quiesce.error` 里给出原因（`database-not-found` / `quiesce-failed` / `sidecar-removal-failed`），按它处理即可。
 
 ## 7. 验证导出
 
