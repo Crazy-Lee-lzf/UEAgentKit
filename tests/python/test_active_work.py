@@ -16,9 +16,13 @@ from ue_agent_kit.active_work import (  # noqa: E402
     WorkStatus,
     add_work_todo,
     block_work_item,
+    cancel_work_item,
     complete_work_item,
+    complete_work_todo,
     create_work_item,
+    get_work_item,
     list_work_items,
+    reopen_work_todo,
     resume_work_item,
     set_work_links,
     set_work_next_action,
@@ -229,6 +233,134 @@ class ActiveWorkTests(unittest.TestCase):
                 query="Combat",
             )
             self.assertEqual([item.work_item_id for item in filtered], [expected.work_item_id])
+
+
+class ActiveWorkTodoCompletionTests(unittest.TestCase):
+    """`completed_at_utc` has existed on TODOs since v3 but nothing wrote it."""
+
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory(prefix="ueak_active_work_todo_")
+        self.database_path = Path(self.temporary.name) / "memory.sqlite3"
+
+    def tearDown(self) -> None:
+        self.temporary.cleanup()
+
+    def _work_with_todo(self, connection, *, title: str = "勾选 TODO") -> tuple[str, str]:
+        work = create_work_item(
+            connection,
+            WorkItemDraft(
+                project_key=PROJECT,
+                title=title,
+                description="检查战斗伤害。",
+                next_action="运行测试。",
+                status=WorkStatus.IN_PROGRESS,
+            ),
+        )
+        work = add_work_todo(
+            connection,
+            project_key=PROJECT,
+            work_item_id=work.work_item_id,
+            text="跑一遍 P0Pie",
+        )
+        return work.work_item_id, work.todos[0].todo_id
+
+    def test_complete_and_reopen_todo_round_trip_are_idempotent(self) -> None:
+        with open_project_memory_database(self.database_path) as connection:
+            work_item_id, todo_id = self._work_with_todo(connection)
+            work = complete_work_todo(
+                connection,
+                project_key=PROJECT,
+                work_item_id=work_item_id,
+                todo_id=todo_id,
+            )
+            completed_at = work.todos[0].completed_at_utc
+            self.assertTrue(completed_at)
+
+            repeated = complete_work_todo(
+                connection,
+                project_key=PROJECT,
+                work_item_id=work_item_id,
+                todo_id=todo_id,
+            )
+            self.assertEqual(repeated.todos[0].completed_at_utc, completed_at)
+
+            reopened = reopen_work_todo(
+                connection,
+                project_key=PROJECT,
+                work_item_id=work_item_id,
+                todo_id=todo_id,
+            )
+            self.assertEqual(reopened.todos[0].completed_at_utc, "")
+            twice = reopen_work_todo(
+                connection,
+                project_key=PROJECT,
+                work_item_id=work_item_id,
+                todo_id=todo_id,
+            )
+            self.assertEqual(twice.todos[0].completed_at_utc, "")
+
+    def test_complete_todo_rejects_malformed_unknown_and_foreign_ids(self) -> None:
+        with open_project_memory_database(self.database_path) as connection:
+            work_item_id, todo_id = self._work_with_todo(connection)
+            with self.assertRaisesRegex(ValueError, "todo_id must match"):
+                complete_work_todo(
+                    connection,
+                    project_key=PROJECT,
+                    work_item_id=work_item_id,
+                    todo_id="not-a-todo-id",
+                )
+            with self.assertRaisesRegex(KeyError, "TODO not found"):
+                complete_work_todo(
+                    connection,
+                    project_key=PROJECT,
+                    work_item_id=work_item_id,
+                    todo_id="todo_" + "0" * 32,
+                )
+
+            foreign_work_item_id, foreign_todo_id = self._work_with_todo(connection, title="另一件事")
+            with self.assertRaisesRegex(ValueError, "belongs to another Active Work"):
+                complete_work_todo(
+                    connection,
+                    project_key=PROJECT,
+                    work_item_id=work_item_id,
+                    todo_id=foreign_todo_id,
+                )
+            untouched = get_work_item(
+                connection,
+                work_item_id=foreign_work_item_id,
+                project_key=PROJECT,
+            )
+            self.assertEqual(untouched.todos[0].completed_at_utc, "")
+            self.assertTrue(todo_id)
+
+    def test_complete_todo_is_allowed_after_done_but_not_after_cancelled(self) -> None:
+        with open_project_memory_database(self.database_path) as connection:
+            work_item_id, todo_id = self._work_with_todo(connection)
+            complete_work_item(connection, project_key=PROJECT, work_item_id=work_item_id)
+            done_work = complete_work_todo(
+                connection,
+                project_key=PROJECT,
+                work_item_id=work_item_id,
+                todo_id=todo_id,
+            )
+            self.assertTrue(done_work.todos[0].completed_at_utc)
+
+            cancelled_work_item_id, cancelled_todo_id = self._work_with_todo(
+                connection,
+                title="取消的事",
+            )
+            cancel_work_item(
+                connection,
+                project_key=PROJECT,
+                work_item_id=cancelled_work_item_id,
+            )
+            with self.assertRaisesRegex(ValueError, "cancelled"):
+                complete_work_todo(
+                    connection,
+                    project_key=PROJECT,
+                    work_item_id=cancelled_work_item_id,
+                    todo_id=cancelled_todo_id,
+                )
 
 
 if __name__ == "__main__":

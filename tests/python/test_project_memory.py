@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sqlite3
 import sys
 import tempfile
@@ -29,12 +30,14 @@ from ue_agent_kit.project_memory import (  # noqa: E402
     MemoryStatus,
     _content_sha256,
     _evidence_sha256,
+    confirm_memory_record,
     create_memory_record,
     get_memory_record,
     invalidate_memory_revisions,
     list_memory_records,
     mark_memory_record_superseded,
     open_project_memory_database,
+    update_memory_record,
 )
 
 
@@ -633,6 +636,98 @@ class ProjectMemoryTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             with open_project_memory_database(path, readonly=True):
                 pass
+
+    def _events(self, connection, record_id: str) -> list[tuple[str, str, dict]]:
+        rows = connection.execute(
+            """
+            SELECT from_status, to_status, details_json
+            FROM memory_status_events
+            WHERE record_id = ?
+            ORDER BY event_id
+            """,
+            (record_id,),
+        ).fetchall()
+        return [(str(row[0]), str(row[1]), json.loads(str(row[2]))) for row in rows]
+
+    def test_confirm_record_restores_valid_after_an_edit(self) -> None:
+        with open_project_memory_database(self.database_path) as connection:
+            record = create_memory_record(connection, self.draft())
+            self.assertEqual(record.status, MemoryStatus.VALID)
+
+            updated = update_memory_record(
+                connection,
+                record_id=record.record_id,
+                body="玩家默认生命值为 120。",
+                reason="corrected-after-playtest",
+            )
+
+            self.assertEqual(updated.status, MemoryStatus.UNVERIFIED)
+            self.assertEqual(updated.body, "玩家默认生命值为 120。")
+            self.assertNotEqual(updated.content_sha256, record.content_sha256)
+            self.assertNotEqual(updated.evidence_sha256, record.evidence_sha256)
+            self.assertEqual(
+                [(from_status, to_status) for from_status, to_status, _ in self._events(connection, record.record_id)],
+                [("", "valid"), ("valid", "unverified")],
+            )
+            self.assertEqual(self._events(connection, record.record_id)[-1][2]["previousStatus"], "valid")
+            self.assertEqual(self._events(connection, record.record_id)[-1][2]["changedFields"], ["body"])
+
+            confirmed = confirm_memory_record(connection, record_id=record.record_id)
+
+            self.assertEqual(confirmed.status, MemoryStatus.VALID)
+            self.assertEqual(confirmed.body, updated.body)
+            self.assertEqual(
+                [to_status for _, to_status, _ in self._events(connection, record.record_id)],
+                ["valid", "unverified", "valid"],
+            )
+
+    def test_update_record_clears_details_and_requires_a_real_change(self) -> None:
+        with open_project_memory_database(self.database_path) as connection:
+            record = create_memory_record(connection, self.draft())
+            with self.assertRaisesRegex(ValueError, "at least one changed field"):
+                update_memory_record(connection, record_id=record.record_id, title=record.title)
+            cleared = update_memory_record(connection, record_id=record.record_id, details={})
+            self.assertEqual(cleared.details, {})
+            self.assertEqual(cleared.status, MemoryStatus.UNVERIFIED)
+
+    def test_update_record_rejects_a_superseded_record(self) -> None:
+        with open_project_memory_database(self.database_path) as connection:
+            original = create_memory_record(connection, self.draft(body="玩家默认生命值为 100。"))
+            replacement = create_memory_record(
+                connection,
+                self.draft(body="玩家默认生命值为 150。"),
+            )
+            mark_memory_record_superseded(
+                connection,
+                record_id=original.record_id,
+                replacement_record_id=replacement.record_id,
+                reason="replaced",
+            )
+            with self.assertRaisesRegex(ValueError, "superseded"):
+                update_memory_record(connection, record_id=original.record_id, body="玩家默认生命值为 130。")
+
+    def test_confirm_record_is_idempotent_and_rejects_stale(self) -> None:
+        with open_project_memory_database(self.database_path) as connection:
+            record = create_memory_record(
+                connection,
+                self.draft(
+                    source_kind=MemorySourceKind.TOOL_OBSERVED,
+                    revision_set=(MemoryRevision(ASSET, "sha256:a"),),
+                ),
+            )
+            self.assertEqual(record.status, MemoryStatus.VALID)
+            self.assertEqual(confirm_memory_record(connection, record_id=record.record_id).status, MemoryStatus.VALID)
+            self.assertEqual(len(self._events(connection, record.record_id)), 1)
+
+            invalidate_memory_revisions(
+                connection,
+                project_key=PROJECT,
+                current_revisions={ASSET: "sha256:b"},
+            )
+            self.assertEqual(get_memory_record(connection, record.record_id).status, MemoryStatus.STALE)
+            with self.assertRaisesRegex(ValueError, "stale"):
+                confirm_memory_record(connection, record_id=record.record_id)
+            self.assertEqual(get_memory_record(connection, record.record_id).status, MemoryStatus.STALE)
 
 
 if __name__ == "__main__":

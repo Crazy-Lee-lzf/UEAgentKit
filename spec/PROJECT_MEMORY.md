@@ -127,12 +127,15 @@ unverified
 允许的转换：
 
 ```text
-valid       -> stale | conflicted | superseded
+valid       -> stale | conflicted | superseded | unverified
 unverified  -> valid | stale | conflicted | superseded
-conflicted  -> valid | stale | superseded
-stale       -> valid | superseded
+conflicted  -> valid | stale | superseded | unverified
+stale       -> valid | superseded | unverified
 superseded  -> terminal
 ```
+
+`* -> unverified` 只由就地修订（§22）产生：内容或证据被改写后，记录不再声称 `valid`。
+`unverified -> valid` 与 `conflicted -> valid` 由重新确认（§22）产生，不需要新建记录再 supersede。
 
 每次状态变化写入 `memory_status_events`，保留原状态、目标状态、原因、时间和结构化细节。
 
@@ -484,3 +487,37 @@ Scope 计划分为：
 ```
 
 共享层使用 PostgreSQL 或等价服务端数据库与 API；本地 SQLite 继续用于资产索引、缓存、个人和 Session 数据。禁止把一个可写 SQLite 文件放在 NAS 后由多人直接并发访问。共享节点更新使用 `nodeId + expectedRevision` 乐观并发，冲突时返回 `knowledge-conflict`，不允许静默 Last Write Wins。
+
+## 22. 就地修订与重新确认
+
+0.9.0 之前 `unverified -> valid` 与 `conflicted -> valid` 的迁移一直存在，但没有任何调用者：一条记录一旦因编辑或冲突被降级，就只能"新建 + supersede"才能恢复 `valid`，代价高且丢失原有关系。`active_work_todos.completed_at_utc` 自 v3 起就存在，但没有任何写入者，投影里的完成时间永远为空。
+
+两个入口补齐这些写入者，不改变 schema：
+
+```text
+ue_memory_write(action="update_record")      # payload: recordId + 任一可改字段 + reason
+ue_memory_write(action="confirm_record")     # payload: recordId + 可选 reason
+ue_memory_write(action="complete_todo")      # payload: workItemId + todoId
+ue_memory_write(action="reopen_todo")        # payload: workItemId + todoId
+```
+
+`update_record` 的约束：
+
+- 身份字段不可改：`recordType`、`subjectKey`、`sourceKind`。改身份等于新断言，必须走 `add_record` + `mark_superseded`。
+- 可改：`title`、`body`、`details`、`confidence`、`sourceRef`。省略表示保持不变，显式空值表示清空。
+- `superseded` 记录拒绝修改；至少一个字段真的发生变化，否则报错。
+- Content 摘要与 Evidence 摘要按新值重算，记录无条件转为 `unverified`，状态事件写入 `previousStatus` 与 `changedFields`。
+- 未暴露 `scopes` / `revisionSet` / `artifacts`：Revision Set 属于证据，改写证据应通过索引重新校验而不是手改。
+
+`confirm_record` 的约束：
+
+- 只允许 `unverified` 或 `conflicted` 转回 `valid`；`valid` 幂等返回且不写事件。
+- `stale` 拒绝：Revision 与索引已经矛盾，确认会掩盖问题，应先修 Revision Set 或重跑索引校验。
+- `superseded` 拒绝：已永久退休。
+
+`complete_todo` / `reopen_todo` 的约束：
+
+- 写或清 `active_work_todos.completed_at_utc`，同时刷新 `active_work_items.updated_at_utc`。
+- `todoId` 必须是 `todo_<32 位小写 hex>` 且属于指定 Work Item；未知 id 与"属于另一个 Work Item"是两种可区分的错误。
+- 幂等：已完成再完成不重写时间戳；未完成再重开直接返回。
+- `done` 状态的 Work Item 允许勾选（终态不等于冻结未完成的 TODO）；`cancelled` 拒绝（已放弃的工作没有进度可记）。

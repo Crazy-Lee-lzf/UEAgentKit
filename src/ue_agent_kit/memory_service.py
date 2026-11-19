@@ -12,9 +12,11 @@ from .active_work import (
     block_work_item,
     cancel_work_item,
     complete_work_item,
+    complete_work_todo,
     create_work_item,
     get_work_item,
     list_work_items,
+    reopen_work_todo,
     resume_work_item,
     set_work_links,
     set_work_next_action,
@@ -73,6 +75,7 @@ from .project_memory import (
     MemorySearchHit,
     MemoryStatus,
     RevisionInvalidationResult,
+    confirm_memory_record,
     create_memory_record,
     get_memory_record,
     invalidate_memory_revisions,
@@ -80,6 +83,7 @@ from .project_memory import (
     mark_memory_record_superseded,
     open_project_memory_database,
     search_memory_records_bounded,
+    update_memory_record,
 )
 
 
@@ -394,6 +398,35 @@ class ProjectMemoryService:
                 query_embedding_count=outcome.query_embedding_count,
             )
 
+    def update_record(
+        self,
+        *,
+        record_id: str,
+        title: str | None = None,
+        body: str | None = None,
+        details: dict[str, Any] | None = None,
+        confidence: float | None = None,
+        source_ref: str | None = None,
+        reason: str = "record-updated",
+    ) -> MemoryRecord:
+        with open_project_memory_database(self.database_path) as connection:
+            self._assert_fixed_project(get_memory_record(connection, record_id))
+            return update_memory_record(
+                connection,
+                record_id=record_id,
+                title=title,
+                body=body,
+                details=details,
+                confidence=confidence,
+                source_ref=source_ref,
+                reason=reason,
+            )
+
+    def confirm_record(self, *, record_id: str, reason: str = "re-asserted") -> MemoryRecord:
+        with open_project_memory_database(self.database_path) as connection:
+            self._assert_fixed_project(get_memory_record(connection, record_id))
+            return confirm_memory_record(connection, record_id=record_id, reason=reason)
+
     def mark_superseded(
         self,
         *,
@@ -550,6 +583,24 @@ class ProjectMemoryService:
                 project_key=self.project_key,
                 work_item_id=work_item_id,
                 text=text,
+            )
+
+    def complete_todo(self, *, work_item_id: str, todo_id: str) -> WorkItem:
+        with open_project_memory_database(self.database_path) as connection:
+            return complete_work_todo(
+                connection,
+                project_key=self.project_key,
+                work_item_id=work_item_id,
+                todo_id=todo_id,
+            )
+
+    def reopen_todo(self, *, work_item_id: str, todo_id: str) -> WorkItem:
+        with open_project_memory_database(self.database_path) as connection:
+            return reopen_work_todo(
+                connection,
+                project_key=self.project_key,
+                work_item_id=work_item_id,
+                todo_id=todo_id,
             )
 
     def set_next_action(self, *, work_item_id: str, next_action: str) -> WorkItem:

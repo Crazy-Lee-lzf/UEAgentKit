@@ -250,6 +250,8 @@ _ALLOWED_STATUS_TRANSITIONS = {
         MemoryStatus.STALE,
         MemoryStatus.CONFLICTED,
         MemoryStatus.SUPERSEDED,
+        # An in-place edit invalidates the evidence the record was verified on.
+        MemoryStatus.UNVERIFIED,
     },
     MemoryStatus.UNVERIFIED: {
         MemoryStatus.VALID,
@@ -261,10 +263,12 @@ _ALLOWED_STATUS_TRANSITIONS = {
         MemoryStatus.VALID,
         MemoryStatus.STALE,
         MemoryStatus.SUPERSEDED,
+        MemoryStatus.UNVERIFIED,
     },
     MemoryStatus.STALE: {
         MemoryStatus.VALID,
         MemoryStatus.SUPERSEDED,
+        MemoryStatus.UNVERIFIED,
     },
     MemoryStatus.SUPERSEDED: set(),
 }
@@ -1571,6 +1575,225 @@ def mark_memory_record_superseded(
             to_record_id=current.record_id,
             created_at_utc=timestamp,
             details={"reason": _require_text(reason, "reason")},
+        )
+    return get_memory_record(connection, current.record_id)
+
+
+def update_memory_record(
+    connection: sqlite3.Connection,
+    *,
+    record_id: str,
+    title: str | None = None,
+    body: str | None = None,
+    details: dict[str, Any] | None = None,
+    scopes: Sequence[MemoryScope] | None = None,
+    confidence: float | None = None,
+    source_ref: str | None = None,
+    revision_set: Sequence[MemoryRevision] | None = None,
+    artifacts: Sequence[MemoryArtifact] | None = None,
+    reason: str = "record-updated",
+    updated_at_utc: str = "",
+) -> MemoryRecord:
+    """Correct a record in place instead of supersede-and-recreate.
+
+    Identity fields (record_type, subject_key, source_kind) are deliberately not
+    parameters: changing one is a new assertion and belongs on
+    create_memory_record plus mark_memory_record_superseded. ``None`` keeps a
+    field, ``()`` / ``{}`` clears it. Any change downgrades the record to
+    ``unverified``: the stored evidence no longer supports the stored content, so
+    the record must not keep claiming validity.
+    """
+    current = get_memory_record(connection, _normalize_record_id(record_id))
+    if current.status == MemoryStatus.SUPERSEDED:
+        raise ValueError("A superseded Project Memory record cannot be updated.")
+
+    next_title = current.title if title is None else _require_text(title, "title")
+    next_body = current.body if body is None else _require_text(body, "body")
+    next_details = current.details if details is None else _normalize_details(details, "details")
+    next_scopes = current.scopes if scopes is None else _normalize_scopes(scopes)
+    next_revisions = current.revision_set if revision_set is None else _normalize_revisions(revision_set)
+    next_artifacts = current.artifacts if artifacts is None else _normalize_artifacts(artifacts)
+    if source_ref is None:
+        next_source_ref = current.source_ref
+    else:
+        if not isinstance(source_ref, str):
+            raise ValueError("source_ref must be a string.")
+        next_source_ref = source_ref.strip()
+    next_confidence = current.confidence if confidence is None else float(confidence)
+    if not math.isfinite(next_confidence) or next_confidence < 0.0 or next_confidence > 1.0:
+        raise ValueError("confidence must be a finite number between 0.0 and 1.0.")
+
+    changed: list[str] = []
+    if next_title != current.title:
+        changed.append("title")
+    if next_body != current.body:
+        changed.append("body")
+    if next_details != current.details:
+        changed.append("details")
+    if next_scopes != current.scopes:
+        changed.append("scopes")
+    if next_revisions != current.revision_set:
+        changed.append("revision_set")
+    if next_artifacts != current.artifacts:
+        changed.append("artifacts")
+    if next_source_ref != current.source_ref:
+        changed.append("source_ref")
+    if next_confidence != current.confidence:
+        changed.append("confidence")
+    if not changed:
+        raise ValueError("update_memory_record requires at least one changed field.")
+
+    content_sha256 = _content_sha256(
+        record_type=current.record_type,
+        subject_key=current.subject_key,
+        title=next_title,
+        body=next_body,
+        scopes=next_scopes,
+        details=next_details,
+    )
+    evidence_sha256 = _evidence_sha256(
+        project_key=current.project_key,
+        content_sha256=content_sha256,
+        source_kind=current.source_kind,
+        source_ref=next_source_ref,
+        confidence=next_confidence,
+        revisions=next_revisions,
+        artifacts=next_artifacts,
+    )
+    details_json = _canonical_json(next_details, "details")
+    timestamp = _normalize_utc(updated_at_utc, "updated_at_utc") if updated_at_utc else utc_now_iso()
+    with connection:
+        connection.execute(
+            """
+            UPDATE memory_records
+            SET title = ?,
+                body = ?,
+                source_ref = ?,
+                confidence = ?,
+                content_sha256 = ?,
+                evidence_sha256 = ?,
+                updated_at_utc = ?,
+                details_json = ?,
+                search_text = ?
+            WHERE record_id = ?
+            """,
+            (
+                next_title,
+                next_body,
+                next_source_ref,
+                next_confidence,
+                content_sha256,
+                evidence_sha256,
+                timestamp,
+                details_json,
+                build_search_text(
+                    subject_key=current.subject_key,
+                    title=next_title,
+                    body=next_body,
+                    source_ref=next_source_ref,
+                    details_json=details_json,
+                ),
+                current.record_id,
+            ),
+        )
+        if next_scopes != current.scopes:
+            connection.execute("DELETE FROM memory_scopes WHERE record_id = ?", (current.record_id,))
+            for ordinal, scope in enumerate(next_scopes):
+                connection.execute(
+                    """
+                    INSERT INTO memory_scopes(record_id, ordinal, scope_type, scope_key, details_json)
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (
+                        current.record_id,
+                        ordinal,
+                        MemoryScopeType(scope.scope_type).value,
+                        scope.scope_key,
+                        _canonical_json(scope.details, "scope details"),
+                    ),
+                )
+        if next_revisions != current.revision_set:
+            connection.execute("DELETE FROM memory_revisions WHERE record_id = ?", (current.record_id,))
+            for ordinal, revision in enumerate(next_revisions):
+                connection.execute(
+                    """
+                    INSERT INTO memory_revisions(record_id, ordinal, asset_path, revision, revision_stable)
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (
+                        current.record_id,
+                        ordinal,
+                        revision.asset_path,
+                        revision.revision,
+                        1 if revision.revision_stable else 0,
+                    ),
+                )
+        if next_artifacts != current.artifacts:
+            connection.execute("DELETE FROM memory_artifacts WHERE record_id = ?", (current.record_id,))
+            for ordinal, artifact in enumerate(next_artifacts):
+                connection.execute(
+                    """
+                    INSERT INTO memory_artifacts(
+                        record_id, ordinal, artifact_kind, artifact_ref, details_json
+                    ) VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (
+                        current.record_id,
+                        ordinal,
+                        artifact.artifact_kind,
+                        artifact.artifact_ref,
+                        _canonical_json(artifact.details, "artifact details"),
+                    ),
+                )
+        if current.status != MemoryStatus.UNVERIFIED:
+            _transition_status(
+                connection,
+                record_id=current.record_id,
+                to_status=MemoryStatus.UNVERIFIED,
+                reason=_require_text(reason, "reason"),
+                details={
+                    "previousStatus": current.status.value,
+                    "changedFields": changed,
+                },
+                changed_at_utc=timestamp,
+            )
+    return get_memory_record(connection, current.record_id)
+
+
+def confirm_memory_record(
+    connection: sqlite3.Connection,
+    *,
+    record_id: str,
+    reason: str = "re-asserted",
+    confirmed_at_utc: str = "",
+) -> MemoryRecord:
+    """Re-assert an existing record, restoring ``valid`` without a supersede.
+
+    `update_memory_record` rewrites a record as ``unverified`` and automatic
+    conflict detection writes ``conflicted``; without this the only way back to
+    ``valid`` was create-plus-supersede, which loses the record's relations.
+    """
+    current = get_memory_record(connection, _normalize_record_id(record_id))
+    if current.status == MemoryStatus.VALID:
+        return current
+    if current.status == MemoryStatus.SUPERSEDED:
+        raise ValueError("A superseded Project Memory record cannot be confirmed.")
+    if current.status == MemoryStatus.STALE:
+        raise ValueError(
+            "A stale Project Memory record cannot be confirmed: its revision set no longer "
+            "matches the index. Update the revisions first, or re-index."
+        )
+    timestamp = (
+        _normalize_utc(confirmed_at_utc, "confirmed_at_utc") if confirmed_at_utc else utc_now_iso()
+    )
+    with connection:
+        _transition_status(
+            connection,
+            record_id=current.record_id,
+            to_status=MemoryStatus.VALID,
+            reason=_require_text(reason, "reason"),
+            details={"previousStatus": current.status.value},
+            changed_at_utc=timestamp,
         )
     return get_memory_record(connection, current.record_id)
 

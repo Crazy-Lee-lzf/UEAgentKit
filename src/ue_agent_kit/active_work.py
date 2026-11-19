@@ -492,6 +492,90 @@ def add_work_todo(
     )
 
 
+def _set_todo_completed(
+    connection: sqlite3.Connection,
+    *,
+    project_key: str,
+    work_item_id: str,
+    todo_id: str,
+    completed: bool,
+) -> WorkItem:
+    current = get_work_item(
+        connection,
+        work_item_id=work_item_id,
+        project_key=project_key,
+    )
+    if current.status == WorkStatus.CANCELLED:
+        # Abandoned work has no progress to record.
+        raise ValueError("Cannot change a TODO on cancelled Active Work.")
+    if not isinstance(todo_id, str) or not _TODO_ID_PATTERN.fullmatch(todo_id):
+        raise ValueError("todo_id must match todo_<32 lowercase hex characters>.")
+    row = connection.execute(
+        """
+        SELECT work_item_id, completed_at_utc
+        FROM active_work_todos
+        WHERE todo_id = ?
+        """,
+        (todo_id,),
+    ).fetchone()
+    if row is None:
+        raise KeyError(f"Active Work TODO not found: {todo_id}")
+    if str(row[0]) != current.work_item_id:
+        raise ValueError(f"TODO {todo_id} belongs to another Active Work item.")
+    already_completed = bool(str(row[1]))
+    if completed == already_completed:
+        # Idempotent: repeating the same action must not move the timestamp.
+        return current
+    timestamp = utc_now_iso()
+    with connection:
+        connection.execute(
+            "UPDATE active_work_todos SET completed_at_utc = ? WHERE todo_id = ?",
+            (timestamp if completed else "", todo_id),
+        )
+        connection.execute(
+            "UPDATE active_work_items SET updated_at_utc = ? WHERE work_item_id = ?",
+            (timestamp, current.work_item_id),
+        )
+    return get_work_item(
+        connection,
+        work_item_id=current.work_item_id,
+        project_key=current.project_key,
+    )
+
+
+def complete_work_todo(
+    connection: sqlite3.Connection,
+    *,
+    project_key: str,
+    work_item_id: str,
+    todo_id: str,
+) -> WorkItem:
+    """Tick a TODO. `done` is a terminal work status, not a reason to freeze TODOs."""
+    return _set_todo_completed(
+        connection,
+        project_key=project_key,
+        work_item_id=work_item_id,
+        todo_id=todo_id,
+        completed=True,
+    )
+
+
+def reopen_work_todo(
+    connection: sqlite3.Connection,
+    *,
+    project_key: str,
+    work_item_id: str,
+    todo_id: str,
+) -> WorkItem:
+    return _set_todo_completed(
+        connection,
+        project_key=project_key,
+        work_item_id=work_item_id,
+        todo_id=todo_id,
+        completed=False,
+    )
+
+
 def set_work_next_action(
     connection: sqlite3.Connection,
     *,

@@ -639,6 +639,8 @@ MEMORY_KNOWLEDGE_ACTIONS: tuple[str, ...] = (
     "attach_record",
     "detach_record",
     "add_record",
+    "update_record",
+    "confirm_record",
 )
 
 MEMORY_WORK_ACTIONS: tuple[str, ...] = (
@@ -646,6 +648,8 @@ MEMORY_WORK_ACTIONS: tuple[str, ...] = (
     "start",
     "get",
     "add_todo",
+    "complete_todo",
+    "reopen_todo",
     "set_next_action",
     "block",
     "resume",

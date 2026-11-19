@@ -747,6 +747,8 @@ def register_memory_tools(
             "attach_record",
             "detach_record",
             "add_record",
+            "update_record",
+            "confirm_record",
         ],
         payload: dict[str, Any],
     ) -> dict[str, Any]:
@@ -844,6 +846,29 @@ def register_memory_tools(
                     )
                 )
                 result = {"record": memory_record_payload(record)}
+            elif action == "update_record":
+                _strict_fields(
+                    item,
+                    {"recordId", "title", "body", "details", "confidence", "sourceRef", "reason"},
+                    "payload",
+                )
+                record = memory_service.update_record(
+                    record_id=_required(item, "recordId"),
+                    title=item.get("title"),
+                    body=item.get("body"),
+                    details=_details(item["details"], "payload.details") if "details" in item else None,
+                    confidence=item.get("confidence"),
+                    source_ref=item.get("sourceRef"),
+                    reason=item.get("reason", "record-updated"),
+                )
+                result = {"record": memory_record_payload(record)}
+            elif action == "confirm_record":
+                _strict_fields(item, {"recordId", "reason"}, "payload")
+                record = memory_service.confirm_record(
+                    record_id=_required(item, "recordId"),
+                    reason=item.get("reason", "re-asserted"),
+                )
+                result = {"record": memory_record_payload(record)}
             else:
                 raise ValueError("Unsupported knowledge action.")
             return {
@@ -874,6 +899,8 @@ def register_memory_tools(
             "start",
             "get",
             "add_todo",
+            "complete_todo",
+            "reopen_todo",
             "set_next_action",
             "block",
             "resume",
@@ -928,6 +955,18 @@ def register_memory_tools(
                 work = memory_service.add_todo(
                     work_item_id=_required(item, "workItemId"),
                     text=_required(item, "text"),
+                )
+            elif action == "complete_todo":
+                _strict_fields(item, {"workItemId", "todoId"}, "payload")
+                work = memory_service.complete_todo(
+                    work_item_id=_required(item, "workItemId"),
+                    todo_id=_required(item, "todoId"),
+                )
+            elif action == "reopen_todo":
+                _strict_fields(item, {"workItemId", "todoId"}, "payload")
+                work = memory_service.reopen_todo(
+                    work_item_id=_required(item, "workItemId"),
+                    todo_id=_required(item, "todoId"),
                 )
             elif action == "set_next_action":
                 _strict_fields(item, {"workItemId", "nextAction"}, "payload")
