@@ -352,6 +352,7 @@ def _insert_asset(
 def _insert_symbols(connection: sqlite3.Connection, asset_id: int, canonical: dict[str, Any]) -> int:
     maps = _definition_maps(canonical)
     symbols = canonical.get("symbols", [])
+    inserted = 0
     for symbol in symbols:
         stable_id = str(symbol.get("id", ""))
         kind = str(symbol.get("kind", ""))
@@ -359,7 +360,11 @@ def _insert_symbols(connection: sqlite3.Connection, asset_id: int, canonical: di
         symbol_asset_path = str(symbol.get("assetPath", ""))
         class_path = str(symbol.get("class", ""))
         details_json = _json_dumps(_symbol_details(symbol, maps))
-        connection.execute(
+        # symbols.stable_id is globally UNIQUE, not per asset: a redirected or
+        # duplicated package (the depot has both /Game/BluePrint/BP_X and
+        # /Game/BulePrint/BP_X) exports the same symbol id from two owners.
+        # Keep the first owner's row instead of aborting the whole asset.
+        cursor = connection.execute(
             """
             INSERT INTO symbols(
                 asset_id,
@@ -375,6 +380,7 @@ def _insert_symbols(connection: sqlite3.Connection, asset_id: int, canonical: di
                 details_json,
                 search_text
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(stable_id) DO NOTHING
             """,
             (
                 asset_id,
@@ -398,32 +404,46 @@ def _insert_symbols(connection: sqlite3.Connection, asset_id: int, canonical: di
                 ),
             ),
         )
-    return len(symbols)
+        inserted += cursor.rowcount
+    return inserted
 
 
 def _insert_graphs_and_nodes(connection: sqlite3.Connection, asset_id: int, canonical: dict[str, Any]) -> tuple[int, int]:
     graph_count = 0
-    node_count = 0
+    # graphs is UNIQUE(asset_id, guid, name) and nodes is
+    # UNIQUE(asset_id, graph_guid, guid, object_name). Anim Blueprints enumerate
+    # their state-machine internals, and several of those graphs legitimately
+    # reuse one guid and one object name (a State Machine's own guid is reused by
+    # its Transition / Default sub-graphs). Keep the first row and attach every
+    # later node to it instead of aborting the asset with a UNIQUE violation.
+    graph_ids: dict[tuple[str, str], int] = {}
+    node_totals: dict[int, int] = {}
     for graph in canonical.get("graphs", []):
         nodes = graph.get("nodes", [])
+        graph_guid = str(graph.get("guid", ""))
+        graph_name = str(graph.get("name", ""))
+        graph_key = (graph_guid, graph_name)
         graph_details = {key: value for key, value in graph.items() if key != "nodes"}
-        cursor = connection.execute(
-            """
-            INSERT INTO graphs(asset_id, guid, name, kind, schema_path, node_count, details_json)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                asset_id,
-                str(graph.get("guid", "")),
-                str(graph.get("name", "")),
-                str(graph.get("kind", "")),
-                str(graph.get("schema", "")),
-                len(nodes),
-                _json_dumps(graph_details),
-            ),
-        )
-        graph_id = int(cursor.lastrowid)
-        graph_count += 1
+        graph_id = graph_ids.get(graph_key)
+        if graph_id is None:
+            cursor = connection.execute(
+                """
+                INSERT INTO graphs(asset_id, guid, name, kind, schema_path, node_count, details_json)
+                VALUES (?, ?, ?, ?, ?, 0, ?)
+                """,
+                (
+                    asset_id,
+                    graph_guid,
+                    graph_name,
+                    str(graph.get("kind", "")),
+                    str(graph.get("schema", "")),
+                    _json_dumps(graph_details),
+                ),
+            )
+            graph_id = int(cursor.lastrowid)
+            graph_ids[graph_key] = graph_id
+            node_totals[graph_id] = 0
+            graph_count += 1
 
         for node in nodes:
             node_guid = str(node.get("guid", ""))
@@ -432,7 +452,7 @@ def _insert_graphs_and_nodes(connection: sqlite3.Connection, asset_id: int, cano
             title = str(node.get("title", ""))
             comment = str(node.get("comment", ""))
             node_details_json = _json_dumps(node)
-            connection.execute(
+            cursor = connection.execute(
                 """
                 INSERT INTO nodes(
                     asset_id,
@@ -446,11 +466,12 @@ def _insert_graphs_and_nodes(connection: sqlite3.Connection, asset_id: int, cano
                     details_json,
                     search_text
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(asset_id, graph_guid, guid, object_name) DO NOTHING
                 """,
                 (
                     asset_id,
                     graph_id,
-                    str(graph.get("guid", "")),
+                    graph_guid,
                     node_guid,
                     object_name,
                     node_class,
@@ -467,15 +488,32 @@ def _insert_graphs_and_nodes(connection: sqlite3.Connection, asset_id: int, cano
                     ),
                 ),
             )
-            node_count += 1
+            node_totals[graph_id] += cursor.rowcount
 
-    return graph_count, node_count
+    # graphs.node_count is denormalized, so write the real total after the merge
+    # instead of trusting the first graph that claimed the key.
+    for graph_id, total in node_totals.items():
+        connection.execute("UPDATE graphs SET node_count = ? WHERE id = ?", (total, graph_id))
+
+    return graph_count, sum(node_totals.values())
 
 
 def _insert_references(connection: sqlite3.Connection, asset_id: int, canonical: dict[str, Any]) -> int:
     references = canonical.get("references", [])
+    inserted = 0
+    seen: set[str] = set()
     for reference in references:
-        connection.execute(
+        stable_id = str(reference.get("id", ""))
+        # references_table.stable_id is globally UNIQUE, not per asset. Two
+        # assets can legitimately produce the same reference id: a redirected or
+        # duplicated package exports the same kind|source|target expression for
+        # both owners. Drop the repeat here and let the conflict clause absorb
+        # ids already owned by another asset, instead of aborting the whole
+        # asset with "UNIQUE constraint failed".
+        if stable_id and stable_id in seen:
+            continue
+        seen.add(stable_id)
+        cursor = connection.execute(
             """
             INSERT INTO references_table(
                 asset_id,
@@ -494,10 +532,11 @@ def _insert_references(connection: sqlite3.Connection, asset_id: int, canonical:
                 node_title,
                 details_json
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(stable_id) DO NOTHING
             """,
             (
                 asset_id,
-                str(reference.get("id", "")),
+                stable_id,
                 str(reference.get("kind", "")),
                 str(reference.get("sourceSymbolId", "")),
                 str(reference.get("targetSymbolId", "")),
@@ -513,7 +552,8 @@ def _insert_references(connection: sqlite3.Connection, asset_id: int, canonical:
                 _json_dumps(reference),
             ),
         )
-    return len(references)
+        inserted += cursor.rowcount
+    return inserted
 
 
 _EXISTING_ASSET_COLUMNS = """

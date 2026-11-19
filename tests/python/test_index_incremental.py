@@ -264,5 +264,143 @@ class IncrementalBatchTests(unittest.TestCase):
         self.assertEqual(digest, "a" * 64)
 
 
+DUP_FIRST = "/Game/BluePrint/BP_Door.BP_Door"
+DUP_SECOND = "/Game/BulePrint/BP_Door.BP_Door"
+
+
+class IndexUniqueConflictTests(unittest.TestCase):
+    """A shared stable id or graph key must not fail the asset that repeats it.
+
+    `references_table.stable_id` and `symbols.stable_id` are globally UNIQUE and
+    `graphs` is UNIQUE(asset_id, guid, name), so a duplicated/redirected package
+    and an Anim Blueprint state machine both produce keys two owners share.
+    """
+
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory(prefix="ueak_conflict_")
+        self.root = Path(self.temporary.name)
+        self.export_root = self.root / "export"
+        self.database_path = self.root / "index" / "index.sqlite3"
+
+    def tearDown(self) -> None:
+        self.temporary.cleanup()
+
+    def test_shared_reference_id_keeps_the_first_owner_and_does_not_fail(self) -> None:
+        first = _asset(DUP_FIRST)
+        second = _asset(DUP_SECOND)
+        shared_ids = [reference["id"] for reference in first["references"]]
+        for reference, stable_id in zip(second["references"], shared_ids):
+            reference["id"] = stable_id
+        write_export(self.export_root, [first, second])
+        with open_database(self.database_path) as connection:
+            result = build_index(connection, self.export_root, self.database_path)
+            rows = connection.execute(
+                """
+                SELECT a.asset_path, COUNT(r.id)
+                FROM assets AS a
+                LEFT JOIN references_table AS r ON r.asset_id = a.id
+                GROUP BY a.asset_path
+                ORDER BY a.asset_path
+                """
+            ).fetchall()
+        self.assertEqual((result.added, result.failed), (2, 0))
+        self.assertEqual([tuple(row) for row in rows], [(DUP_FIRST, 1), (DUP_SECOND, 0)])
+
+    def test_shared_symbol_id_keeps_the_first_owner_and_does_not_fail(self) -> None:
+        first = _asset(DUP_FIRST)
+        second = _asset(DUP_SECOND)
+        shared_ids = [symbol["id"] for symbol in first["symbols"]]
+        for symbol, stable_id in zip(second["symbols"], shared_ids):
+            symbol["id"] = stable_id
+        write_export(self.export_root, [first, second])
+        with open_database(self.database_path) as connection:
+            result = build_index(connection, self.export_root, self.database_path)
+            rows = connection.execute(
+                """
+                SELECT a.asset_path, COUNT(s.id)
+                FROM assets AS a
+                LEFT JOIN symbols AS s ON s.asset_id = a.id
+                GROUP BY a.asset_path
+                ORDER BY a.asset_path
+                """
+            ).fetchall()
+        self.assertEqual((result.added, result.failed), (2, 0))
+        self.assertEqual([tuple(row) for row in rows], [(DUP_FIRST, 2), (DUP_SECOND, 0)])
+
+    def test_repeated_graph_key_merges_nodes_instead_of_aborting(self) -> None:
+        asset = _asset("/Game/InfimaGames/ABP_LPSP_FP.ABP_LPSP_FP")
+        machine_guid = "77777777-7777-7777-7777-777777777777"
+        asset["graphs"] = [
+            {
+                "guid": machine_guid,
+                "name": "StateMachine",
+                "kind": "state-machine",
+                "schema": "/Script/BlueprintGraph.EdGraphSchema_K2",
+                "nodes": [
+                    {
+                        "guid": "aaaaaaaa-0000-0000-0000-000000000001",
+                        "name": "K2Node_StateEntry",
+                        "class": "/Script/BlueprintGraph.K2Node_StateEntry",
+                        "title": "Entry",
+                        "comment": "",
+                        "pins": [],
+                    }
+                ],
+            },
+            {
+                "guid": machine_guid,
+                "name": "StateMachine",
+                "kind": "transition",
+                "schema": "/Script/BlueprintGraph.EdGraphSchema_K2",
+                "nodes": [
+                    {
+                        "guid": "aaaaaaaa-0000-0000-0000-000000000002",
+                        "name": "K2Node_TransitionResult",
+                        "class": "/Script/BlueprintGraph.K2Node_TransitionResult",
+                        "title": "Result",
+                        "comment": "",
+                        "pins": [],
+                    },
+                    {
+                        "guid": "aaaaaaaa-0000-0000-0000-000000000003",
+                        "name": "K2Node_CallFunction",
+                        "class": "/Script/BlueprintGraph.K2Node_CallFunction",
+                        "title": "Can transition",
+                        "comment": "",
+                        "pins": [],
+                    },
+                ],
+            },
+        ]
+        write_export(self.export_root, [asset])
+        with open_database(self.database_path) as connection:
+            result = build_index(connection, self.export_root, self.database_path)
+            graphs = connection.execute("SELECT guid, name, node_count FROM graphs").fetchall()
+            node_rows = connection.execute("SELECT COUNT(*), COUNT(DISTINCT graph_id) FROM nodes").fetchone()
+        self.assertEqual((result.added, result.failed), (1, 0))
+        self.assertEqual([tuple(row) for row in graphs], [(machine_guid, "StateMachine", 3)])
+        self.assertEqual(tuple(node_rows), (3, 1))
+        self.assertEqual((result.assets[0].graphs, result.assets[0].nodes), (1, 3))
+
+    def test_repeated_node_key_is_counted_once(self) -> None:
+        asset = _asset("/Game/InfimaGames/ABP_NodeDup.ABP_NodeDup")
+        node = {
+            "guid": "bbbbbbbb-0000-0000-0000-000000000001",
+            "name": "K2Node_CallFunction_0",
+            "class": "/Script/BlueprintGraph.K2Node_CallFunction",
+            "title": "重复节点",
+            "comment": "",
+            "pins": [],
+        }
+        asset["graphs"][0]["nodes"] = [dict(node), dict(node)]
+        write_export(self.export_root, [asset])
+        with open_database(self.database_path) as connection:
+            result = build_index(connection, self.export_root, self.database_path)
+            graph = connection.execute("SELECT node_count FROM graphs").fetchone()
+            node_rows = connection.execute("SELECT COUNT(*) FROM nodes").fetchone()[0]
+        self.assertEqual((result.added, result.failed), (1, 0))
+        self.assertEqual((graph[0], node_rows, result.assets[0].nodes), (1, 1, 1))
+
+
 if __name__ == "__main__":
     unittest.main()
