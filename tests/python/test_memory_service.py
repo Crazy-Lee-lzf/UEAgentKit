@@ -68,7 +68,13 @@ class ProjectMemoryServiceTests(unittest.TestCase):
             revision_set=revision_set,
         )
 
-    def write_index(self, *, project_key: str = PROJECT, revision: str = "sha256:a") -> None:
+    def write_index(
+        self,
+        *,
+        project_key: str = PROJECT,
+        revision: str = "sha256:a",
+        include_code_profile: bool = False,
+    ) -> None:
         with open_database(self.index_path) as connection:
             set_metadata(connection, "project_key", project_key)
             connection.execute("DELETE FROM assets")
@@ -100,6 +106,35 @@ class ProjectMemoryServiceTests(unittest.TestCase):
                     "2026-07-29T00:00:00.000Z",
                 ),
             )
+            if include_code_profile:
+                connection.execute(
+                    """
+                    INSERT INTO assets(
+                        asset_path,
+                        asset_name,
+                        package_name,
+                        revision_value,
+                        schema_version,
+                        exporter_version,
+                        profile,
+                        canonical_sha256,
+                        canonical_relpath,
+                        indexed_at_utc
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        "Source/Game/Public/Hero.h",
+                        "Hero",
+                        "Source/Game/Public/Hero",
+                        "sha256:code",
+                        "1.1",
+                        "0.5.5",
+                        "code",
+                        "canonical/hero.json",
+                        "canonical/hero.json",
+                        "2026-07-29T00:00:00.000Z",
+                    ),
+                )
             connection.commit()
             connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
 
@@ -191,6 +226,26 @@ class ProjectMemoryServiceTests(unittest.TestCase):
         mismatched = self.service.validate_against_index(self.index_path)
         self.assertEqual(mismatched.invalidation.stale_record_ids, (record.record_id,))
         self.assertEqual(self.service.get_record(record.record_id).status, MemoryStatus.STALE)
+
+    def test_validate_against_index_tolerates_code_profile_revisions(self) -> None:
+        # DEF-13: the revision map comes from the whole index, and a code-profile
+        # row's path is a project-relative source file, not /Game/. Validating the
+        # map up front with a /Game/ prefix check raised ValueError on any index
+        # that had a code index -- before a single record was examined.
+        record = self.service.add_record(
+            self.draft(
+                source_kind=MemorySourceKind.TOOL_OBSERVED,
+                revision_set=(MemoryRevision(ASSET, "sha256:a"),),
+            )
+        )
+        self.write_index(revision="sha256:a", include_code_profile=True)
+
+        matching = self.service.validate_against_index(self.index_path)
+
+        self.assertEqual(matching.indexed_asset_count, 2)
+        self.assertEqual(matching.invalidation.checked_record_ids, (record.record_id,))
+        self.assertEqual(matching.invalidation.stale_record_ids, ())
+        self.assertEqual(self.service.get_record(record.record_id).status, MemoryStatus.VALID)
 
     def test_validate_against_index_rejects_other_project(self) -> None:
         self.write_index(project_key=OTHER_PROJECT)

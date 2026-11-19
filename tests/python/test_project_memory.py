@@ -706,6 +706,37 @@ class ProjectMemoryTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "superseded"):
                 update_memory_record(connection, record_id=original.record_id, body="玩家默认生命值为 130。")
 
+    def test_invalidate_revisions_accepts_code_profile_paths(self) -> None:
+        # DEF-13: a code-profile index row's path is a project-relative source
+        # file. Passing the whole index map must not be rejected up front, and the
+        # comparison must still find a real mismatch on an /Game/ asset.
+        with open_project_memory_database(self.database_path) as connection:
+            record = create_memory_record(
+                connection,
+                self.draft(
+                    source_kind=MemorySourceKind.TOOL_OBSERVED,
+                    revision_set=(MemoryRevision(ASSET, "sha256:a"),),
+                ),
+            )
+            matching = invalidate_memory_revisions(
+                connection,
+                project_key=PROJECT,
+                current_revisions={ASSET: "sha256:a", "Source/Game/Public/Hero.h": "sha256:code"},
+            )
+            self.assertEqual(matching.checked_record_ids, (record.record_id,))
+            self.assertEqual(matching.stale_record_ids, ())
+
+            mismatched = invalidate_memory_revisions(
+                connection,
+                project_key=PROJECT,
+                current_revisions={ASSET: "sha256:b", "Source/Game/Public/Hero.h": "sha256:code"},
+            )
+            self.assertEqual(mismatched.stale_record_ids, (record.record_id,))
+            self.assertEqual(
+                get_memory_record(connection, record.record_id).status,
+                MemoryStatus.STALE,
+            )
+
     def test_confirm_record_is_idempotent_and_rejects_stale(self) -> None:
         with open_project_memory_database(self.database_path) as connection:
             record = create_memory_record(

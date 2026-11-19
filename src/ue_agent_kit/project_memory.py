@@ -1807,9 +1807,12 @@ def invalidate_memory_revisions(
     normalized_project = _require_text(project_key, "project_key")
     normalized_current: dict[str, str] = {}
     for asset_path, revision in current_revisions.items():
+        # The index is not /Game/-only: a code-profile row carries a
+        # project-relative source path such as Source/Game/Public/Hero.h.
+        # Requiring the asset prefix rejected every such key up front, so
+        # `memory validate` raised ValueError on any index that had a code index,
+        # before it ever looked at a record.
         normalized_asset = _require_text(asset_path, "current_revisions asset path")
-        if not normalized_asset.startswith("/Game/"):
-            raise ValueError("current_revisions asset paths must start with /Game/.")
         normalized_revision = _require_text(revision, f"current_revisions[{normalized_asset}]")
         normalized_current[normalized_asset] = normalized_revision
 
