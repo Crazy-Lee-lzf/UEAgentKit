@@ -83,6 +83,8 @@ C2 UE Reflection is authoritative for reflected facts and exports project module
 
 Reflection records are merged only when their `cpp:type:*` owner already exists in the C1 source index. Unmatched reflected types are reported rather than creating orphan code types.
 
+`symbols.stable_id` 是全局唯一的，所以反射函数/属性可能与 C1 已经建立的同名符号冲突（同名声明出现在另一个源文件、或同一个符号被 C1 归到别的资产下）。合并时先清理本资产上一次反射写入的子符号，仍然冲突的那些**保留 C1 的行**、不再插入，并计入 `duplicateSymbols` 与 `duplicate-child-symbols:<n>` 警告——不失败、不静默覆盖，`valid` 仍为 `true`。这些符号的身份与归属由 C1 决定，反射只负责它独有的签名细节。
+
 ## Impact analysis
 
 `subject_kind=code-symbol` accepts exact project-relative source owner paths such as:

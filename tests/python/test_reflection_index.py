@@ -560,6 +560,61 @@ class ReflectionIndexTests(unittest.TestCase):
                 0,
             )
 
+    def test_child_symbol_owned_by_another_asset_is_reported_not_fatal(self) -> None:
+        # DEF-12: symbols.stable_id is globally UNIQUE. The reimport cleanup only
+        # removes children of this asset, so a row the code index already owns in
+        # another file (an out-of-line definition, a shared header) survived and
+        # the plain INSERT failed the whole type's savepoint with
+        # "UNIQUE constraint failed" -- 50 symbols in a real export, valid=false.
+        with open_database(self.database_path) as connection:
+            base_asset_id = int(
+                connection.execute(
+                    "SELECT id FROM assets WHERE asset_path = 'Source/Game/Public/Base.h'"
+                ).fetchone()[0]
+            )
+            connection.execute(
+                """
+                INSERT INTO symbols(asset_id, stable_id, kind, name, symbol_asset_path, owner_symbol_id)
+                VALUES (?, ?, ?, ?, ?, '')
+                """,
+                (
+                    base_asset_id,
+                    "cpp:function:AHero::SetHealth",
+                    "function",
+                    "SetHealth",
+                    "Source/Game/Public/Base.h",
+                ),
+            )
+            connection.commit()
+
+            result = index_reflection_export(connection, self.export_path)
+
+            self.assertEqual(result.errors, [])
+            self.assertTrue(result.to_dict()["valid"])
+            self.assertEqual(result.matched_types, 1)
+            self.assertEqual(result.functions, 1)
+            self.assertEqual(result.properties, 1)
+            self.assertEqual(result.duplicate_symbols, 1)
+            self.assertIn("duplicate-child-symbols:1", result.warnings)
+
+            surviving = connection.execute(
+                """
+                SELECT a.asset_path, s.owner_symbol_id
+                FROM symbols AS s JOIN assets AS a ON a.id = s.asset_id
+                WHERE s.stable_id = 'cpp:function:AHero::SetHealth'
+                """
+            ).fetchall()
+            self.assertEqual(
+                [tuple(row) for row in surviving],
+                [("Source/Game/Public/Base.h", "")],
+            )
+            self.assertEqual(
+                connection.execute(
+                    "SELECT COUNT(*) FROM symbols WHERE stable_id = 'cpp:property:AHero::Health'"
+                ).fetchone()[0],
+                1,
+            )
+
     def test_project_identity_mismatch_is_rejected(self) -> None:
         self._write_export(project_name="OtherProject")
         with open_database(self.database_path) as connection:

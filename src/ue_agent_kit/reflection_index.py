@@ -27,6 +27,7 @@ class ReflectionIndexResult:
     functions: int = 0
     properties: int = 0
     references: int = 0
+    duplicate_symbols: int = 0
     warnings: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
 
@@ -180,7 +181,7 @@ def _insert_child_symbol(
     kind: str,
     record: dict[str, Any],
     seen_stable_ids: set[str],
-) -> None:
+) -> bool:
     stable_id = _clean_text(record.get("stableId", ""), name=f"{kind}.stableId")
     name = _clean_text(record.get("name", ""), name=f"{kind}.name")
     if not owner_stable_id.startswith("cpp:type:"):
@@ -207,7 +208,14 @@ def _insert_child_symbol(
         "reflection": record,
     }
     details_json = _json_dumps(details)
-    connection.execute(
+    # symbols.stable_id is globally UNIQUE and the code index already owns a row
+    # for every declaration it parsed.  When both passes name the same
+    # `cpp:function:Owner::Name`, the reflected child cannot be inserted under a
+    # different asset, and a plain INSERT failed the whole type's savepoint with
+    # "UNIQUE constraint failed" (50 symbols in a real 0.9.0 export, valid=false).
+    # The code index row stays authoritative for identity and ownership; this
+    # pass reports the collision instead of aborting the type.
+    cursor = connection.execute(
         """
         INSERT INTO symbols(
             asset_id,
@@ -220,6 +228,7 @@ def _insert_child_symbol(
             details_json,
             search_text
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(stable_id) DO NOTHING
         """,
         (
             asset_id,
@@ -240,6 +249,7 @@ def _insert_child_symbol(
             ),
         ),
     )
+    return cursor.rowcount > 0
 
 
 def _validate_function_parameters(
@@ -519,6 +529,7 @@ def index_reflection_export(
             property_count = 0
             function_count = 0
             reference_count = 0
+            duplicate_count = 0
             connection.execute("SAVEPOINT reflection_type")
             try:
                 properties = raw_record.get("properties", [])
@@ -549,7 +560,7 @@ def index_reflection_export(
                         raise ValueError(
                             f"Reflection property owner mismatch under {stable_id}."
                         )
-                    _insert_child_symbol(
+                    inserted = _insert_child_symbol(
                         connection,
                         asset_id=asset_id,
                         asset_path=asset_path,
@@ -559,6 +570,7 @@ def index_reflection_export(
                         seen_stable_ids=seen_child_ids,
                     )
                     property_count += 1
+                    duplicate_count += 0 if inserted else 1
 
                 for function_record in functions:
                     if not isinstance(function_record, dict):
@@ -571,7 +583,7 @@ def index_reflection_export(
                         owner_stable_id=stable_id,
                         function_record=function_record,
                     )
-                    _insert_child_symbol(
+                    inserted = _insert_child_symbol(
                         connection,
                         asset_id=asset_id,
                         asset_path=asset_path,
@@ -581,6 +593,7 @@ def index_reflection_export(
                         seen_stable_ids=seen_child_ids,
                     )
                     function_count += 1
+                    duplicate_count += 0 if inserted else 1
 
                 super_cpp_name = str(raw_record.get("superCppName", "")).strip()
                 super_object_path = str(raw_record.get("superObjectPath", "")).strip()
@@ -607,8 +620,14 @@ def index_reflection_export(
             result.properties += property_count
             result.functions += function_count
             result.references += reference_count
+            result.duplicate_symbols += duplicate_count
             result.matched_types += 1
             result.updated_types += 1
+
+        if result.duplicate_symbols:
+            # Not fatal, but never silent: these children exist under the code
+            # index's ownership and the reflected signature was not written.
+            result.warnings.append(f"duplicate-child-symbols:{result.duplicate_symbols}")
 
         set_metadata(connection, "last_reflection_project", project_name)
         set_metadata(connection, "last_reflection_schema", str(payload.get("schemaVersion", "")))
