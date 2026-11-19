@@ -20,6 +20,7 @@ from .database import (
     assert_index_schema_current,
     get_schema_version,
     open_database,
+    quiesce_database,
     rebuild_index_atomically,
 )
 from .fixtures import validate_fixture_plan, verify_fixture_export
@@ -905,7 +906,9 @@ def run(args: argparse.Namespace) -> tuple[Any, int]:
         else:
             with open_database(args.database) as connection:
                 result = _build(connection)
-        return result.to_dict(include_assets=args.include_assets), 0 if result.failed == 0 and not result.errors else 1
+        payload = result.to_dict(include_assets=args.include_assets)
+        payload["quiesce"] = quiesce_database(args.database)
+        return payload, 0 if result.failed == 0 and not result.errors else 1
 
     if args.command == "index" and args.index_command == "code":
         with open_database(args.database) as connection:
@@ -918,7 +921,9 @@ def run(args: argparse.Namespace) -> tuple[Any, int]:
                 prune=not args.no_prune,
                 project_key=args.project_key,
             )
-        return result.to_dict(include_files=args.include_files), 0 if result.failed == 0 and not result.errors else 1
+        payload = result.to_dict(include_files=args.include_files)
+        payload["quiesce"] = quiesce_database(args.database)
+        return payload, 0 if result.failed == 0 and not result.errors else 1
 
     if args.command == "index" and args.index_command == "reflection":
         with open_database(args.database) as connection:
@@ -927,7 +932,9 @@ def run(args: argparse.Namespace) -> tuple[Any, int]:
                 args.reflection_export,
                 project_key=args.project_key,
             )
-        return result.to_dict(), 0 if not result.errors else 1
+        payload = result.to_dict()
+        payload["quiesce"] = quiesce_database(args.database)
+        return payload, 0 if not result.errors else 1
 
     context, connection = _open_query_database(args.database)
     try:

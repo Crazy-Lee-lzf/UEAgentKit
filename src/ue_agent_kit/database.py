@@ -467,6 +467,52 @@ def validate_index_search(connection: sqlite3.Connection) -> None:
             )
 
 
+def quiesce_database(path: Path | str) -> dict[str, Any]:
+    """Converge a written index back to a single file a reader can open.
+
+    Write connections enable WAL, but the read side refuses any database that
+    still carries a ``-wal``/``-shm``/``-journal`` sidecar. A write command that
+    leaves WAL behind therefore makes the very next ``ue_get_*`` call fail with
+    ``index-not-quiescent``. Checkpoint, switch back to the rollback journal, and
+    drop the sidecars so the file is copyable and openable read-only again.
+
+    Never raises: a failed quiesce is reported and must not mask the exit code of
+    the index command that just ran.
+    """
+    database = Path(path).expanduser()
+    report: dict[str, Any] = {
+        "database": str(database),
+        "checkpointed": False,
+        "journalMode": "",
+        "sidecarsRemoved": [],
+    }
+    if not database.is_file():
+        return {**report, "error": "database-not-found"}
+    try:
+        connection = sqlite3.connect(str(database), timeout=30.0)
+        try:
+            connection.execute("PRAGMA busy_timeout = 30000")
+            connection.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
+            row = connection.execute("PRAGMA journal_mode = DELETE").fetchone()
+        finally:
+            connection.close()
+    except sqlite3.Error as error:
+        return {**report, "error": f"quiesce-failed: {error}"}
+    journal_mode = str(row[0]).lower() if row else ""
+    report["journalMode"] = journal_mode
+    report["checkpointed"] = journal_mode == "delete"
+    for suffix in ("-wal", "-shm", "-journal"):
+        sidecar = Path(str(database) + suffix)
+        try:
+            sidecar.unlink()
+        except FileNotFoundError:
+            continue
+        except OSError as error:
+            return {**report, "error": f"sidecar-removal-failed: {error}"}
+        report["sidecarsRemoved"].append(str(sidecar))
+    return report
+
+
 def _remove_sqlite_files(path: Path) -> None:
     for candidate in (
         path,
