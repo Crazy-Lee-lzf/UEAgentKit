@@ -120,6 +120,8 @@ int32 UBlueprintContextExportCommandlet::Main(const FString& Params)
 	FString ProfileValue = TEXT("logic");
 	FString FormatValue = TEXT("both");
 	FString GraphFilter;
+	int32 OffsetValue = 0;
+	int32 LimitValue = 0;
 
 	FParse::Value(*Params, TEXT("Asset="), AssetPath);
 	FParse::Value(*Params, TEXT("Root="), RootPath);
@@ -127,6 +129,10 @@ int32 UBlueprintContextExportCommandlet::Main(const FString& Params)
 	FParse::Value(*Params, TEXT("Profile="), ProfileValue);
 	FParse::Value(*Params, TEXT("Format="), FormatValue);
 	FParse::Value(*Params, TEXT("Graph="), GraphFilter);
+	FParse::Value(*Params, TEXT("Offset="), OffsetValue);
+	FParse::Value(*Params, TEXT("Limit="), LimitValue);
+	OffsetValue = FMath::Max(0, OffsetValue);
+	LimitValue = FMath::Max(0, LimitValue);
 
 	if (AssetPath.IsEmpty() && RootPath.IsEmpty())
 	{
@@ -233,6 +239,28 @@ int32 UBlueprintContextExportCommandlet::Main(const FString& Params)
 	{
 		return A.GetObjectPathString() < B.GetObjectPathString();
 	});
+
+	// Chunked export for the nightly incremental index: sort first, then slice, so
+	// two consecutive chunks can neither overlap nor skip an asset. -Offset=0 and
+	// -Limit=0 both mean "unbounded", which keeps the default output identical.
+	if (OffsetValue > 0)
+	{
+		AssetDataList.RemoveAt(0, FMath::Min(OffsetValue, AssetDataList.Num()));
+	}
+	if (LimitValue > 0 && AssetDataList.Num() > LimitValue)
+	{
+		AssetDataList.SetNum(LimitValue);
+	}
+	if (OffsetValue > 0 || LimitValue > 0)
+	{
+		UE_LOG(
+			LogBlueprintContextExport,
+			Display,
+			TEXT("Limit/Offset applied: offset=%d limit=%d exporting=%d"),
+			OffsetValue,
+			LimitValue,
+			AssetDataList.Num());
+	}
 
 	if (AssetDataList.IsEmpty())
 	{

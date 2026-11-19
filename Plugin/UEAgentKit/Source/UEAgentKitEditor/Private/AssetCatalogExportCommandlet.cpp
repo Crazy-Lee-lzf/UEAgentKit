@@ -171,10 +171,15 @@ namespace AssetCatalogExportPrivate
 		return Assets[0].GetSoftObjectPath().ToString();
 	}
 
-	TSharedRef<FJsonObject> BuildRevision(const FAssetData& AssetData)
+	TSharedRef<FJsonObject> BuildRevision(const FAssetData& AssetData, const bool bContentHash)
 	{
 		TSharedRef<FJsonObject> Revision = MakeShared<FJsonObject>();
-		Revision->SetStringField(TEXT("strategy"), TEXT("package-sha256-v1"));
+		// -RegistryOnly catalogues a whole /Game tree without loading a single
+		// asset, so there is no content hash to declare: the revision is a file
+		// stat, and the strategy field says so. The default path is unchanged.
+		Revision->SetStringField(
+			TEXT("strategy"),
+			bContentHash ? TEXT("package-sha256-v1") : TEXT("package-stat-v1"));
 		Revision->SetBoolField(TEXT("available"), false);
 		Revision->SetBoolField(TEXT("packageDirty"), false);
 		Revision->SetStringField(TEXT("value"), FString());
@@ -194,6 +199,11 @@ namespace AssetCatalogExportPrivate
 		const FDateTime ModifiedUtc = IFileManager::Get().GetTimeStamp(*PackageFilename);
 		Revision->SetNumberField(TEXT("fileSize"), static_cast<double>(FMath::Max<int64>(FileSize, 0)));
 		Revision->SetStringField(TEXT("modifiedUtc"), ModifiedUtc.ToIso8601());
+
+		if (!bContentHash)
+		{
+			return Revision;
+		}
 
 		FString ContentSha256;
 		if (FileSize >= 0 && FBlueprintContextSha256::HashFile(PackageFilename, ContentSha256))
@@ -362,6 +372,7 @@ namespace AssetCatalogExportPrivate
 		const FString& OutputDirectory,
 		const bool bIncludeTags,
 		const bool bPrettyJson,
+		const bool bRegistryOnly,
 		FAssetCatalogExportResult& OutResult)
 	{
 		OutResult.AssetPath = AssetData.GetSoftObjectPath().ToString();
@@ -377,11 +388,16 @@ namespace AssetCatalogExportPrivate
 		TSharedRef<FJsonObject> AssetDetails = MakeShared<FJsonObject>();
 		FString ReaderName;
 		FString ReaderError;
-		const EAssetReaderStatus ReaderStatus = FAssetReaderRegistry::ReadAssetDetails(
-			AssetData,
-			AssetDetails,
-			ReaderName,
-			ReaderError);
+		// Reading asset details is what makes a whole-tree catalogue unusable: it
+		// loads every package and hashes its content. -RegistryOnly stops at the
+		// AssetRegistry plus a file stat and says so in readerStatus.
+		const EAssetReaderStatus ReaderStatus = bRegistryOnly
+			? EAssetReaderStatus::NotHandled
+			: FAssetReaderRegistry::ReadAssetDetails(
+				AssetData,
+				AssetDetails,
+				ReaderName,
+				ReaderError);
 
 		TArray<TSharedPtr<FJsonValue>> ChunkIds;
 		for (const int32 ChunkId : AssetData.GetChunkIDs())
@@ -440,7 +456,7 @@ namespace AssetCatalogExportPrivate
 		RootObject->SetStringField(TEXT("generatedClass"), FString());
 		RootObject->SetStringField(TEXT("skeletonGeneratedClass"), FString());
 		RootObject->SetNumberField(TEXT("status"), 0);
-		RootObject->SetObjectField(TEXT("revision"), BuildRevision(AssetData));
+		RootObject->SetObjectField(TEXT("revision"), BuildRevision(AssetData, !bRegistryOnly));
 		RootObject->SetObjectField(TEXT("assetRegistry"), RegistryObject);
 		RootObject->SetStringField(TEXT("assetReader"), ReaderName);
 		RootObject->SetStringField(TEXT("assetReaderStatus"), FAssetReaderRegistry::StatusToString(ReaderStatus));
@@ -600,6 +616,7 @@ int32 UAssetCatalogExportCommandlet::Main(const FString& Params)
 	const bool bIncludeGenerated = FParse::Param(*Params, TEXT("IncludeGenerated"));
 	const bool bIncludeTags = !FParse::Param(*Params, TEXT("NoTags"));
 	const bool bPrettyJson = !FParse::Param(*Params, TEXT("CompactJson"));
+	const bool bRegistryOnly = FParse::Param(*Params, TEXT("RegistryOnly"));
 
 	if (AssetPath.IsEmpty() && RootPath.IsEmpty())
 	{
@@ -679,9 +696,10 @@ int32 UAssetCatalogExportCommandlet::Main(const FString& Params)
 	UE_LOG(
 		LogAssetCatalogExport,
 		Display,
-		TEXT("Exporting %d generic asset record(s) to %s."),
+		TEXT("Exporting %d generic asset record(s) to %s (registryOnly=%s)."),
 		AssetDataList.Num(),
-		*OutputDirectory);
+		*OutputDirectory,
+		bRegistryOnly ? TEXT("true") : TEXT("false"));
 
 	TArray<FAssetCatalogExportResult> Results;
 	Results.Reserve(AssetDataList.Num());
@@ -689,7 +707,7 @@ int32 UAssetCatalogExportCommandlet::Main(const FString& Params)
 	for (const FAssetData& AssetData : AssetDataList)
 	{
 		FAssetCatalogExportResult Result;
-		if (!ExportAsset(AssetRegistry, AssetData, OutputDirectory, bIncludeTags, bPrettyJson, Result))
+		if (!ExportAsset(AssetRegistry, AssetData, OutputDirectory, bIncludeTags, bPrettyJson, bRegistryOnly, Result))
 		{
 			++FailureCount;
 			UE_LOG(LogAssetCatalogExport, Error, TEXT("Failed: %s - %s"), *Result.AssetPath, *Result.Error);

@@ -8,7 +8,8 @@ param(
     [switch]$IncludeBlueprints,
     [switch]$IncludeGenerated,
     [switch]$NoTags,
-    [switch]$CompactJson
+    [switch]$CompactJson,
+    [switch]$RegistryOnly
 )
 
 $ErrorActionPreference = "Stop"
@@ -78,6 +79,12 @@ if ($NoTags)
 if ($CompactJson)
 {
     $Arguments += "-CompactJson"
+}
+# Catalogue a whole tree without loading a single asset: the revision becomes a
+# package stat (package-stat-v1) and assetReaderStatus reports NotHandled.
+if ($RegistryOnly)
+{
+    $Arguments += "-RegistryOnly"
 }
 
 Write-Host "Running AssetCatalogExport..."

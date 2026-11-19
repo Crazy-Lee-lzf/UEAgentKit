@@ -13,7 +13,9 @@ param(
     [switch]$CompactJson,
     [switch]$IncludeLayout,
     [switch]$NoNodeProperties,
-    [switch]$IncludeUnchangedDefaults
+    [switch]$IncludeUnchangedDefaults,
+    [ValidateRange(0, [int]::MaxValue)][int]$Offset = 0,
+    [ValidateRange(0, [int]::MaxValue)][int]$Limit = 0
 )
 
 $ErrorActionPreference = "Stop"
@@ -90,6 +92,17 @@ if ($NoNodeProperties)
 if ($IncludeUnchangedDefaults)
 {
     $Arguments += "-IncludeUnchangedDefaults"
+}
+# Chunked export for the nightly incremental index: the commandlet sorts by
+# object path before slicing, so -Offset/-Limit together cover the whole root
+# exactly once.
+if ($Offset -gt 0)
+{
+    $Arguments += "-Offset=$Offset"
+}
+if ($Limit -gt 0)
+{
+    $Arguments += "-Limit=$Limit"
 }
 
 Write-Host "Running BlueprintContextExport..."
