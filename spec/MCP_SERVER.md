@@ -397,6 +397,8 @@ ue_datatable action=rename_row       row_name + new_row_name
 
 `ue_asset_property(action="set_structured")` maps to `setAssetStructuredProperty`. It replaces one Data Asset top-level Struct/Array/Set/Map with the Reader-exported stable schema; Struct fields must be complete and Set/Map entries must be uniquely sorted by Canonical JSON. Commit remains a separate `ue_patch(action="apply")` step.
 
+结构化值里的对象字段只接受"指向已存在对象"的引用，形态固定为 `{"referenceType": "Object" | "Class" | "SoftObject" | "SoftClass", "path": "<exact object path>"}`，`null` 表示清空；schema 里对应 `scalarType` 为这四种之一并带 `classPath` 约束。硬引用在写入时解析并校验 `IsA(PropertyClass)`；软引用要求目标包已存在（`/Script/` 模块类除外）；子对象路径（含 `:`）、类型不符、目标不存在一律拒绝。**该操作从不创建对象，也不构造 Instanced 子对象。**
+
 `ue_datatable(action="add_row")` accepts an optional 0–32-field scalar object. `ue_datatable(action="remove_row")` and `ue_datatable(action="rename_row")` generate low-level Operations with the required explicit `value=true` acknowledgement. All three still follow Plan → Dry Run → one-time receipt → explicit Commit and the existing backup/verification/rollback gates.
 
 所有高层 Tool 都要求完整 Unreal Object Path，并支持：

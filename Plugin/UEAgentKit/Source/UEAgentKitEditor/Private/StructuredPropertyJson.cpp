@@ -1,8 +1,11 @@
 #include "StructuredPropertyJson.h"
 
 #include "Dom/JsonObject.h"
+#include "Misc/PackageName.h"
 #include "Serialization/JsonSerializer.h"
 #include "Serialization/JsonWriter.h"
+#include "UObject/SoftObjectPath.h"
+#include "UObject/UObjectGlobals.h"
 
 namespace UEAgentKit::StructuredPropertyJson
 {
@@ -168,6 +171,229 @@ namespace UEAgentKit::StructuredPropertyJson
 			return Fields;
 		}
 
+		/**
+		 * Object / Class / soft reference fields carry a path to something that
+		 * already exists; a structured value never creates an object and never
+		 * builds an Instanced sub-object. The four supported kinds mirror
+		 * LiveWritePropertyOperations, so the write surface does not grow a second
+		 * reference dialect. Weak and lazy references stay unsupported.
+		 */
+		bool GetObjectReferenceType(
+			const FProperty* Property,
+			FString& OutType,
+			UClass*& OutClass)
+		{
+			OutType.Reset();
+			OutClass = nullptr;
+			// Soft classes derive from soft objects and classes derive from
+			// objects: test the narrower type first or the wrong name wins.
+			if (const FSoftClassProperty* SoftClassProperty = CastField<FSoftClassProperty>(Property))
+			{
+				OutType = TEXT("SoftClass");
+				OutClass = SoftClassProperty->MetaClass;
+				return OutClass != nullptr;
+			}
+			if (const FSoftObjectProperty* SoftObjectProperty = CastField<FSoftObjectProperty>(Property))
+			{
+				OutType = TEXT("SoftObject");
+				OutClass = SoftObjectProperty->PropertyClass;
+				return OutClass != nullptr;
+			}
+			if (const FClassProperty* ClassProperty = CastField<FClassProperty>(Property))
+			{
+				OutType = TEXT("Class");
+				OutClass = ClassProperty->MetaClass;
+				return OutClass != nullptr;
+			}
+			if (const FObjectProperty* ObjectProperty = CastField<FObjectProperty>(Property))
+			{
+				OutType = TEXT("Object");
+				OutClass = ObjectProperty->PropertyClass;
+				return OutClass != nullptr;
+			}
+			return false;
+		}
+
+		FString ReadObjectReferencePath(const FProperty* Property, const void* ValueAddress)
+		{
+			if (const FSoftObjectProperty* SoftObjectProperty = CastField<FSoftObjectProperty>(Property))
+			{
+				return SoftObjectProperty->GetPropertyValue(ValueAddress).ToSoftObjectPath().ToString();
+			}
+			if (const FObjectPropertyBase* ObjectProperty = CastField<FObjectPropertyBase>(Property))
+			{
+				const UObject* Object = ObjectProperty->GetObjectPropertyValue(ValueAddress);
+				return Object != nullptr ? Object->GetPathName() : FString();
+			}
+			return FString();
+		}
+
+		void ClearObjectReference(const FProperty* Property, void* ValueAddress)
+		{
+			if (const FSoftObjectProperty* SoftObjectProperty = CastField<FSoftObjectProperty>(Property))
+			{
+				SoftObjectProperty->SetPropertyValue(ValueAddress, FSoftObjectPtr());
+				return;
+			}
+			CastFieldChecked<FObjectPropertyBase>(Property)->SetObjectPropertyValue(ValueAddress, nullptr);
+		}
+
+		bool BuildObjectReferenceSchema(
+			const FProperty* Property,
+			TSharedPtr<FJsonValue>& OutSchema,
+			FString& OutError)
+		{
+			FString ReferenceType;
+			UClass* ConstraintClass = nullptr;
+			if (!GetObjectReferenceType(Property, ReferenceType, ConstraintClass))
+			{
+				OutError = FString::Printf(
+					TEXT("Unsupported object reference property type: %s"),
+					*Property->GetClass()->GetName());
+				return false;
+			}
+			TSharedRef<FJsonObject> Schema = MakeShared<FJsonObject>();
+			Schema->SetStringField(TEXT("kind"), TEXT("Scalar"));
+			Schema->SetStringField(TEXT("scalarType"), ReferenceType);
+			Schema->SetStringField(TEXT("classPath"), ConstraintClass->GetPathName());
+			OutSchema = MakeShared<FJsonValueObject>(Schema);
+			return true;
+		}
+
+		bool ExportObjectReference(
+			const FProperty* Property,
+			const void* ValueAddress,
+			TSharedPtr<FJsonValue>& OutValue,
+			FString& OutError)
+		{
+			FString ReferenceType;
+			UClass* ConstraintClass = nullptr;
+			if (!GetObjectReferenceType(Property, ReferenceType, ConstraintClass))
+			{
+				OutError = FString::Printf(
+					TEXT("Unsupported object reference property type: %s"),
+					*Property->GetClass()->GetName());
+				return false;
+			}
+			const FString Path = ReadObjectReferencePath(Property, ValueAddress);
+			if (Path.IsEmpty())
+			{
+				OutValue = MakeShared<FJsonValueNull>();
+				return true;
+			}
+			TSharedRef<FJsonObject> Reference = MakeShared<FJsonObject>();
+			Reference->SetStringField(TEXT("referenceType"), ReferenceType);
+			Reference->SetStringField(TEXT("path"), Path);
+			OutValue = MakeShared<FJsonValueObject>(Reference);
+			return true;
+		}
+
+		bool ImportObjectReference(
+			const FProperty* Property,
+			void* ValueAddress,
+			const TSharedPtr<FJsonValue>& JsonValue,
+			FString& OutError)
+		{
+			FString ReferenceType;
+			UClass* ConstraintClass = nullptr;
+			if (!GetObjectReferenceType(Property, ReferenceType, ConstraintClass))
+			{
+				OutError = FString::Printf(
+					TEXT("Unsupported object reference property type: %s"),
+					*Property->GetClass()->GetName());
+				return false;
+			}
+			if (!JsonValue.IsValid() || JsonValue->Type == EJson::Null)
+			{
+				ClearObjectReference(Property, ValueAddress);
+				return true;
+			}
+			if (JsonValue->Type != EJson::Object)
+			{
+				OutError = TEXT("Object reference value must be null or a {referenceType, path} object.");
+				return false;
+			}
+			const TSharedPtr<FJsonObject> Reference = JsonValue->AsObject();
+			FString ActualType;
+			FString Path;
+			if (!Reference.IsValid()
+				|| Reference->Values.Num() != 2
+				|| !Reference->TryGetStringField(TEXT("referenceType"), ActualType)
+				|| !Reference->TryGetStringField(TEXT("path"), Path))
+			{
+				OutError = TEXT("Object reference value must contain exactly referenceType and path.");
+				return false;
+			}
+			if (!ActualType.Equals(ReferenceType, ESearchCase::CaseSensitive))
+			{
+				OutError = FString::Printf(
+					TEXT("Object reference type %s does not match the field type %s."),
+					*ActualType,
+					*ReferenceType);
+				return false;
+			}
+			// A colon would name a subobject; only one whole object/class is in scope.
+			if (Path.IsEmpty() || Path.Contains(TEXT(":")))
+			{
+				OutError = TEXT("Object reference path must be one exact package object path.");
+				return false;
+			}
+
+			const bool bSoftReference = ReferenceType == TEXT("SoftObject") || ReferenceType == TEXT("SoftClass");
+			if (bSoftReference)
+			{
+				const FSoftObjectPath SoftPath(Path);
+				if (!SoftPath.IsValid())
+				{
+					OutError = FString::Printf(TEXT("Soft reference path is not a valid object path: %s"), *Path);
+					return false;
+				}
+				// Script classes live in modules, not packages, so they cannot be
+				// stat-checked; every other target must already exist on disk.
+				const FString PackageName = SoftPath.GetLongPackageName();
+				if (!PackageName.StartsWith(TEXT("/Script/")) && !FPackageName::DoesPackageExist(PackageName))
+				{
+					OutError = FString::Printf(
+						TEXT("Soft reference target package does not exist: %s"),
+						*PackageName);
+					return false;
+				}
+				CastFieldChecked<FSoftObjectProperty>(Property)->SetPropertyValue(
+					ValueAddress,
+					FSoftObjectPtr(SoftPath));
+				return true;
+			}
+
+			UObject* Loaded = LoadObject<UObject>(nullptr, *Path);
+			if (Loaded == nullptr)
+			{
+				OutError = FString::Printf(TEXT("Object reference target could not be loaded: %s"), *Path);
+				return false;
+			}
+			if (ReferenceType == TEXT("Class"))
+			{
+				UClass* LoadedClass = Cast<UClass>(Loaded);
+				if (LoadedClass == nullptr || !LoadedClass->IsChildOf(ConstraintClass))
+				{
+					OutError = FString::Printf(
+						TEXT("Object reference target %s is not a class derived from %s."),
+						*Path,
+						*ConstraintClass->GetPathName());
+					return false;
+				}
+			}
+			else if (!Loaded->IsA(ConstraintClass))
+			{
+				OutError = FString::Printf(
+					TEXT("Object reference target %s is not a %s."),
+					*Path,
+					*ConstraintClass->GetPathName());
+				return false;
+			}
+			CastFieldChecked<FObjectPropertyBase>(Property)->SetObjectPropertyValue(ValueAddress, Loaded);
+			return true;
+		}
+
 		bool BuildSchemaInternal(
 			const FProperty* Property,
 			const int32 Depth,
@@ -207,6 +433,13 @@ namespace UEAgentKit::StructuredPropertyJson
 				}
 				OutSchema = MakeShared<FJsonValueObject>(Schema);
 				return true;
+			}
+
+			FString ReferenceType;
+			UClass* ReferenceClass = nullptr;
+			if (GetObjectReferenceType(Property, ReferenceType, ReferenceClass))
+			{
+				return BuildObjectReferenceSchema(Property, OutSchema, OutError);
 			}
 
 			if (const FStructProperty* StructProperty = CastField<FStructProperty>(Property))
@@ -397,6 +630,12 @@ namespace UEAgentKit::StructuredPropertyJson
 			if (GetScalarType(Property, ScalarType, Enum))
 			{
 				return ExportScalar(Property, ValueAddress, OutValue, OutError);
+			}
+			FString ReferenceType;
+			UClass* ReferenceClass = nullptr;
+			if (GetObjectReferenceType(Property, ReferenceType, ReferenceClass))
+			{
+				return ExportObjectReference(Property, ValueAddress, OutValue, OutError);
 			}
 			if (const FStructProperty* StructProperty = CastField<FStructProperty>(Property))
 			{
@@ -722,6 +961,12 @@ namespace UEAgentKit::StructuredPropertyJson
 			if (GetScalarType(Property, ScalarType, Enum))
 			{
 				return ImportScalar(Property, ValueAddress, JsonValue, OutError);
+			}
+			FString ReferenceType;
+			UClass* ReferenceClass = nullptr;
+			if (GetObjectReferenceType(Property, ReferenceType, ReferenceClass))
+			{
+				return ImportObjectReference(Property, ValueAddress, JsonValue, OutError);
 			}
 			if (const FStructProperty* StructProperty = CastField<FStructProperty>(Property))
 			{
