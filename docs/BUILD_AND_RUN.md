@@ -200,6 +200,30 @@ python scripts\ValidateAssetCatalog.py ^
   --expect-exporter 0.8.0
 ```
 
+### 作为 Revision Export 使用
+
+Patch 类写入需要一个 Revision Export，用来在 Commit 前证明"改之前磁盘上是什么"。没有单独的制作步骤：**`RunExport.cmd` / `RunAssetCatalog.cmd` 的 `-Output` 目录就是**，只要它包含：
+
+```text
+<EXPORT>\manifest.json      projectName 必须与 .uproject 文件名一致
+<EXPORT>\canonical\...      每个资产的 Canonical JSON
+<EXPORT>\bpctx\...          Blueprint 语义（-Format bpctx/both 时）
+```
+
+启动时还会核对 SQLite 索引的 projectKey 与这个 `projectName` 相同，不一致直接拒绝启动。用法：
+
+```bat
+scripts\RunAssetCatalog.cmd -ProjectPath "<PROJECT>.uproject" -Root "/Game" -Output "Output\AssetCatalog"
+.venv\Scripts\python.exe scripts\ue-agent-mcp.py ^
+  --enable-write-tools ^
+  --enable-subprocess-workflow ^
+  --tool-profile full ^
+  --project "<PROJECT>.uproject" --engine-root "<UE_5.6>" --policy "<POLICY_JSON>" ^
+  --revision-export "Output\AssetCatalog"
+```
+
+Blueprint patch 的 Revision Export 用 `ValidateExport.py` 检查，普通资产用 `ValidateAssetCatalog.py`；两者都只读，不改导出内容。只开 `--enable-live-editor` 而不给 `--revision-export` 也能启动，但 patch 类写入会在调用时以 `revision-export-required` 拒绝——这是 live-only 写与 patch 写的分界，不是配置错误。
+
 ## 8. 启动 MCP
 
 ### 只读与 Pure Live

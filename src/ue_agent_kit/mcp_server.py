@@ -2439,7 +2439,22 @@ def _build_workflow_config(args: argparse.Namespace) -> PatchWorkflowConfig | No
         required["--revision-export"] = args.revision_export
     missing = [name for name, value in required.items() if value is None]
     if missing:
-        raise ValueError("Missing fixed workflow arguments: " + ", ".join(missing))
+        raise ValueError(
+            "Missing fixed workflow arguments: "
+            + ", ".join(missing)
+            + "\nThe fixed project, engine and Policy are decided at startup, never per tool call."
+            "\nExample:"
+            "\n  .venv\\Scripts\\python.exe scripts\\ue-agent-mcp.py --enable-write-tools"
+            " --enable-subprocess-workflow --tool-profile full"
+            '\n    --project "<PROJECT_ROOT>\\ProjectName.uproject" --engine-root "<UE_5.6>"'
+            '\n    --policy "config\\write-policy.example.json"'
+            '\n    --database ".data\\ue_agent_kit.sqlite3"'
+            '\n    --revision-export "Output\\AssetCatalog"'
+            "\nThe Revision Export is the -Output directory that RunExport.ps1 or"
+            " RunAssetCatalog.ps1 wrote (verify it with scripts\\ValidateExport.py --output <dir>);"
+            " patch writes refuse without one. With --enable-live-editor it is optional at"
+            " startup, and patch writes then refuse at use time instead."
+        )
     if not 60 <= args.process_timeout_seconds <= 7200:
         raise ValueError("--process-timeout-seconds must be from 60 through 7200")
     return PatchWorkflowConfig(

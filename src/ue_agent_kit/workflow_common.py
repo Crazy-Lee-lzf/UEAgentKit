@@ -1143,19 +1143,36 @@ class WorkflowCommonBase:
 
 
     def _validate_config(self) -> None:
-        required_files = (
-            self.config.project_path,
-            self.config.policy_path,
+        # Name the offending file and, for the two paths the operator supplied,
+        # echo it back: "A configured workflow file does not exist." told the
+        # operator nothing about which of five files was wrong.
+        for path in (self.config.project_path, self.config.policy_path):
+            if not path.is_file():
+                raise WorkflowError(
+                    "workflow-config-invalid",
+                    f"A configured workflow file does not exist: {path}",
+                )
+        required_tool_files = (
             self.config.engine_root / "Engine" / "Binaries" / "Win64" / "UnrealEditor-Cmd.exe",
             self.config.tool_root / "scripts" / "RunPatch.ps1",
             self.config.tool_root / "scripts" / "RunRollback.ps1",
             self.config.tool_root / "scripts" / "RunAssetCatalog.ps1",
         )
-        for path in required_files:
+        for path in required_tool_files:
             if not path.is_file():
-                raise WorkflowError("workflow-config-invalid", "A configured workflow file does not exist.")
+                raise WorkflowError(
+                    "workflow-config-invalid",
+                    f"The workflow installation is incomplete: {path.name} was not found"
+                    " (check --engine-root and that the tool tree is intact).",
+                )
         if self.config.revision_export is not None and not self.config.revision_export.is_dir():
-            raise WorkflowError("workflow-config-invalid", "The configured Revision Export directory does not exist.")
+            raise WorkflowError(
+                "workflow-config-invalid",
+                "The configured Revision Export directory does not exist: "
+                f"{self.config.revision_export}. It is the -Output directory of"
+                " RunExport.ps1 or RunAssetCatalog.ps1; scripts\\ValidateExport.py --output <dir>"
+                " checks one before use. Patch writes refuse without it.",
+            )
         output_root = (self.config.tool_root / "Output").resolve()
         backups_root = (self.config.tool_root / "Backups").resolve()
         if not _is_within(self.config.work_root, output_root) or self.config.work_root == output_root:
