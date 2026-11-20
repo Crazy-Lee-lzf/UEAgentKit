@@ -136,6 +136,7 @@ scripts\RunExport.cmd -ProjectPath "<PROJECT>.uproject" -Root "/Game" -Offset 60
 ```
 
 - `-Offset` / `-Limit` 默认都是 0，表示不限制；不带这两个参数时输出与以前逐字节一致。切片后为空沿用既有的 `No Blueprint assets found.` 退出码 2。
+- 资产文件被移走或删除、AssetRegistry 还留着旧条目时，导出器不再把它当资产失败：先按 `manifest.json` 的 `staleRegistryAssets` 单独列出，再继续导出其余资产，`assetCount` / `successCount` 只描述真正尝试过的资产。这样一个块不会因为两条陈旧条目整晚中止；若整块都是陈旧条目，退出码仍是 2 并说明原因。
 - 只导出资产目录、不加载资产：`scripts\RunAssetCatalog.cmd -Root "/Game" -RegistryOnly -Output "Output\AssetCatalog"`。此时 `revision.strategy` 变成 `package-stat-v1`（只有文件大小与 mtime，没有内容哈希），`assetReaderStatus` 是 `not-handled`，`assetDetails` 为空；`assetRegistry` 段与 `dependencies` 与默认导出完全一致。
 
 > 注意：registry-only 输出不带 revision，**不能覆盖已有详细行**。索引侧已按此规则处理（入站 revision 为空且库中行有 revision 时跳过，理由为 `keep-revisioned-row-over-registry-only`）；如果要让某批资产改用详细数据，用详细导出而不是再加 `--force`。另外全量目录导出不要带 `-IncludeBlueprints`，否则蓝图行会先被目录覆盖、再被分块导出覆盖一次。

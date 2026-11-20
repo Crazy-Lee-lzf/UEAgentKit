@@ -48,7 +48,8 @@ namespace BlueprintContextCommandletPrivate
 	bool SaveManifest(
 		const FString& OutputDirectory,
 		const FString& Profile,
-		const TArray<FBlueprintContextExportResult>& Results)
+		const TArray<FBlueprintContextExportResult>& Results,
+		const TArray<FString>& StaleRegistryPaths)
 	{
 		TSharedRef<FJsonObject> RootObject = MakeShared<FJsonObject>();
 		RootObject->SetStringField(TEXT("schemaVersion"), TEXT("1.1"));
@@ -79,6 +80,17 @@ namespace BlueprintContextCommandletPrivate
 			AssetObject->SetNumberField(TEXT("references"), Result.ReferenceCount);
 			Assets.Add(MakeShared<FJsonValueObject>(AssetObject));
 		}
+
+		// Registry entries whose package is gone are reported on their own axis so
+		// assetCount/successCount keep describing what was actually attempted: a
+		// chunk that skipped two moved files is complete, not partial.
+		TArray<TSharedPtr<FJsonValue>> StaleAssets;
+		for (const FString& StalePath : StaleRegistryPaths)
+		{
+			StaleAssets.Add(MakeShared<FJsonValueString>(StalePath));
+		}
+		RootObject->SetNumberField(TEXT("staleRegistryCount"), StaleRegistryPaths.Num());
+		RootObject->SetArrayField(TEXT("staleRegistryAssets"), StaleAssets);
 
 		RootObject->SetNumberField(TEXT("assetCount"), Results.Num());
 		RootObject->SetNumberField(TEXT("successCount"), SuccessCount);
@@ -262,8 +274,42 @@ int32 UBlueprintContextExportCommandlet::Main(const FString& Params)
 			AssetDataList.Num());
 	}
 
+	// A registry entry whose package is no longer on disk (the file was moved or
+	// deleted without a full rescan) cannot be loaded, and counting it as an asset
+	// failure aborted a whole nightly chunk over two moved files. Drop those
+	// entries here, after the slice so chunk boundaries stay stable, and report
+	// them separately: the chunk is complete, the registry is merely stale.
+	TArray<FString> StaleRegistryPaths;
+	AssetDataList.RemoveAll([&StaleRegistryPaths](const FAssetData& AssetData)
+	{
+		if (FPackageName::DoesPackageExist(AssetData.PackageName.ToString()))
+		{
+			return false;
+		}
+		StaleRegistryPaths.Add(AssetData.GetObjectPathString());
+		return true;
+	});
+	for (const FString& StalePath : StaleRegistryPaths)
+	{
+		UE_LOG(
+			LogBlueprintContextExport,
+			Warning,
+			TEXT("Skipping stale AssetRegistry entry (package not found on disk): %s"),
+			*StalePath);
+	}
+
 	if (AssetDataList.IsEmpty())
 	{
+		if (!StaleRegistryPaths.IsEmpty())
+		{
+			UE_LOG(
+				LogBlueprintContextExport,
+				Error,
+				TEXT("No Blueprint assets found. %d AssetRegistry entry/entries are stale and were skipped; "
+					 "rescan the content directory or clear the AssetRegistry cache."),
+				StaleRegistryPaths.Num());
+			return 2;
+		}
 		UE_LOG(LogBlueprintContextExport, Error, TEXT("No Blueprint assets found."));
 		return 2;
 	}
@@ -322,7 +368,11 @@ int32 UBlueprintContextExportCommandlet::Main(const FString& Params)
 		Results.Add(MoveTemp(Result));
 	}
 
-	if (!SaveManifest(Options.OutputDirectory, FBlueprintContextExporter::ProfileToString(Options.Profile), Results))
+	if (!SaveManifest(
+			Options.OutputDirectory,
+			FBlueprintContextExporter::ProfileToString(Options.Profile),
+			Results,
+			StaleRegistryPaths))
 	{
 		UE_LOG(LogBlueprintContextExport, Warning, TEXT("Failed to write manifest.json."));
 	}
@@ -330,8 +380,9 @@ int32 UBlueprintContextExportCommandlet::Main(const FString& Params)
 	UE_LOG(
 		LogBlueprintContextExport,
 		Display,
-		TEXT("Blueprint export finished. Success=%d Failure=%d"),
+		TEXT("Blueprint export finished. Success=%d Failure=%d StaleRegistry=%d"),
 		Results.Num() - FailureCount,
-		FailureCount);
+		FailureCount,
+		StaleRegistryPaths.Num());
 	return FailureCount == 0 ? 0 : 3;
 }
