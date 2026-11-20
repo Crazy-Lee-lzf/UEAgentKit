@@ -1018,7 +1018,12 @@ def register_asset_property_tool(
         transaction_id: str | None = None,
         editor_session_id: str | None = None,
     ) -> dict[str, Any]:
-        """One asset-property entry point: set, set_reference, set_structured (Plan/DryRun), apply, undo, discard."""
+        """One asset-property entry point: set, set_reference, set_structured (Plan/DryRun), apply, undo, discard.
+
+        set_reference takes `null` or `{referenceType, path}` where the path must
+        already resolve to an existing object or class; the write never creates
+        objects or Instanced sub-objects.
+        """
 
         try:
             handler_name, params = _asset_property_call(locals(), action)

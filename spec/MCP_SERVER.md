@@ -393,7 +393,7 @@ ue_datatable action=rename_row       row_name + new_row_name
 ```
 
 
-`ue_asset_property(action="set_reference")` maps to `setAssetReferenceProperty` and accepts `null` or an exact `{referenceType, path}` object. It only targets Data Asset top-level Object/Class/Soft Object/Soft Class properties and does not broaden the scalar `ue_asset_property(action="set")` contract.
+`ue_asset_property(action="set_reference")` maps to `setAssetReferenceProperty` and accepts `null` or an exact `{referenceType, path}` object. It only targets Data Asset top-level Object/Class/Soft Object/Soft Class properties and does not broaden the scalar `ue_asset_property(action="set")` contract. **The path must already resolve to an existing object or class**: this operation never creates an object, and it never constructs an Instanced sub-object — a field with no existing target cannot be filled through it.
 
 `ue_asset_property(action="set_structured")` maps to `setAssetStructuredProperty`. It replaces one Data Asset top-level Struct/Array/Set/Map with the Reader-exported stable schema; Struct fields must be complete and Set/Map entries must be uniquely sorted by Canonical JSON. Commit remains a separate `ue_patch(action="apply")` step.
 

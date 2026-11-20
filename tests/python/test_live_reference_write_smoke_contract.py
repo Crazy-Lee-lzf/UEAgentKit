@@ -63,6 +63,21 @@ class LiveReferenceWriteSmokeContractTests(unittest.TestCase):
         self.assertIn('"values"', fixture_plan)
         self.assertIn('"SoftObjectValue"', fixture_plan)
 
+    def test_reference_write_declares_that_the_target_must_already_exist(self) -> None:
+        # DEF-04: "live write cannot create objects" is a capability boundary, not
+        # a bug; it has to be stated where a caller reads the contract.
+        workflow_tools = (SRC_ROOT / "ue_agent_kit" / "mcp_workflow_tools.py").read_text(
+            encoding="utf-8"
+        )
+        consolidated = (SRC_ROOT / "ue_agent_kit" / "mcp_consolidated_tools.py").read_text(
+            encoding="utf-8"
+        )
+        spec = (ROOT / "spec" / "MCP_SERVER.md").read_text(encoding="utf-8")
+        for text in (workflow_tools, consolidated):
+            self.assertIn("already resolve to an existing object or class", text)
+            self.assertIn("Instanced sub-object", text)
+        self.assertIn("must already resolve to an existing object or class", spec)
+
 
 if __name__ == "__main__":
     unittest.main()

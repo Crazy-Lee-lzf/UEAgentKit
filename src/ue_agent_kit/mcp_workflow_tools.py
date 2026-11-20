@@ -675,7 +675,13 @@ def register_workflow_tools(
         mode: Literal["Plan", "DryRun"] = "Plan",
         description: str = "",
     ) -> dict[str, Any]:
-        """Plan or Dry Run one authorized Data Asset Object/Class or soft-reference change."""
+        """Plan or Dry Run one authorized Data Asset Object/Class or soft-reference change.
+
+        The value is `null` (clear) or one exact `{referenceType, path}` whose path
+        must already resolve to an existing object or class. This operation never
+        creates an object and never constructs an Instanced sub-object; a field
+        that has no existing target cannot be filled through it.
+        """
         try:
             return _run_high_level_change(
                 tool_name="ue_set_asset_reference_property",
