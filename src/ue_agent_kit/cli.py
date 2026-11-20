@@ -383,6 +383,49 @@ def build_parser() -> argparse.ArgumentParser:
     _add_memory_arguments(memory_get)
     memory_get.add_argument("record_id")
 
+    memory_list = memory_subparsers.add_parser(
+        "list",
+        help="List Memory records by status, without needing a search query.",
+    )
+    _add_memory_arguments(memory_list)
+    memory_list.add_argument(
+        "--status",
+        dest="statuses",
+        action="append",
+        choices=tuple(item.value for item in MemoryStatus),
+        default=None,
+    )
+    memory_list.add_argument(
+        "--record-type",
+        dest="record_types",
+        action="append",
+        choices=tuple(item.value for item in MemoryRecordType),
+        default=None,
+    )
+    memory_list.add_argument("--subject-key", default="")
+    memory_list.add_argument("--limit", type=int, default=50)
+
+    memory_confirm = memory_subparsers.add_parser(
+        "confirm",
+        help="Re-assert one record, restoring valid from unverified or conflicted.",
+    )
+    _add_memory_arguments(memory_confirm)
+    memory_confirm.add_argument("record_id")
+    memory_confirm.add_argument("--reason", default="re-asserted")
+
+    memory_resolve = memory_subparsers.add_parser(
+        "resolve",
+        help="Supersede the sibling records of one subject and confirm the survivor.",
+    )
+    _add_memory_arguments(memory_resolve)
+    memory_resolve.add_argument("record_id")
+    memory_resolve.add_argument("--reason", default="resolved")
+    memory_resolve.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Report which records would be superseded without changing anything.",
+    )
+
     memory_validate = memory_subparsers.add_parser(
         "validate",
         help="Mark Memory records stale when fixed index Revisions changed.",
@@ -718,6 +761,67 @@ def _docs_catalog(args: argparse.Namespace) -> DocCatalog:
     return DocCatalog(DocCatalogConfig(roots=roots, cache_path=cache_path))
 
 
+def _memory_resolve(
+    memory_service: ProjectMemoryService,
+    *,
+    record_id: str,
+    reason: str,
+    dry_run: bool,
+) -> dict[str, Any]:
+    """Retire the sibling records of one subject and re-assert the survivor.
+
+    Conflict detection marks every active record of one project+type+subject as
+    ``conflicted`` when their content differs, including a freshly created
+    replacement -- so "create a corrected record and supersede the old one" leaves
+    two conflicted rows and no valid fact. This retires the siblings into the
+    chosen survivor and then confirms it.
+    """
+    target = memory_service.get_record(record_id)
+    if target.status == MemoryStatus.SUPERSEDED:
+        raise ValueError("Cannot resolve into a superseded record; choose the active survivor.")
+    if target.status == MemoryStatus.STALE:
+        raise ValueError(
+            "Cannot resolve into a stale record: its revision set no longer matches the index. "
+            "Correct the revisions first, then confirm."
+        )
+    siblings = [
+        record
+        for record in memory_service.list_records(
+            record_types=(target.record_type,),
+            statuses=(
+                MemoryStatus.VALID,
+                MemoryStatus.UNVERIFIED,
+                MemoryStatus.CONFLICTED,
+                MemoryStatus.STALE,
+            ),
+            subject_key=target.subject_key,
+            limit=200,
+        )
+        if record.record_id != target.record_id
+    ]
+    superseded_ids = [record.record_id for record in siblings]
+    payload: dict[str, Any] = {
+        "schemaVersion": "1.0",
+        "tool": "ue_memory_resolve",
+        "projectKey": memory_service.project_key,
+        "applied": not dry_run,
+        "target": memory_record_payload(target),
+        "supersededRecordIds": superseded_ids,
+    }
+    if dry_run:
+        return payload
+    for sibling_id in superseded_ids:
+        memory_service.mark_superseded(
+            record_id=sibling_id,
+            replacement_record_id=target.record_id,
+            reason=reason,
+        )
+    payload["record"] = memory_record_payload(
+        memory_service.confirm_record(record_id=target.record_id, reason=reason)
+    )
+    return payload
+
+
 def run(args: argparse.Namespace) -> tuple[Any, int]:
     if args.command == "docs":
         catalog = _docs_catalog(args)
@@ -808,6 +912,39 @@ def run(args: argparse.Namespace) -> tuple[Any, int]:
                 "projectKey": memory_service.project_key,
                 "record": memory_record_payload(memory_service.get_record(args.record_id)),
             }, 0
+        if args.memory_command == "list":
+            records = memory_service.list_records(
+                record_types=args.record_types or (),
+                statuses=args.statuses or (),
+                subject_key=args.subject_key,
+                limit=args.limit,
+            )
+            return {
+                "schemaVersion": "1.0",
+                "tool": "ue_memory_list",
+                "projectKey": memory_service.project_key,
+                "recordCount": len(records),
+                "records": [memory_record_payload(record) for record in records],
+            }, 0
+        if args.memory_command == "confirm":
+            record = memory_service.confirm_record(
+                record_id=args.record_id,
+                reason=args.reason,
+            )
+            return {
+                "schemaVersion": "1.0",
+                "tool": "ue_memory_confirm",
+                "projectKey": memory_service.project_key,
+                "record": memory_record_payload(record),
+            }, 0
+        if args.memory_command == "resolve":
+            payload = _memory_resolve(
+                memory_service,
+                record_id=args.record_id,
+                reason=args.reason,
+                dry_run=bool(args.dry_run),
+            )
+            return payload, 0
         if args.memory_command == "validate":
             result = memory_service.validate_against_index(args.index_database)
             return {

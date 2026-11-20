@@ -319,12 +319,17 @@ Task Outcome 是不可变审计记录。后续出现新的最终结论时创建�
 ```text
 memory status
 memory search
+memory list          # 按状态/类型/主题列出，不需要搜索词
 memory get
+memory confirm       # 把 unverified / conflicted 重新确认为 valid
+memory resolve       # 把同一主题的兄弟记录 retired 掉并确认幸存者（--dry-run 可预览）
 memory validate
 memory export
 ```
 
-每个子命令都要求固定 `--memory-database` 与 `--project-key`，也可以通过 `UEAK_MEMORY_DATABASE` 和 `UEAK_PROJECT_KEY` 提供默认值。CLI 不接受 SQL、数据库表名或任意查询表达式。 空库或旧 Schema 首次打开时允许执行受控建库、Migration 和证据摘要回填；已经处于当前 Schema 时，`status`、`search`、`get` 和 `export` 不改变业务记录或状态。
+`memory list` / `memory confirm` / `memory resolve` 是 MCP 三个 action 的 CLI 对应物，用于没有 MCP 会话时的收口。`resolve` 的组合语义：目标记录必须是活动状态（`superseded` / `stale` 直接拒绝，避免把矛盾埋掉），先按 `projectKey + recordType + subjectKey` 找到其他活动兄弟记录并逐个 supersede 到目标，再 confirm 目标；`--dry-run` 只输出 `supersededRecordIds` 不改状态。
+
+每个子命令都要求固定 `--memory-database` 与 `--project-key`，也可以通过 `UEAK_MEMORY_DATABASE` 和 `UEAK_PROJECT_KEY` 提供默认值。CLI 不接受 SQL、数据库表名或任意查询表达式。 空库或旧 Schema 首次打开时允许执行受控建库、Migration 和证据摘要回填；已经处于当前 Schema 时，`status`、`search`、`list`、`get` 和 `export` 不改变业务记录或状态。
 
 `memory validate` 额外读取固定 `--index-database`，只比较 `assets.revision_value` 并更新 Memory Status，不修改索引。比较用的 Revision 映射来自索引的**全部 profile**：code profile 行的 `asset_path` 是项目相对源文件路径（例如 `Source/Game/Public/Hero.h`），不是 `/Game/...`，因此映射本身不要求资产前缀；只有记录自身的 Revision Set 仍限定 `/Game/...`（§6）。`memory export` 生成 Schema 1.0 审计 JSON：
 

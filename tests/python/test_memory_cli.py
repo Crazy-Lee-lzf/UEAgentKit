@@ -32,6 +32,8 @@ from ue_agent_kit.project_memory import (  # noqa: E402
     MemoryScope,
     MemoryScopeType,
     MemorySourceKind,
+    open_project_memory_database as open_memory_database,
+    update_memory_record,
 )
 
 
@@ -377,6 +379,104 @@ class ProjectMemoryCliTests(unittest.TestCase):
             [item["artifactKind"] for item in fetched["record"]["artifacts"]],
             ["patch", "backupManifest", "validationEvidence"],
         )
+
+    def add_rival_rule(self) -> str:
+        """A second record for the same subject: conflict detection marks both."""
+        rival = self.service.add_record(
+            MemoryRecordDraft(
+                project_key=PROJECT,
+                record_type=MemoryRecordType.PROJECT_RULE,
+                subject_key="rule:text-format",
+                title="Text format",
+                body="Tracked text files may use LF.",
+                source_kind=MemorySourceKind.USER_CONFIRMED,
+                source_ref="test:rival",
+                scopes=(MemoryScope(MemoryScopeType.PROJECT, PROJECT),),
+            )
+        )
+        return rival.record_id
+
+    def test_memory_list_filters_by_status_without_a_search_query(self) -> None:
+        rival_id = self.add_rival_rule()
+        self.assertEqual(
+            self.service.get_record(rival_id).status.value,
+            "conflicted",
+            "conflict detection should mark the rival",
+        )
+
+        payload, exit_code = run(
+            self.parse("memory", "list", "--status", "conflicted", *self.memory_arguments())
+        )
+        self.assertEqual(exit_code, 0)
+        self.assertEqual(payload["tool"], "ue_memory_list")
+        self.assertEqual(payload["recordCount"], 2)
+        self.assertEqual(
+            {record["recordId"] for record in payload["records"]},
+            {self.rule.record_id, rival_id},
+        )
+
+        listed_rule_type, _ = run(
+            self.parse(
+                "memory",
+                "list",
+                "--record-type",
+                "projectRule",
+                "--subject-key",
+                "rule:text-format",
+                *self.memory_arguments(),
+            )
+        )
+        self.assertEqual(listed_rule_type["recordCount"], 2)
+
+    def test_memory_resolve_retires_siblings_and_confirms_the_survivor(self) -> None:
+        rival_id = self.add_rival_rule()
+
+        preview, exit_code = run(
+            self.parse(
+                "memory",
+                "resolve",
+                rival_id,
+                "--dry-run",
+                *self.memory_arguments(),
+            )
+        )
+        self.assertEqual(exit_code, 0)
+        self.assertFalse(preview["applied"])
+        self.assertEqual(preview["supersededRecordIds"], [self.rule.record_id])
+        self.assertEqual(self.service.get_record(self.rule.record_id).status.value, "conflicted")
+
+        applied, exit_code = run(
+            self.parse("memory", "resolve", rival_id, *self.memory_arguments())
+        )
+        self.assertEqual(exit_code, 0)
+        self.assertTrue(applied["applied"])
+        self.assertEqual(applied["supersededRecordIds"], [self.rule.record_id])
+        self.assertEqual(self.service.get_record(self.rule.record_id).status.value, "superseded")
+        self.assertEqual(self.service.get_record(rival_id).status.value, "valid")
+
+    def test_memory_confirm_restores_valid_after_an_edit(self) -> None:
+        with open_memory_database(self.memory_path) as connection:
+            update_memory_record(
+                connection,
+                record_id=self.rule.record_id,
+                body="Tracked text files use UTF-8 without BOM, CRLF, and no trailing spaces.",
+            )
+        self.assertEqual(self.service.get_record(self.rule.record_id).status.value, "unverified")
+
+        payload, exit_code = run(
+            self.parse(
+                "memory",
+                "confirm",
+                self.rule.record_id,
+                "--reason",
+                "checked-by-hand",
+                *self.memory_arguments(),
+            )
+        )
+        self.assertEqual(exit_code, 0)
+        self.assertEqual(payload["tool"], "ue_memory_confirm")
+        self.assertEqual(payload["record"]["status"], "valid")
+        self.assertEqual(self.service.get_record(self.rule.record_id).status.value, "valid")
 
     def test_validate_marks_revision_bound_task_stale(self) -> None:
         self.build_index(REVISION_B)
