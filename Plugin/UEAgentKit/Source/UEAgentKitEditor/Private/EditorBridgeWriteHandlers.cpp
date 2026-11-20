@@ -390,7 +390,9 @@ bool FUEAgentKitEditorBridge::TryVerifyAssetPropertyLiveFastResult(
 	else
 	{
 		OutErrorCode = TEXT("live-fast-verify-operation-unsupported");
-		OutErrorMessage = TEXT("Fast Resident Verify currently supports setAssetProperty, setVariableDefault, setComponentProperty, and setPinDefault.");
+		OutErrorMessage = TEXT(
+			"Fast Resident Verify supports setAssetProperty, setVariableDefault, setComponentProperty and "
+			"setPinDefault; other operations need the receipt transactionId.");
 		return false;
 	}
 

@@ -938,7 +938,17 @@ def register_workflow_tools(
         live_apply_receipt: str = "",
         change_set_id: str = "",
     ) -> dict[str, Any]:
-        """Verify one exact pending live write against the current Editor session without any independent reload or Commandlet."""
+        """Verify one exact pending live write against the current Editor session without any independent reload or Commandlet.
+
+        Two routes. When the resolved live-apply record carries a transactionId,
+        the bridge re-reads that operation's retained live-write record, which
+        covers every operation that retains one, including material parameters and
+        DataTable rows. Without one it re-resolves the four stateless operations
+        (setAssetProperty, setVariableDefault, setComponentProperty,
+        setPinDefault); anything else returns live-fast-verify-operation-unsupported.
+        A bridge refusal keeps its own live-fast-verify-* code instead of being
+        collapsed into a generic failure.
+        """
         try:
             return workflow_service.verify_live_write_fast(
                 asset_path,
