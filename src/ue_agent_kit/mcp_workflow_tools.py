@@ -703,7 +703,14 @@ def register_workflow_tools(
         mode: Literal["Plan", "DryRun"] = "Plan",
         description: str = "",
     ) -> dict[str, Any]:
-        """Plan or Dry Run one authorized Data Asset Struct, Array, Set, or Map change."""
+        """Plan or Dry Run one authorized Data Asset Struct, Array, Set, or Map change.
+
+        Object-typed fields inside the value carry
+        `{"referenceType": "Object" | "Class" | "SoftObject" | "SoftClass",
+        "path": "<exact object path>"}`, or `null` to clear, and the target must
+        already exist: this operation never creates an object or an Instanced
+        sub-object.
+        """
         try:
             return _run_high_level_change(
                 tool_name="ue_set_asset_structured_property",
