@@ -7,7 +7,7 @@ from typing import Callable
 from .text_search import build_search_text
 
 
-CURRENT_MEMORY_SCHEMA_VERSION = 7
+CURRENT_MEMORY_SCHEMA_VERSION = 8
 
 
 @dataclass(frozen=True)
@@ -173,6 +173,24 @@ def _apply_memory_v7(connection: sqlite3.Connection) -> None:
     check_rows = connection.execute("PRAGMA quick_check").fetchall()
     if [str(row[0]) for row in check_rows] != ["ok"]:
         raise RuntimeError("Project Memory v7 migration failed PRAGMA quick_check.")
+
+
+def _apply_memory_v8(connection: sqlite3.Connection) -> None:
+    """Idempotently add v8 usage/archival columns to memory_records without touching digests."""
+    existing_columns = {
+        str(row[1]) for row in connection.execute("PRAGMA table_info(memory_records)")
+    }
+    column_specs = (
+        ("hit_count", "INTEGER NOT NULL DEFAULT 0"),
+        ("last_used_at_utc", "TEXT NOT NULL DEFAULT ''"),
+        ("archived_at_utc", "TEXT NOT NULL DEFAULT ''"),
+    )
+    for col_name, col_def in column_specs:
+        if col_name not in existing_columns:
+            connection.execute(f"ALTER TABLE memory_records ADD COLUMN {col_name} {col_def}")
+    check_rows = connection.execute("PRAGMA quick_check").fetchall()
+    if [str(row[0]) for row in check_rows] != ["ok"]:
+        raise RuntimeError("Project Memory v8 migration failed PRAGMA quick_check.")
 
 
 MEMORY_MIGRATIONS = (
@@ -620,5 +638,30 @@ CREATE VIRTUAL TABLE memory_records_fts USING fts5(
 INSERT INTO memory_records_fts(memory_records_fts) VALUES('rebuild');
 """,
         apply=_apply_memory_v7,
+    ),
+    MemoryMigration(
+        version=8,
+        description=(
+            "Add business term aliases table and non-digest usage/archival metadata "
+            "columns on memory_records"
+        ),
+        sql=r"""
+CREATE TABLE IF NOT EXISTS memory_aliases (
+    alias_id TEXT PRIMARY KEY,
+    project_key TEXT NOT NULL,
+    alias TEXT NOT NULL,
+    alias_lower TEXT NOT NULL,
+    canonical TEXT NOT NULL,
+    scope_roots_json TEXT NOT NULL DEFAULT '[]',
+    notes TEXT NOT NULL DEFAULT '',
+    created_at_utc TEXT NOT NULL,
+    updated_at_utc TEXT NOT NULL,
+    UNIQUE(project_key, alias_lower)
+);
+
+CREATE INDEX IF NOT EXISTS memory_aliases_project_idx
+    ON memory_aliases(project_key, alias_lower);
+""",
+        apply=_apply_memory_v8,
     ),
 )

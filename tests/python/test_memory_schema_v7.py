@@ -364,7 +364,7 @@ class V6ToV7MigrationTests(_V6Fixture):
     def test_migration_preserves_six_legacy_records_and_linked_data(self) -> None:
         with open_project_memory_database(self.database_path) as connection:
             self.assertEqual(get_schema_version(connection), CURRENT_MEMORY_SCHEMA_VERSION)
-            self.assertEqual(CURRENT_MEMORY_SCHEMA_VERSION, 7)
+            self.assertEqual(CURRENT_MEMORY_SCHEMA_VERSION, 8)
             self.assertEqual(
                 connection.execute("SELECT COUNT(*) FROM memory_records").fetchone()[0],
                 6,
@@ -601,7 +601,7 @@ class V7TriggerAndReopenTests(_V6Fixture):
             ).fetchall()
             self.assertEqual(
                 connection.execute("SELECT COUNT(*) FROM memory_schema_migrations").fetchone()[0],
-                7,
+                CURRENT_MEMORY_SCHEMA_VERSION,
             )
         with open_project_memory_database(self.database_path) as reopened:
             second = reopened.execute(
@@ -610,13 +610,13 @@ class V7TriggerAndReopenTests(_V6Fixture):
             self.assertEqual([tuple(row) for row in second], [tuple(row) for row in first])
             self.assertEqual(
                 reopened.execute("SELECT COUNT(*) FROM memory_schema_migrations").fetchone()[0],
-                7,
+                CURRENT_MEMORY_SCHEMA_VERSION,
             )
             self.assertEqual(reopened.execute("PRAGMA journal_mode").fetchone()[0], "wal")
         with open_project_memory_database(
             self.database_path, readonly=True, immutable=True
         ) as frozen:
-            self.assertEqual(get_schema_version(frozen), 7)
+            self.assertEqual(get_schema_version(frozen), CURRENT_MEMORY_SCHEMA_VERSION)
             self.assertEqual(
                 self._ids(frozen, "\u62a4\u7532"),
                 [RECORD_IDS["han"]],
@@ -649,7 +649,7 @@ class FailClosedTests(_V6Fixture):
             pass
         raw = sqlite3.connect(self.database_path)
         try:
-            raw.execute("PRAGMA user_version = 8")
+            raw.execute(f"PRAGMA user_version = {CURRENT_MEMORY_SCHEMA_VERSION + 1}")
             raw.commit()
         finally:
             raw.close()
@@ -661,7 +661,10 @@ class FailClosedTests(_V6Fixture):
                 pass
         raw = sqlite3.connect(self.database_path)
         try:
-            self.assertEqual(int(raw.execute("PRAGMA user_version").fetchone()[0]), 8)
+            self.assertEqual(
+                int(raw.execute("PRAGMA user_version").fetchone()[0]),
+                CURRENT_MEMORY_SCHEMA_VERSION + 1,
+            )
             self.assertEqual(raw.execute("SELECT COUNT(*) FROM memory_records").fetchone()[0], 6)
         finally:
             raw.close()
@@ -751,7 +754,7 @@ class FailClosedTests(_V6Fixture):
             raw.close()
 
         with open_project_memory_database(interrupted) as connection:
-            self.assertEqual(get_schema_version(connection), 7)
+            self.assertEqual(get_schema_version(connection), CURRENT_MEMORY_SCHEMA_VERSION)
             self.assertEqual(self._ids(connection, "\u62a4\u7532"), [RECORD_IDS["han"]])
 
 
@@ -766,9 +769,12 @@ class FreshSchemaV7Tests(unittest.TestCase):
 
     def test_fresh_database_is_v7_with_search_text_and_external_content_fts(self) -> None:
         with open_project_memory_database(self.database_path) as connection:
-            self.assertEqual(get_schema_version(connection), 7)
+            self.assertEqual(get_schema_version(connection), CURRENT_MEMORY_SCHEMA_VERSION)
             record_columns = [str(row[1]) for row in connection.execute("PRAGMA table_info(memory_records)")]
             self.assertIn("search_text", record_columns)
+            self.assertIn("hit_count", record_columns)
+            self.assertIn("last_used_at_utc", record_columns)
+            self.assertIn("archived_at_utc", record_columns)
             self.assertEqual(
                 [str(row[1]) for row in connection.execute("PRAGMA table_info(memory_records_fts)")],
                 ["subject_key", "title", "body", "source_ref", "details_json", "search_text"],

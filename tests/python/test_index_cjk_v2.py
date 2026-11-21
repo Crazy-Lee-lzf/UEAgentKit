@@ -271,7 +271,7 @@ class SchemaV2Tests(unittest.TestCase):
         self.assertEqual(CURRENT_SCHEMA_VERSION, 2)
         self.assertEqual(INDEX_REBUILD_REQUIRED_FROM, 2)
         self.assertEqual(INDEX_SCHEMA_TAG, "index-v2-cjk-fts")
-        self.assertEqual(CURRENT_MEMORY_SCHEMA_VERSION, 7)
+        self.assertEqual(CURRENT_MEMORY_SCHEMA_VERSION, 8)
 
     def test_fresh_database_has_genuine_v2_shape_and_tags(self) -> None:
         with tempfile.TemporaryDirectory(prefix="ueak_index_v2_schema_") as temporary_root:

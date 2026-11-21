@@ -61,7 +61,7 @@ class MemoryTreeTests(unittest.TestCase):
                 int(connection.execute("PRAGMA user_version").fetchone()[0]),
                 CURRENT_MEMORY_SCHEMA_VERSION,
             )
-            self.assertEqual(CURRENT_MEMORY_SCHEMA_VERSION, 7)
+            self.assertEqual(CURRENT_MEMORY_SCHEMA_VERSION, 8)
             tables = {
                 str(row[0])
                 for row in connection.execute(

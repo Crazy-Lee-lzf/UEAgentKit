@@ -585,7 +585,7 @@ class ProjectMemoryServiceTests(unittest.TestCase):
 
         reopened = ProjectMemoryService(database_path=self.memory_path, project_key=PROJECT)
         status = reopened.status()
-        self.assertEqual(status.schema_version, 7)
+        self.assertEqual(status.schema_version, 8)
         self.assertEqual(status.record_count, 1)
         injected = reopened.get_injection_context(query="compatibility")
         self.assertTrue(injected["available"])
@@ -599,6 +599,122 @@ class ProjectMemoryServiceTests(unittest.TestCase):
                 connection.execute("SELECT COUNT(*) FROM memory_context_entries").fetchone()[0],
                 1,
             )
+
+    def test_v7_to_v8_lossless_migration_preserves_digests_and_audit_report(self) -> None:
+        import sqlite3
+        from ue_agent_kit.memory_reports import build_memory_audit_report
+        from ue_agent_kit.memory_schema import MEMORY_MIGRATIONS
+
+        v7_path = Path(self.temporary.name) / "genuine-v7.sqlite3"
+        raw = sqlite3.connect(v7_path)
+        try:
+            for migration in MEMORY_MIGRATIONS:
+                if migration.version > 7:
+                    continue
+                raw.executescript(migration.sql)
+                if migration.apply is not None:
+                    migration.apply(raw)
+                raw.execute(
+                    "INSERT INTO memory_schema_migrations(version, description, applied_at_utc) VALUES (?, ?, ?)",
+                    (migration.version, migration.description, "2026-10-01T00:00:00Z"),
+                )
+                raw.execute(f"PRAGMA user_version = {migration.version}")
+                raw.commit()
+            created = create_memory_record(
+                raw,
+                self.draft(
+                    record_type=MemoryRecordType.PROJECT_RULE,
+                    subject_key="rule:v7-migration-audit",
+                    title="V7 migration audit rule",
+                    body="Must survive v7->v8 migration with identical digests.",
+                    source_kind=MemorySourceKind.USER_CONFIRMED,
+                ),
+            )
+            before_events = raw.execute(
+                "SELECT event_id, record_id, from_status, to_status, reason FROM memory_status_events ORDER BY event_id"
+            ).fetchall()
+            self.assertEqual(int(raw.execute("PRAGMA user_version").fetchone()[0]), 7)
+        finally:
+            raw.close()
+
+        v7_service = ProjectMemoryService(database_path=v7_path, project_key=PROJECT)
+        status = v7_service.status()
+        self.assertEqual(status.schema_version, 8)
+        loaded = v7_service.get_record(created.record_id)
+        self.assertEqual(loaded.record_id, created.record_id)
+        self.assertEqual(loaded.content_sha256, created.content_sha256)
+        self.assertEqual(loaded.evidence_sha256, created.evidence_sha256)
+        self.assertEqual(loaded.hit_count, 0)
+        self.assertEqual(loaded.last_used_at_utc, "")
+        self.assertEqual(loaded.archived_at_utc, "")
+
+        with open_project_memory_database(v7_path) as connection:
+            after_events = [
+                tuple(row)
+                for row in connection.execute(
+                    "SELECT event_id, record_id, from_status, to_status, reason FROM memory_status_events ORDER BY event_id"
+                ).fetchall()
+            ]
+            self.assertEqual(after_events, [tuple(row) for row in before_events])
+            tables = {
+                str(row[0])
+                for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+            }
+            self.assertIn("memory_aliases", tables)
+
+        report = build_memory_audit_report(v7_service)
+        self.assertEqual(report["memorySchemaVersion"], 8)
+        self.assertTrue(report["integrity"]["allRecordDigestsVerified"])
+        self.assertEqual(report["recordCount"], 1)
+
+    def test_cpp_source_revision_anchors_validate_against_code_profile_index(self) -> None:
+        cpp_path = "Source/Game/Public/Hero.h"
+        for invalid_path in (
+            "Source/../Secret.h",
+            "Source\\Game\\Public\\Hero.h",
+            "C:/Source/Game/Public/Hero.h",
+            "Source/",
+            "Plugins/Other/File.h",
+        ):
+            with self.subTest(invalid_path=invalid_path):
+                with self.assertRaisesRegex(ValueError, "/Game/|Source/"):
+                    self.service.add_record(
+                        self.draft(
+                            subject_key="code:invalid",
+                            source_kind=MemorySourceKind.TOOL_OBSERVED,
+                            revision_set=(MemoryRevision(invalid_path, "sha256:code"),),
+                        )
+                    )
+
+        code_record = self.service.add_record(
+            self.draft(
+                record_type=MemoryRecordType.PROJECT_FACT,
+                subject_key="code:hero-header",
+                title="AHero header contract",
+                body="Hero.h defines the primary combat attribute set.",
+                source_kind=MemorySourceKind.TOOL_OBSERVED,
+                scopes=(MemoryScope(MemoryScopeType.FILE, cpp_path),),
+                revision_set=(MemoryRevision(cpp_path, "sha256:code"),),
+            )
+        )
+        self.assertEqual(code_record.status, MemoryStatus.VALID)
+        self.assertEqual(code_record.revision_set[0].asset_path, cpp_path)
+
+        self.write_index(revision="sha256:a", include_code_profile=True)
+        matching = self.service.validate_against_index(self.index_path)
+        self.assertIn(code_record.record_id, matching.invalidation.checked_record_ids)
+        self.assertEqual(matching.invalidation.stale_record_ids, ())
+        self.assertEqual(self.service.get_record(code_record.record_id).status, MemoryStatus.VALID)
+
+        with open_database(self.index_path) as connection:
+            connection.execute(
+                "UPDATE assets SET revision_value = 'sha256:code-v2' WHERE asset_path = ?",
+                (cpp_path,),
+            )
+            connection.commit()
+        mismatched = self.service.validate_against_index(self.index_path)
+        self.assertEqual(mismatched.invalidation.stale_record_ids, (code_record.record_id,))
+        self.assertEqual(self.service.get_record(code_record.record_id).status, MemoryStatus.STALE)
 
 
 if __name__ == "__main__":

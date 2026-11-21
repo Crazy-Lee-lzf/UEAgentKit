@@ -212,6 +212,9 @@ class MemoryRecord:
     artifacts: tuple[MemoryArtifact, ...]
     relations: tuple[MemoryRelation, ...]
     details: dict[str, Any]
+    hit_count: int = 0
+    last_used_at_utc: str = ""
+    archived_at_utc: str = ""
 
 
 @dataclass(frozen=True)
@@ -339,7 +342,7 @@ def _assert_migration_start_state(connection: sqlite3.Connection, current_versio
 
 
 def assert_memory_schema_current(connection: sqlite3.Connection) -> None:
-    """Validate the v7 physical shape used by the CJK-aware search paths."""
+    """Validate the current v8 physical shape (CJK FTS5 + aliases + usage/archival columns)."""
     version = get_schema_version(connection)
     if version != CURRENT_MEMORY_SCHEMA_VERSION:
         raise RuntimeError(
@@ -349,6 +352,12 @@ def assert_memory_schema_current(connection: sqlite3.Connection) -> None:
     record_columns = set(_table_columns(connection, "memory_records"))
     if "search_text" not in record_columns:
         raise RuntimeError("Project Memory FTS5 schema is incomplete: search_text column is missing.")
+    for v8_col in ("hit_count", "last_used_at_utc", "archived_at_utc"):
+        if v8_col not in record_columns:
+            raise RuntimeError(f"Project Memory schema 8 is incomplete: {v8_col} column is missing.")
+    tables = _sqlite_object_names(connection, "table")
+    if "memory_aliases" not in tables:
+        raise RuntimeError("Project Memory schema 8 is incomplete: memory_aliases table is missing.")
     fts_columns = set(_table_columns(connection, "memory_records_fts"))
     missing_fts_columns = [name for name in _MEMORY_FTS_COLUMNS if name not in fts_columns]
     if missing_fts_columns:
@@ -543,6 +552,21 @@ def _normalize_scopes(scopes: Sequence[MemoryScope]) -> tuple[MemoryScope, ...]:
     return tuple(normalized)
 
 
+def _is_valid_revision_anchor_path(asset_path: str) -> bool:
+    if "\\" in asset_path or "\x00" in asset_path:
+        return False
+    if re.match(r"^[A-Za-z]:", asset_path):
+        return False
+    parts = asset_path.split("/")
+    if ".." in parts or "." in parts:
+        return False
+    if asset_path.startswith("/Game/"):
+        return len(asset_path) > len("/Game/") and all(bool(part) for part in parts[1:])
+    if asset_path.startswith("Source/"):
+        return len(asset_path) > len("Source/") and all(bool(part) for part in parts)
+    return False
+
+
 def _normalize_revisions(revisions: Sequence[MemoryRevision]) -> tuple[MemoryRevision, ...]:
     normalized: list[MemoryRevision] = []
     seen: set[str] = set()
@@ -550,8 +574,10 @@ def _normalize_revisions(revisions: Sequence[MemoryRevision]) -> tuple[MemoryRev
         if not isinstance(revision, MemoryRevision):
             raise ValueError(f"revision_set[{index}] must be a MemoryRevision.")
         asset_path = _require_text(revision.asset_path, f"revision_set[{index}].asset_path")
-        if not asset_path.startswith("/Game/"):
-            raise ValueError(f"revision_set[{index}].asset_path must start with /Game/.")
+        if not _is_valid_revision_anchor_path(asset_path):
+            raise ValueError(
+                f"revision_set[{index}].asset_path must start with /Game/ or be a safe relative POSIX Source/... path."
+            )
         revision_value = _require_text(revision.revision, f"revision_set[{index}].revision")
         if asset_path in seen:
             raise ValueError("revision_set must not contain duplicate asset paths.")
@@ -1136,32 +1162,66 @@ def _load_relations(connection: sqlite3.Connection, record_id: str) -> tuple[Mem
 
 def get_memory_record(connection: sqlite3.Connection, record_id: str) -> MemoryRecord:
     normalized_id = _require_text(record_id, "record_id")
-    row = connection.execute(
-        """
-        SELECT
-            record_id,
-            project_key,
-            record_type,
-            subject_key,
-            title,
-            body,
-            source_kind,
-            source_ref,
-            confidence,
-            status,
-            content_sha256,
-            evidence_sha256,
-            created_at_utc,
-            observed_at_utc,
-            updated_at_utc,
-            COALESCE(superseded_by_record_id, ''),
-            COALESCE(node_id, ''),
-            details_json
-        FROM memory_records
-        WHERE record_id = ?
-        """,
-        (normalized_id,),
-    ).fetchone()
+    try:
+        row = connection.execute(
+            """
+            SELECT
+                record_id,
+                project_key,
+                record_type,
+                subject_key,
+                title,
+                body,
+                source_kind,
+                source_ref,
+                confidence,
+                status,
+                content_sha256,
+                evidence_sha256,
+                created_at_utc,
+                observed_at_utc,
+                updated_at_utc,
+                COALESCE(superseded_by_record_id, ''),
+                COALESCE(node_id, ''),
+                details_json,
+                COALESCE(hit_count, 0),
+                COALESCE(last_used_at_utc, ''),
+                COALESCE(archived_at_utc, '')
+            FROM memory_records
+            WHERE record_id = ?
+            """,
+            (normalized_id,),
+        ).fetchone()
+    except sqlite3.OperationalError as exc:
+        if "hit_count" not in str(exc):
+            raise
+        legacy_row = connection.execute(
+            """
+            SELECT
+                record_id,
+                project_key,
+                record_type,
+                subject_key,
+                title,
+                body,
+                source_kind,
+                source_ref,
+                confidence,
+                status,
+                content_sha256,
+                evidence_sha256,
+                created_at_utc,
+                observed_at_utc,
+                updated_at_utc,
+                COALESCE(superseded_by_record_id, ''),
+                COALESCE(node_id, ''),
+                details_json
+            FROM memory_records
+            WHERE record_id = ?
+            """,
+            (normalized_id,),
+        ).fetchone()
+        row = (*legacy_row, 0, "", "") if legacy_row is not None else None
     if row is None:
         raise KeyError(f"Project Memory record not found: {normalized_id}")
     scopes = _load_scopes(connection, normalized_id)
@@ -1191,6 +1251,9 @@ def get_memory_record(connection: sqlite3.Connection, record_id: str) -> MemoryR
         artifacts=artifacts,
         relations=_load_relations(connection, normalized_id),
         details=details,
+        hit_count=int(row[18]),
+        last_used_at_utc=str(row[19]),
+        archived_at_utc=str(row[20]),
     )
     expected_content = _content_sha256(
         record_type=record.record_type,
