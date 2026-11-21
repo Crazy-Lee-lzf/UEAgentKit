@@ -524,8 +524,6 @@ def register_datatable_tool(
 MEMORY_READ_ACTIONS: dict[str, tuple[str, ...]] = {
     "search": ("query", "record_types", "statuses", "scope_type", "scope_key", "limit"),
     "get": ("record_id",),
-    "list_l0_events": ("event_kinds", "change_set_id", "distilled", "limit"),
-    "get_l0_event": ("event_id",),
     "get_context": (
         "query",
         "node_path",
@@ -552,7 +550,6 @@ MEMORY_READ_REQUIRED: dict[str, tuple[str, ...]] = {
     "search": ("query",),
     "get": ("record_id",),
     "expand_node": ("path",),
-    "get_l0_event": ("event_id",),
     "get_evidence": ("record_id",),
 }
 
@@ -705,23 +702,19 @@ def register_memory_read_tool(
     read_annotations: Any,
     error_response: Any,
 ) -> None:
-    """Register ``ue_memory`` in front of the seven read-only memory tools."""
+    """Register ``ue_memory`` in front of the five read-only memory tools."""
 
     @server.tool(annotations=read_annotations)
     def ue_memory(
         action: str,
         query: str | None = None,
         record_id: str | None = None,
-        event_id: str | None = None,
         path: str | None = None,
         node_path: str | None = None,
         record_types: list[str] | None = None,
         statuses: list[str] | None = None,
         scope_type: str | None = None,
         scope_key: str | None = None,
-        event_kinds: list[str] | None = None,
-        change_set_id: str | None = None,
-        distilled: bool | None = None,
         asset_paths: list[str] | None = None,
         detail_level: int | None = None,
         depth: int | None = None,
@@ -731,7 +724,7 @@ def register_memory_read_tool(
         max_depth: int | None = None,
         limit: int | None = None,
     ) -> dict[str, Any]:
-        """One read-only Project Memory entry point: search, get, list_l0_events, get_l0_event, get_context, expand_node, get_evidence."""
+        """One read-only Project Memory entry point: search, get, get_context, expand_node, get_evidence."""
 
         try:
             handler_name, params = _memory_read_call(locals(), action)

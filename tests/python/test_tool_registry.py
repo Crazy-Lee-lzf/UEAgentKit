@@ -24,8 +24,6 @@ EXPECTED_MEMORY_TOOLS = [
     "ue_memory",
     "ue_memory_search",
     "ue_memory_get",
-    "ue_memory_list_l0_events",
-    "ue_memory_get_l0_event",
     "ue_memory_write",
     "ue_memory_add_rule",
     "ue_memory_record_finding",
@@ -191,14 +189,14 @@ class ToolRegistryTests(unittest.TestCase):
             tool_names_for_mode(memory_enabled=True),
             QUERY_TOOL_NAMES + EXPECTED_MEMORY_TOOLS,
         )
-        self.assertEqual(len(tool_names_for_mode(memory_enabled=True)), 31)
+        self.assertEqual(len(tool_names_for_mode(memory_enabled=True)), 29)
         self.assertEqual(
             len(tool_names_for_mode(live_editor_enabled=True, memory_enabled=True)),
-            79,
+            77,
         )
         self.assertEqual(
             len(tool_names_for_mode(workflow_enabled=True, memory_enabled=True)),
-            101,
+            99,
         )
         self.assertEqual(
             len(
@@ -208,7 +206,7 @@ class ToolRegistryTests(unittest.TestCase):
                     memory_enabled=True,
                 )
             ),
-            149,
+            147,
         )
 
     def test_mcp_registration_and_editor_readers_remain_split(self) -> None:

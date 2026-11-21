@@ -52,19 +52,21 @@ class ProjectMemoryServiceTests(unittest.TestCase):
         project_key: str = PROJECT,
         record_type: MemoryRecordType = MemoryRecordType.PROJECT_FACT,
         subject_key: str = "asset:player:max-health",
+        title: str = "Player max health",
         body: str = "Player max health is 100.",
         source_kind: MemorySourceKind = MemorySourceKind.USER_CONFIRMED,
+        scopes: tuple[MemoryScope, ...] = (MemoryScope(MemoryScopeType.ASSET, ASSET),),
         revision_set: tuple[MemoryRevision, ...] = (),
     ) -> MemoryRecordDraft:
         return MemoryRecordDraft(
             project_key=project_key,
             record_type=record_type,
             subject_key=subject_key,
-            title="Player max health",
+            title=title,
             body=body,
             source_kind=source_kind,
             source_ref="test",
-            scopes=(MemoryScope(MemoryScopeType.ASSET, ASSET),),
+            scopes=scopes,
             revision_set=revision_set,
         )
 
@@ -339,6 +341,264 @@ class ProjectMemoryServiceTests(unittest.TestCase):
         )
         self.assertEqual(superseded.status, MemoryStatus.SUPERSEDED)
         self.assertEqual(superseded.superseded_by_record_id, replacement.record_id)
+
+    def test_realtime_get_injection_context_prioritizes_scopes_types_and_query(self) -> None:
+        fact = self.service.add_record(
+            self.draft(
+                record_type=MemoryRecordType.PROJECT_FACT,
+                subject_key="fact:combat:general",
+                title="General combat fact",
+                body="General combat fact matching damage query.",
+                source_kind=MemorySourceKind.USER_CONFIRMED,
+                scopes=(MemoryScope(MemoryScopeType.PROJECT, PROJECT),),
+            )
+        )
+        rule_global = self.service.add_record(
+            self.draft(
+                record_type=MemoryRecordType.PROJECT_RULE,
+                subject_key="rule:global",
+                title="Global project rule",
+                body="Always validate before saving packages.",
+                source_kind=MemorySourceKind.USER_CONFIRMED,
+                scopes=(MemoryScope(MemoryScopeType.PROJECT, PROJECT),),
+            )
+        )
+        issue_scoped = self.service.add_record(
+            self.draft(
+                record_type=MemoryRecordType.KNOWN_ISSUE,
+                subject_key="issue:hero",
+                title="BP_PlayerCharacter known issue",
+                body="Known issue on BP_PlayerCharacter replication.",
+                source_kind=MemorySourceKind.USER_CONFIRMED,
+                scopes=(MemoryScope(MemoryScopeType.ASSET, ASSET, {"assetClass": "Blueprint"}),),
+            )
+        )
+        decision_dir = self.service.add_record(
+            self.draft(
+                record_type=MemoryRecordType.DECISION_RECORD,
+                subject_key="decision:characters-dir",
+                title="Characters folder decision",
+                body="All /Game/Characters assets share the base pawn interface.",
+                source_kind=MemorySourceKind.USER_CONFIRMED,
+                scopes=(MemoryScope(MemoryScopeType.ASSET, "/Game/Characters"),),
+            )
+        )
+
+        payload = self.service.get_injection_context(
+            query="damage",
+            asset_paths=(ASSET,),
+            asset_classes=("Blueprint",),
+        )
+        self.assertTrue(payload["available"])
+        self.assertFalse(payload["stale"])
+        self.assertFalse(payload["truncated"])
+        self.assertEqual(payload["l3Count"], 3)
+        self.assertEqual(payload["l2Count"], 1)
+        self.assertEqual(
+            payload["recordIds"],
+            [
+                issue_scoped.record_id,
+                decision_dir.record_id,
+                rule_global.record_id,
+                fact.record_id,
+            ],
+        )
+
+    def test_realtime_get_injection_context_excludes_stale_superseded_and_ephemeral(self) -> None:
+        valid_rule = self.service.add_record(
+            self.draft(
+                record_type=MemoryRecordType.PROJECT_RULE,
+                subject_key="rule:keep",
+                title="Active rule",
+                body="Keep this active rule.",
+                source_kind=MemorySourceKind.USER_CONFIRMED,
+            )
+        )
+        stale_candidate = self.service.add_record(
+            self.draft(
+                record_type=MemoryRecordType.KNOWN_ISSUE,
+                subject_key="issue:stale",
+                title="Stale known issue",
+                body="Should become stale and be excluded.",
+                source_kind=MemorySourceKind.TOOL_OBSERVED,
+                revision_set=(MemoryRevision(ASSET, "sha256:old"),),
+            )
+        )
+        with open_project_memory_database(self.memory_path) as connection:
+            invalidate_memory_revisions(
+                connection,
+                project_key=PROJECT,
+                current_revisions={ASSET: "sha256:new"},
+            )
+        self.assertEqual(self.service.get_record(stale_candidate.record_id).status, MemoryStatus.STALE)
+
+        old_decision = self.service.add_record(
+            self.draft(
+                record_type=MemoryRecordType.DECISION_RECORD,
+                subject_key="decision:replace",
+                title="Old decision",
+                body="Superseded decision body.",
+                source_kind=MemorySourceKind.USER_CONFIRMED,
+            )
+        )
+        new_decision = self.service.add_record(
+            self.draft(
+                record_type=MemoryRecordType.DECISION_RECORD,
+                subject_key="decision:replace",
+                title="New decision",
+                body="Replacement decision body.",
+                source_kind=MemorySourceKind.USER_CONFIRMED,
+            )
+        )
+        self.service.mark_superseded(
+            record_id=old_decision.record_id,
+            replacement_record_id=new_decision.record_id,
+            reason="superseded",
+        )
+        self.service.confirm_record(record_id=new_decision.record_id, reason="confirmed")
+
+        # Unverified model-inferred record, taskRecord, and runtimeEvidence must be excluded.
+        self.service.add_record(
+            self.draft(
+                record_type=MemoryRecordType.PROJECT_FACT,
+                subject_key="fact:unverified",
+                title="Unverified fact",
+                body="Model inferred unverified fact.",
+                source_kind=MemorySourceKind.MODEL_INFERRED,
+            )
+        )
+        self.service.add_record(
+            self.draft(
+                record_type=MemoryRecordType.TASK_RECORD,
+                subject_key="task:ephemeral",
+                title="Completed task record",
+                body="Task record body must not auto-inject.",
+                source_kind=MemorySourceKind.USER_CONFIRMED,
+            )
+        )
+        self.service.add_record(
+            self.draft(
+                record_type=MemoryRecordType.RUNTIME_EVIDENCE,
+                subject_key="evidence:ephemeral",
+                title="Runtime evidence log",
+                body="Runtime evidence body must not auto-inject.",
+                source_kind=MemorySourceKind.USER_CONFIRMED,
+            )
+        )
+
+        payload = self.service.get_injection_context(query="decision rule")
+        self.assertTrue(payload["available"])
+        self.assertEqual(
+            set(payload["recordIds"]),
+            {valid_rule.record_id, new_decision.record_id},
+        )
+        self.assertNotIn("Stale known issue", payload["text"])
+        self.assertNotIn("Superseded decision body", payload["text"])
+        self.assertNotIn("Unverified fact", payload["text"])
+        self.assertNotIn("Task record body", payload["text"])
+        self.assertNotIn("Runtime evidence body", payload["text"])
+
+    def test_realtime_get_injection_context_enforces_strict_token_and_char_budget(self) -> None:
+        for index in range(15):
+            self.service.add_record(
+                self.draft(
+                    record_type=MemoryRecordType.PROJECT_RULE,
+                    subject_key=f"rule:budget:{index:02d}",
+                    title=f"Budget rule {index:02d}",
+                    body=("Strict token budget verification sentence. " * 8) + f"#{index:02d}",
+                    source_kind=MemorySourceKind.USER_CONFIRMED,
+                )
+            )
+        default_payload = self.service.get_injection_context()
+        self.assertTrue(default_payload["available"])
+        self.assertTrue(default_payload["truncated"])
+        self.assertLessEqual(default_payload["contentChars"], 3200)
+        self.assertLessEqual(default_payload["estimatedTokens"], 800)
+
+        tight_payload = self.service.get_injection_context(max_chars=400, max_estimated_tokens=100)
+        self.assertTrue(tight_payload["available"])
+        self.assertTrue(tight_payload["truncated"])
+        self.assertLessEqual(tight_payload["contentChars"], 400)
+        self.assertLessEqual(tight_payload["estimatedTokens"], 100)
+        self.assertEqual(tight_payload["l3Count"], 1)
+
+    def test_v7_database_with_populated_legacy_tables_opens_and_queries_cleanly(self) -> None:
+        rule = self.service.add_record(
+            self.draft(
+                record_type=MemoryRecordType.PROJECT_RULE,
+                subject_key="rule:v7-compat",
+                title="v7 backward compatibility rule",
+                body="Existing v7 databases with legacy tables must open with zero data loss.",
+                source_kind=MemorySourceKind.USER_CONFIRMED,
+            )
+        )
+        with open_project_memory_database(self.memory_path) as connection:
+            connection.execute(
+                """
+                INSERT INTO memory_evidence_chains(
+                    chain_id, project_key, hypothesis, context_json, verdict,
+                    confidence, created_at_utc, verified_at_utc
+                ) VALUES ('chain_legacy', ?, 'hyp', '{}', 'inconclusive', 'medium',
+                          '2026-09-01T00:00:00Z', '')
+                """,
+                (PROJECT,),
+            )
+            connection.execute(
+                """
+                INSERT INTO memory_l0_events(
+                    event_id, project_key, event_kind, occurred_at_utc, source_ref,
+                    artifact_ref, artifact_digest, lifecycle_state, outcome,
+                    asset_paths_json, change_set_id, hypothesis_id, details_json, distilled
+                ) VALUES ('l0_legacy', ?, 'live_write', '2026-09-01T00:00:00Z', 'src',
+                          'art.json', 'sha256:00', 'applied', 'success', '[]', '', 'chain_legacy', '{}', 0)
+                """,
+                (PROJECT,),
+            )
+            connection.execute(
+                """
+                INSERT INTO memory_embeddings(
+                    record_id, model_id, dim, content_sha256, embedding, created_at_utc, updated_at_utc
+                ) VALUES (?, 'legacy-model', 4, ?, ?, '2026-09-01T00:00:00Z', '2026-09-01T00:00:00Z')
+                """,
+                (rule.record_id, rule.content_sha256, b"\x00" * 16),
+            )
+            connection.execute(
+                """
+                INSERT INTO memory_context_state(
+                    project_key, source_generation, built_generation, snapshot_id,
+                    index_snapshot_id, source_digest, built_at_utc
+                ) VALUES (?, 3, 3, 'ctxsnap_legacy', 'sha256:idx', 'sha256:src', '2026-09-01T00:00:00Z')
+                """,
+                (PROJECT,),
+            )
+            connection.execute(
+                """
+                INSERT INTO memory_context_entries(
+                    entry_id, project_key, layer, context_key, ordinal, title, body,
+                    match_json, source_bindings_json, content_sha256
+                ) VALUES ('ctx_legacy', ?, 'L3', 'key_legacy', 0, 'legacy', 'legacy body',
+                          '{}', '[]', 'sha256:entry')
+                """,
+                (PROJECT,),
+            )
+            connection.commit()
+
+        reopened = ProjectMemoryService(database_path=self.memory_path, project_key=PROJECT)
+        status = reopened.status()
+        self.assertEqual(status.schema_version, 7)
+        self.assertEqual(status.record_count, 1)
+        injected = reopened.get_injection_context(query="compatibility")
+        self.assertTrue(injected["available"])
+        self.assertIn("v7 backward compatibility rule", injected["text"])
+        with open_project_memory_database(self.memory_path) as connection:
+            self.assertEqual(
+                connection.execute("SELECT COUNT(*) FROM memory_l0_events").fetchone()[0],
+                1,
+            )
+            self.assertEqual(
+                connection.execute("SELECT COUNT(*) FROM memory_context_entries").fetchone()[0],
+                1,
+            )
 
 
 if __name__ == "__main__":

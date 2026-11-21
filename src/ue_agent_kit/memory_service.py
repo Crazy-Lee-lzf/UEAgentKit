@@ -24,32 +24,16 @@ from .active_work import (
 )
 from .database import get_metadata, get_schema_version, open_database
 from .memory_context import (
+    INJECTION_MAX_CONTENT_CHARS,
+    INJECTION_MAX_ESTIMATED_TOKENS,
     ContextBudget,
     RecallBudget,
     build_memory_context,
     evidence_payload,
     expand_memory_node,
-)
-from .memory_distill import (
-    DistillationBudget,
-    DistillationResult,
-    MemoryDistillationService,
-)
-from .memory_l0 import (
-    MemoryEvidenceChain,
-    MemoryEvidenceChainDraft,
-    MemoryL0CaptureService,
-    MemoryL0Event,
+    get_injection_context,
 )
 from .memory_tasks import TaskOutcomeDraft, build_task_outcome_record
-from .memory_injection import (
-    MemoryContextBuildResult,
-    MemoryContextMaintenanceResult,
-    build_memory_context_snapshot,
-    get_injection_context,
-    maintain_memory_context_snapshot,
-)
-from .memory_preflight import MemoryPreflightResult, preflight_memory_context
 from .memory_tree import (
     KnowledgeNode,
     KnowledgeNodeDraft,
@@ -98,9 +82,6 @@ class ProjectMemoryStatus:
     record_count: int
     node_count: int
     active_work_count: int
-    l0_event_count: int
-    pending_l0_event_count: int
-    evidence_chain_count: int
     counts_by_type: dict[str, int]
     counts_by_status: dict[str, int]
 
@@ -175,32 +156,6 @@ class ProjectMemoryService:
                     (self.project_key,),
                 ).fetchone()[0]
             )
-            l0_event_count = int(
-                connection.execute(
-                    "SELECT COUNT(*) FROM memory_l0_events WHERE project_key = ?",
-                    (self.project_key,),
-                ).fetchone()[0]
-            )
-            pending_l0_event_count = int(
-                connection.execute(
-                    """
-                    SELECT COUNT(*)
-                    FROM memory_l0_events
-                    WHERE project_key = ? AND distilled = 0
-                    """,
-                    (self.project_key,),
-                ).fetchone()[0]
-            )
-            evidence_chain_count = int(
-                connection.execute(
-                    """
-                    SELECT COUNT(*)
-                    FROM memory_evidence_chains
-                    WHERE project_key = ?
-                    """,
-                    (self.project_key,),
-                ).fetchone()[0]
-            )
             type_rows = connection.execute(
                 """
                 SELECT record_type, COUNT(*)
@@ -228,63 +183,9 @@ class ProjectMemoryService:
                 record_count=record_count,
                 node_count=node_count,
                 active_work_count=active_work_count,
-                l0_event_count=l0_event_count,
-                pending_l0_event_count=pending_l0_event_count,
-                evidence_chain_count=evidence_chain_count,
                 counts_by_type={str(row[0]): int(row[1]) for row in type_rows},
                 counts_by_status={str(row[0]): int(row[1]) for row in status_rows},
             )
-
-    def l0_capture_service(self, *, artifact_root: Path) -> MemoryL0CaptureService:
-        return MemoryL0CaptureService(
-            database_path=self.database_path,
-            project_key=self.project_key,
-            artifact_root=artifact_root,
-        )
-
-    def list_l0_events(
-        self,
-        *,
-        event_kinds: Sequence[str] = (),
-        change_set_id: str = "",
-        distilled: bool | None = None,
-        limit: int = 50,
-    ) -> tuple[MemoryL0Event, ...]:
-        return self.l0_capture_service(
-            artifact_root=self.database_path.parent
-        ).list_events(
-            event_kinds=event_kinds,
-            change_set_id=change_set_id,
-            distilled=distilled,
-            limit=limit,
-        )
-
-    def get_l0_event(self, event_id: str) -> MemoryL0Event:
-        return self.l0_capture_service(
-            artifact_root=self.database_path.parent
-        ).get_event(event_id)
-
-    def create_evidence_chain(
-        self,
-        draft: MemoryEvidenceChainDraft,
-    ) -> MemoryEvidenceChain:
-        return self.l0_capture_service(
-            artifact_root=self.database_path.parent
-        ).create_evidence_chain(draft)
-
-    def get_evidence_chain(self, chain_id: str) -> MemoryEvidenceChain:
-        return self.l0_capture_service(
-            artifact_root=self.database_path.parent
-        ).get_evidence_chain(chain_id)
-
-    def list_evidence_chains(
-        self,
-        *,
-        limit: int = 50,
-    ) -> tuple[MemoryEvidenceChain, ...]:
-        return self.l0_capture_service(
-            artifact_root=self.database_path.parent
-        ).list_evidence_chains(limit=limit)
 
     def add_record(self, draft: MemoryRecordDraft) -> MemoryRecord:
         if not isinstance(draft, MemoryRecordDraft):
@@ -683,87 +584,24 @@ class ProjectMemoryService:
         self,
         *,
         query: str = "",
+        asset_paths: Sequence[str] = (),
         asset_classes: Sequence[str] = (),
         index_snapshot_id: str = "",
+        max_chars: int = INJECTION_MAX_CONTENT_CHARS,
+        max_estimated_tokens: int = INJECTION_MAX_ESTIMATED_TOKENS,
     ) -> dict[str, Any]:
-        """Read the current persisted L3/L2 snapshot for automatic injection.
-
-        Request-path only: never distills, never loads a vector model, never
-        rebuilds. Stale/missing snapshots return empty text with a stable reason.
-        """
+        """Real-time bounded automatic injection query against live ``memory_records`` + ``memory_scopes``."""
         with open_project_memory_database(self.database_path) as connection:
             return get_injection_context(
                 connection,
                 project_key=self.project_key,
                 query=query,
+                asset_paths=asset_paths,
                 asset_classes=asset_classes,
                 index_snapshot_id=index_snapshot_id,
+                max_chars=max_chars,
+                max_estimated_tokens=max_estimated_tokens,
             )
-
-    def build_context(
-        self,
-        *,
-        index_database: Path,
-        max_l2_groups: int = 8,
-        max_l3_entries: int = 48,
-    ) -> MemoryContextBuildResult:
-        """Offline deterministic L2/L3 snapshot build for this project."""
-        return build_memory_context_snapshot(
-            memory_database=self.database_path,
-            project_key=self.project_key,
-            index_database=index_database,
-            max_l2_groups=max_l2_groups,
-            max_l3_entries=max_l3_entries,
-        )
-
-    def maintain_context(
-        self,
-        *,
-        index_database: Path,
-        max_l2_groups: int = 8,
-        max_l3_entries: int = 48,
-        enabled: bool = False,
-    ) -> MemoryContextMaintenanceResult:
-        """Explicit, opt-in offline maintenance of the persisted context snapshot.
-
-        This is not called by any request path. The caller must pass
-        ``enabled=True`` (the CLI requires ``--enable-context-maintenance``).
-        It only rebuilds when the stored source generation or index snapshot is
-        stale, and leaves the previous snapshot intact on any failure.
-        """
-        return maintain_memory_context_snapshot(
-            memory_database=self.database_path,
-            project_key=self.project_key,
-            index_database=index_database,
-            max_l2_groups=max_l2_groups,
-            max_l3_entries=max_l3_entries,
-            enabled=enabled,
-        )
-
-    def preflight_context(
-        self,
-        *,
-        index_database: Path,
-        enabled: bool = False,
-        include_text: bool = False,
-        query: str = "",
-    ) -> MemoryPreflightResult:
-        """Explicit Session/Goal preflight: maintain, then bounded read-only L2/L3.
-
-        The host must pass fixed Memory/Index paths and projectKey from its own
-        configuration. ``include_text`` defaults to False so diagnostics do not
-        carry sensitive L2/L3 text; a host that injects context must opt in and
-        keep that text out of logs. ``query`` is optional Goal/task text for
-        persisted L2 recipe matching only. No request path calls this method.
-        """
-        return preflight_memory_context(
-            memory_database=self.database_path,
-            index_database=index_database,
-            project_key=self.project_key,
-            enabled=enabled,
-            include_text=include_text,
-            query=query,
-        )
 
     def expand_node(
         self,
@@ -786,39 +624,6 @@ class ProjectMemoryService:
     def get_evidence(self, record_id: str) -> dict[str, Any]:
         record = self.get_record(record_id)
         return evidence_payload(record)
-
-    def distillation_service(
-        self,
-        *,
-        artifact_root: Path,
-        index_database: Path,
-        policy_path: Path,
-        budget: DistillationBudget = DistillationBudget(),
-    ) -> MemoryDistillationService:
-        return MemoryDistillationService(
-            memory_database=self.database_path,
-            project_key=self.project_key,
-            artifact_root=artifact_root,
-            index_database=index_database,
-            policy_path=policy_path,
-            budget=budget,
-        )
-
-    def distill_l0(
-        self,
-        *,
-        artifact_root: Path,
-        index_database: Path,
-        policy_path: Path,
-        max_events: int = 100,
-        budget: DistillationBudget = DistillationBudget(),
-    ) -> DistillationResult:
-        return self.distillation_service(
-            artifact_root=artifact_root,
-            index_database=index_database,
-            policy_path=policy_path,
-            budget=budget,
-        ).distill(max_events=max_events)
 
     def validate_against_index(self, index_database_path: Path) -> ProjectMemoryIndexValidation:
         resolved_index = index_database_path.expanduser().resolve()

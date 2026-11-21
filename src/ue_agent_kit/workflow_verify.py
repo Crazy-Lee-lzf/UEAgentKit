@@ -611,30 +611,6 @@ class WorkflowVerifyMixin:
                 }
             ],
         }
-        if not self._memory_l0_capture_enabled():
-            return response
-        artifacts = [
-            {
-                "artifact_path": self._checkpoint_journal_path(
-                    checkpoint.checkpoint_id
-                ),
-                "event_kind": "checkpoint",
-                "lifecycle_state": checkpoint.state,
-                "outcome": self.memory_l0_outcome(checkpoint.state),
-                "asset_paths": (asset_path,),
-                "change_set_id": change_set_id,
-                "details": {
-                    "checkpointId": checkpoint.checkpoint_id,
-                    "effectiveOperationCount": len(
-                        checkpoint.effective_receipts
-                    ),
-                },
-            }
-        ]
-        change_set_artifact = self.memory_l0_change_set_artifact(change_set_id)
-        if change_set_artifact is not None:
-            artifacts.append(change_set_artifact)
-        self.capture_memory_l0_artifacts(artifacts, response=response)
         return response
 
 

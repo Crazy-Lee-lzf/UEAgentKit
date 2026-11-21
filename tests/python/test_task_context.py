@@ -29,8 +29,8 @@ from ue_agent_kit.editor_bridge import LiveEditorError  # noqa: E402
 from ue_agent_kit.freshness import IndexFreshnessTracker  # noqa: E402
 from ue_agent_kit.indexer import build_index  # noqa: E402
 from ue_agent_kit.memory_context import (  # noqa: E402
-    RECALL_MAX_CONTENT_CHARS,
-    RECALL_MAX_ESTIMATED_TOKENS,
+    INJECTION_MAX_CONTENT_CHARS,
+    INJECTION_MAX_ESTIMATED_TOKENS,
 )
 from ue_agent_kit.memory_service import ProjectMemoryService  # noqa: E402
 from ue_agent_kit.memory_tree import KnowledgeNodeDraft  # noqa: E402
@@ -378,8 +378,8 @@ class TaskContextTests(unittest.TestCase):
         self.assertTrue(context["revisionState"]["available"])
 
     def test_m5_task_context_automatic_memory_respects_injection_caps(self) -> None:
-        # M5: automatic Task Context Memory is persisted L3/L2 injection only and
-        # must stay under the frozen automatic budget without bypassing it.
+        # Automatic Task Context Memory uses real-time bounded query and must
+        # stay under the frozen automatic budget without any offline build step.
         for index in range(12):
             self.memory_service.add_record(
                 MemoryRecordDraft(
@@ -391,7 +391,6 @@ class TaskContextTests(unittest.TestCase):
                     source_kind=MemorySourceKind.USER_CONFIRMED,
                 )
             )
-        self.memory_service.build_context(index_database=self.database_path)
         context = self.make_service().get_task_context(
             query="damage memory audit",
             asset_paths=[ASSET_A],
@@ -399,8 +398,9 @@ class TaskContextTests(unittest.TestCase):
         summary = context["memory"]["summary"]
         self.assertTrue(context["memory"]["explicitSearchAvailable"])
         self.assertTrue(summary["available"])
-        self.assertLessEqual(summary["contentChars"], RECALL_MAX_CONTENT_CHARS)
-        self.assertLessEqual(summary["estimatedTokens"], RECALL_MAX_ESTIMATED_TOKENS)
+        self.assertTrue(summary["truncated"])
+        self.assertLessEqual(summary["contentChars"], INJECTION_MAX_CONTENT_CHARS)
+        self.assertLessEqual(summary["estimatedTokens"], INJECTION_MAX_ESTIMATED_TOKENS)
         # L1/L0 bodies are not automatically included in the Task Context payload.
         self.assertNotIn("records", summary)
         self.assertNotIn("nodes", summary)
@@ -409,13 +409,92 @@ class TaskContextTests(unittest.TestCase):
         context = self.make_service().get_task_context(query="zzz-no-such-memory-token")
         summary = context["memory"]["summary"]
         self.assertEqual(summary["available"], False)
-        self.assertEqual(summary["reason"], "context-snapshot-missing")
+        self.assertEqual(summary["reason"], "no-valid-memory-records")
         self.assertEqual(summary["injectionText"], "")
         self.assertEqual(summary["contentChars"], 0)
         self.assertEqual(summary["estimatedTokens"], 0)
         self.assertEqual(context["activeWork"].get("items", []), [])
         self.assertNotIn("No project memory available", str(context["memory"]))
         self.assertNotIn("No relevant memory found", str(context["memory"]))
+
+    def test_realtime_task_context_immediately_recalls_new_rules_and_excludes_ephemeral(self) -> None:
+        rule = self.memory_service.add_record(
+            MemoryRecordDraft(
+                project_key=PROJECT,
+                record_type="projectRule",
+                subject_key="combat:rule-realtime",
+                title="护甲减伤规范",
+                body="BP_TestActor 伤害计算必须先经过护甲减伤。",
+                source_kind=MemorySourceKind.USER_CONFIRMED,
+                scopes=(MemoryScope("asset", ASSET_A),),
+            )
+        )
+        issue = self.memory_service.add_record(
+            MemoryRecordDraft(
+                project_key=PROJECT,
+                record_type="knownIssue",
+                subject_key="combat:issue-realtime",
+                title="空指针已知问题",
+                body="Characters 目录下角色初始化时可能触发空指针。",
+                source_kind=MemorySourceKind.USER_CONFIRMED,
+                scopes=(MemoryScope("asset", "/Game/Characters"),),
+            )
+        )
+        old_rule = self.memory_service.add_record(
+            MemoryRecordDraft(
+                project_key=PROJECT,
+                record_type="projectRule",
+                subject_key="combat:rule-superseded",
+                title="旧版伤害规范",
+                body="这段旧规范已被替代，不应出现在自动注入中。",
+                source_kind=MemorySourceKind.USER_CONFIRMED,
+            )
+        )
+        new_rule = self.memory_service.add_record(
+            MemoryRecordDraft(
+                project_key=PROJECT,
+                record_type="projectRule",
+                subject_key="combat:rule-superseded",
+                title="新版伤害规范",
+                body="新版伤害规范应立即生效。",
+                source_kind=MemorySourceKind.USER_CONFIRMED,
+            )
+        )
+        self.memory_service.mark_superseded(
+            record_id=old_rule.record_id,
+            replacement_record_id=new_rule.record_id,
+            reason="replaced-in-test",
+        )
+        self.memory_service.confirm_record(record_id=new_rule.record_id, reason="confirm-survivor")
+        # Ephemeral runtimeEvidence must be excluded from automatic injection.
+        self.add_asset_record(
+            asset_path=ASSET_A,
+            title="Ephemeral runtime evidence",
+            body="Runtime automation log output that must not auto-inject.",
+        )
+
+        context = self.make_service().get_task_context(
+            query="护甲减伤",
+            asset_paths=[ASSET_A],
+        )
+        summary = context["memory"]["summary"]
+        self.assertTrue(summary["available"])
+        self.assertFalse(summary["stale"])
+        self.assertEqual(summary["snapshotId"], "realtime")
+        self.assertIn(rule.title, summary["injectionText"])
+        self.assertIn(issue.title, summary["injectionText"])
+        self.assertIn(new_rule.title, summary["injectionText"])
+        self.assertNotIn(old_rule.body, summary["injectionText"])
+        self.assertNotIn("Ephemeral runtime evidence", summary["injectionText"])
+        # Exact asset scope match ranks ahead of parent directory match and project-wide rule.
+        self.assertLess(
+            summary["injectionText"].index(rule.title),
+            summary["injectionText"].index(issue.title),
+        )
+        self.assertLess(
+            summary["injectionText"].index(issue.title),
+            summary["injectionText"].index(new_rule.title),
+        )
 
     def test_t4_live_editor_excluded_by_request_flag(self) -> None:
         service = self.make_service(live_editor_service=FakeLiveEditor())

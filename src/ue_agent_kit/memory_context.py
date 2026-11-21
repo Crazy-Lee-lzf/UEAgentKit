@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import math
+import re
 import sqlite3
 import time
 from dataclasses import dataclass
@@ -34,6 +36,27 @@ RECALL_MAX_CONTENT_CHARS = 2_000
 RECALL_MAX_ESTIMATED_TOKENS = 800
 RECALL_DEADLINE_MS = 300
 RECALL_PROGRESS_HANDLER_STEPS = 1_000
+INJECTION_MAX_ESTIMATED_TOKENS = 800
+INJECTION_MAX_CONTENT_CHARS = 3_200
+INJECTION_L2_MAX_CONTENT_CHARS = 1_600
+INJECTION_TITLE_MAX_CHARS = 160
+INJECTION_L3_BODY_MAX_CHARS = 320
+INJECTION_L2_BODY_MAX_CHARS = 240
+INJECTION_CANDIDATE_POOL_LIMIT = 200
+_INJECTABLE_RECORD_TYPES = (
+    "projectRule",
+    "knownIssue",
+    "decisionRecord",
+    "projectFact",
+)
+_L3_RECORD_TYPES = frozenset({"projectRule", "knownIssue", "decisionRecord"})
+_INJECTION_TYPE_PRIORITY = {
+    "projectRule": 4,
+    "knownIssue": 3,
+    "decisionRecord": 2,
+    "projectFact": 1,
+}
+_INJECTION_TOKEN_SPLIT = re.compile(r"[\s,，。;；:：!！?？、/.\-_]+")
 DEFAULT_CONTEXT_STATUSES = (
     MemoryStatus.VALID,
     MemoryStatus.UNVERIFIED,
@@ -1310,3 +1333,416 @@ def expand_memory_node(
         detail_level=detail_level,
         budget=adjusted,
     )
+
+
+def get_injection_context(
+    connection: sqlite3.Connection,
+    *,
+    project_key: str,
+    query: str = "",
+    asset_paths: Sequence[str] = (),
+    asset_classes: Sequence[str] = (),
+    index_snapshot_id: str = "",
+    max_chars: int = INJECTION_MAX_CONTENT_CHARS,
+    max_estimated_tokens: int = INJECTION_MAX_ESTIMATED_TOKENS,
+) -> dict[str, Any]:
+    """Direct real-time bounded query against live ``memory_records`` + ``memory_scopes``.
+
+    Queries ``status = 'valid'`` records directly so newly written rules, known
+    issues, decisions, and findings appear immediately with zero offline build step.
+    Excludes ephemeral ``taskRecord`` and ``runtimeEvidence`` by default, prioritizes
+    scope matches (``asset_paths`` / parent directories / ``asset_classes``), record
+    type priority (``projectRule`` / ``knownIssue`` / ``decisionRecord`` over
+    ``projectFact``), and FTS5/CJK query matches, and enforces a strict token/char
+    budget (~800 estimated tokens / 3200 chars).
+    """
+    _ = index_snapshot_id
+    normalized_project = project_key.strip() if isinstance(project_key, str) else ""
+    if not normalized_project:
+        raise ValueError("project_key must be a non-empty string.")
+    if isinstance(max_chars, bool) or not isinstance(max_chars, int):
+        raise ValueError("max_chars must be an integer.")
+    if isinstance(max_estimated_tokens, bool) or not isinstance(max_estimated_tokens, int):
+        raise ValueError("max_estimated_tokens must be an integer.")
+
+    effective_max_chars = max(0, min(max_chars, INJECTION_MAX_CONTENT_CHARS))
+    effective_max_tokens = max(0, min(max_estimated_tokens, INJECTION_MAX_ESTIMATED_TOKENS))
+
+    exact_asset_keys: set[str] = set()
+    parent_dir_prefixes: set[str] = set()
+    parent_dir_exact: set[str] = set()
+    for raw_path in asset_paths or ():
+        if not isinstance(raw_path, str):
+            continue
+        cleaned = raw_path.strip()
+        if not cleaned:
+            continue
+        lowered = cleaned.casefold()
+        pkg = lowered.split(".", 1)[0].rstrip("/")
+        exact_asset_keys.add(lowered)
+        exact_asset_keys.add(pkg)
+        if pkg.startswith("/game/"):
+            parts = pkg.split("/")
+            # parts: ["", "game", "dir1", ..., "asset"]
+            for depth in range(3, len(parts)):
+                folder = "/".join(parts[:depth])
+                parent_dir_exact.add(folder)
+                parent_dir_prefixes.add(folder + "/")
+
+    target_classes: set[str] = set()
+    for raw_class in asset_classes or ():
+        if not isinstance(raw_class, str):
+            continue
+        cleaned = raw_class.strip()
+        if not cleaned:
+            continue
+        lowered = cleaned.casefold()
+        target_classes.add(lowered)
+        short_name = lowered.rsplit(".", 1)[-1].rsplit("/", 1)[-1]
+        if short_name:
+            target_classes.add(short_name)
+
+    cleaned_query = query.strip() if isinstance(query, str) else ""
+    fts_rank_by_id: dict[str, int] = {}
+    if cleaned_query:
+        try:
+            fts_outcome = search_memory_records_bounded(
+                connection,
+                project_key=normalized_project,
+                query=cleaned_query,
+                record_types=_INJECTABLE_RECORD_TYPES,
+                statuses=(MemoryStatus.VALID,),
+                limit=50,
+            )
+            fts_rank_by_id = {
+                hit.record.record_id: idx for idx, hit in enumerate(fts_outcome.hits)
+            }
+        except ValueError:
+            fts_rank_by_id = {}
+
+    query_tokens = tuple(
+        dict.fromkeys(
+            tok
+            for tok in _INJECTION_TOKEN_SPLIT.split(cleaned_query.casefold())
+            if len(tok) >= 2
+        )
+    )
+
+    rows = connection.execute(
+        """
+        SELECT record_id, record_type, subject_key, title, body, source_kind,
+               confidence, updated_at_utc, details_json
+        FROM memory_records
+        WHERE project_key = ?
+          AND status = 'valid'
+          AND record_type IN ('projectRule', 'knownIssue', 'decisionRecord', 'projectFact')
+        ORDER BY
+          CASE record_type
+            WHEN 'projectRule' THEN 0
+            WHEN 'knownIssue' THEN 1
+            WHEN 'decisionRecord' THEN 2
+            WHEN 'projectFact' THEN 3
+            ELSE 4
+          END,
+          updated_at_utc DESC,
+          record_id ASC
+        LIMIT ?
+        """,
+        (normalized_project, INJECTION_CANDIDATE_POOL_LIMIT),
+    ).fetchall()
+
+    seen_ids = {str(row["record_id"]) for row in rows}
+    missing_fts_ids = [rid for rid in fts_rank_by_id if rid not in seen_ids]
+    if missing_fts_ids:
+        placeholders = ", ".join("?" for _ in missing_fts_ids)
+        extra_rows = connection.execute(
+            f"""
+            SELECT record_id, record_type, subject_key, title, body, source_kind,
+                   confidence, updated_at_utc, details_json
+            FROM memory_records
+            WHERE project_key = ?
+              AND status = 'valid'
+              AND record_id IN ({placeholders})
+            """,
+            (normalized_project, *missing_fts_ids),
+        ).fetchall()
+        rows = [*rows, *extra_rows]
+
+    if not rows:
+        return {
+            "available": False,
+            "stale": False,
+            "reason": "no-valid-memory-records",
+            "snapshotId": "",
+            "injectionHash": "",
+            "text": "",
+            "l3Count": 0,
+            "l2Count": 0,
+            "totalL3Count": 0,
+            "totalL2Count": 0,
+            "contentChars": 0,
+            "estimatedTokens": 0,
+            "truncated": False,
+            "recordIds": [],
+        }
+
+    candidate_ids = [str(row["record_id"]) for row in rows]
+    id_placeholders = ", ".join("?" for _ in candidate_ids)
+    scope_rows = connection.execute(
+        f"""
+        SELECT record_id, scope_type, scope_key, details_json
+        FROM memory_scopes
+        WHERE record_id IN ({id_placeholders})
+        ORDER BY record_id, scope_type, scope_key
+        """,
+        candidate_ids,
+    ).fetchall()
+    revision_rows = connection.execute(
+        f"""
+        SELECT record_id, asset_path
+        FROM memory_revisions
+        WHERE record_id IN ({id_placeholders})
+        ORDER BY record_id, asset_path
+        """,
+        candidate_ids,
+    ).fetchall()
+
+    scopes_by_record: dict[str, list[tuple[str, str, dict[str, Any]]]] = {}
+    for srow in scope_rows:
+        rid = str(srow["record_id"])
+        stype = str(srow["scope_type"])
+        skey = str(srow["scope_key"])
+        try:
+            sdetails = json.loads(str(srow["details_json"] or "{}"))
+        except (TypeError, ValueError):
+            sdetails = {}
+        if not isinstance(sdetails, dict):
+            sdetails = {}
+        scopes_by_record.setdefault(rid, []).append((stype, skey, sdetails))
+
+    revisions_by_record: dict[str, list[str]] = {}
+    for rrow in revision_rows:
+        revisions_by_record.setdefault(str(rrow["record_id"]), []).append(
+            str(rrow["asset_path"])
+        )
+
+    scored_candidates: list[tuple[tuple[int, int, int, int, int], dict[str, Any]]] = []
+    total_l3 = 0
+    total_l2 = 0
+
+    for row in rows:
+        record_id = str(row["record_id"])
+        record_type = str(row["record_type"])
+        subject_key = str(row["subject_key"])
+        title = str(row["title"])
+        body = str(row["body"])
+        try:
+            details = json.loads(str(row["details_json"] or "{}"))
+        except (TypeError, ValueError):
+            details = {}
+        if not isinstance(details, dict):
+            details = {}
+
+        record_asset_paths: set[str] = set()
+        record_classes: set[str] = set()
+
+        detail_asset = details.get("assetPath")
+        if isinstance(detail_asset, str) and detail_asset.strip():
+            lowered_asset = detail_asset.strip().casefold()
+            record_asset_paths.add(lowered_asset)
+            record_asset_paths.add(lowered_asset.split(".", 1)[0].rstrip("/"))
+
+        detail_class = details.get("assetClass")
+        if isinstance(detail_class, str) and detail_class.strip():
+            lowered_class = detail_class.strip().casefold()
+            record_classes.add(lowered_class)
+            record_classes.add(lowered_class.rsplit(".", 1)[-1].rsplit("/", 1)[-1])
+
+        for rev_path in revisions_by_record.get(record_id, ()):
+            if rev_path:
+                lowered_rev = rev_path.strip().casefold()
+                record_asset_paths.add(lowered_rev)
+                record_asset_paths.add(lowered_rev.split(".", 1)[0].rstrip("/"))
+
+        for stype, skey, sdetails in scopes_by_record.get(record_id, ()):
+            cleaned_skey = skey.strip().casefold()
+            if stype == "asset" or cleaned_skey.startswith("/game/"):
+                record_asset_paths.add(cleaned_skey)
+                record_asset_paths.add(cleaned_skey.split(".", 1)[0].rstrip("/"))
+            s_class = sdetails.get("assetClass")
+            if isinstance(s_class, str) and s_class.strip():
+                lowered_sc = s_class.strip().casefold()
+                record_classes.add(lowered_sc)
+                record_classes.add(lowered_sc.rsplit(".", 1)[-1].rsplit("/", 1)[-1])
+            if stype in {"symbol", "asset"} and cleaned_skey and not cleaned_skey.startswith("/game/"):
+                record_classes.add(cleaned_skey)
+                record_classes.add(cleaned_skey.rsplit(".", 1)[-1].rsplit("/", 1)[-1])
+
+        scope_tier = 0
+        if exact_asset_keys and (record_asset_paths & exact_asset_keys):
+            scope_tier = 3
+        else:
+            parent_matched = False
+            if parent_dir_prefixes or parent_dir_exact:
+                for rec_path in record_asset_paths:
+                    if rec_path in parent_dir_exact or any(
+                        rec_path.startswith(prefix) for prefix in parent_dir_prefixes
+                    ):
+                        parent_matched = True
+                        break
+                    if rec_path.startswith("/game/") and rec_path.count("/") >= 2:
+                        rec_prefix = rec_path.rstrip("/") + "/"
+                        if any(req.startswith(rec_prefix) for req in exact_asset_keys):
+                            parent_matched = True
+                            break
+            class_matched = bool(target_classes and (record_classes & target_classes))
+            if parent_matched or class_matched:
+                scope_tier = 2
+            elif not record_asset_paths or not exact_asset_keys:
+                scope_tier = 1
+            else:
+                scope_tier = 0
+
+        fts_hit = 1 if record_id in fts_rank_by_id else 0
+        fts_rank = fts_rank_by_id.get(record_id, 10_000)
+        searchable_blob = f"{subject_key} {title} {body}".casefold()
+        token_overlap = sum(1 for tok in query_tokens if tok in searchable_blob)
+
+        is_l3 = record_type in _L3_RECORD_TYPES
+        if not is_l3:
+            # For projectFact (L2), require scope match or query match when a
+            # query or target scope was supplied.
+            has_filter = bool(cleaned_query or exact_asset_keys or target_classes)
+            if has_filter and scope_tier < 2 and fts_hit == 0 and token_overlap == 0:
+                continue
+
+        if is_l3:
+            total_l3 += 1
+        else:
+            total_l2 += 1
+
+        sort_key = (
+            -scope_tier,
+            -_INJECTION_TYPE_PRIORITY.get(record_type, 0),
+            -fts_hit,
+            -token_overlap,
+            fts_rank,
+        )
+        scored_candidates.append(
+            (
+                sort_key,
+                {
+                    "record_id": record_id,
+                    "record_type": record_type,
+                    "layer": "L3" if is_l3 else "L2",
+                    "title": title,
+                    "body": body,
+                },
+            )
+        )
+
+    if not scored_candidates:
+        return {
+            "available": False,
+            "stale": False,
+            "reason": "no-valid-memory-records",
+            "snapshotId": "",
+            "injectionHash": "",
+            "text": "",
+            "l3Count": 0,
+            "l2Count": 0,
+            "totalL3Count": 0,
+            "totalL2Count": 0,
+            "contentChars": 0,
+            "estimatedTokens": 0,
+            "truncated": False,
+            "recordIds": [],
+        }
+
+    scored_candidates.sort(key=lambda item: item[0])
+
+    selected_lines: list[str] = []
+    selected_record_ids: list[str] = []
+    l3_count = 0
+    l2_count = 0
+    l2_chars = 0
+    truncated = False
+
+    for _, candidate in scored_candidates:
+        layer = candidate["layer"]
+        record_type = candidate["record_type"]
+        body_limit = (
+            INJECTION_L3_BODY_MAX_CHARS
+            if layer == "L3"
+            else INJECTION_L2_BODY_MAX_CHARS
+        )
+        clean_title = _summary_line(candidate["title"], limit=INJECTION_TITLE_MAX_CHARS)
+        clean_body = _summary_line(candidate["body"], limit=body_limit)
+        if clean_title and clean_body:
+            line = f"{layer}: [{record_type}] {clean_title}: {clean_body}"
+        elif clean_title:
+            line = f"{layer}: [{record_type}] {clean_title}"
+        elif clean_body:
+            line = f"{layer}: [{record_type}] {clean_body}"
+        else:
+            continue
+
+        new_length = (
+            sum(len(existing) for existing in selected_lines)
+            + len(selected_lines)
+            + len(line)
+        )
+        new_tokens = estimate_tokens(new_length)
+        if new_length > effective_max_chars or new_tokens > effective_max_tokens:
+            truncated = True
+            break
+        if layer == "L2" and (l2_chars + len(line)) > INJECTION_L2_MAX_CONTENT_CHARS:
+            truncated = True
+            continue
+
+        selected_lines.append(line)
+        selected_record_ids.append(candidate["record_id"])
+        if layer == "L3":
+            l3_count += 1
+        else:
+            l2_count += 1
+            l2_chars += len(line)
+
+    if not selected_lines:
+        return {
+            "available": False,
+            "stale": False,
+            "reason": "budget-exhausted" if truncated else "no-valid-memory-records",
+            "snapshotId": "",
+            "injectionHash": "",
+            "text": "",
+            "l3Count": 0,
+            "l2Count": 0,
+            "totalL3Count": total_l3,
+            "totalL2Count": total_l2,
+            "contentChars": 0,
+            "estimatedTokens": 0,
+            "truncated": truncated,
+            "recordIds": [],
+        }
+
+    text = "\n".join(selected_lines)
+    content_chars = len(text)
+    estimated_tokens = estimate_tokens(content_chars)
+    injection_hash = "sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest()
+    return {
+        "available": True,
+        "stale": False,
+        "reason": "",
+        "snapshotId": "realtime",
+        "injectionHash": injection_hash,
+        "text": text,
+        "l3Count": l3_count,
+        "l2Count": l2_count,
+        "totalL3Count": total_l3,
+        "totalL2Count": total_l2,
+        "contentChars": content_chars,
+        "estimatedTokens": estimated_tokens,
+        "truncated": truncated,
+        "recordIds": selected_record_ids,
+    }

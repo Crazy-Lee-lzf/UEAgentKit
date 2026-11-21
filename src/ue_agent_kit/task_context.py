@@ -697,6 +697,7 @@ class TaskContextService:
         try:
             payload = self.memory_service.get_injection_context(
                 query=query,
+                asset_paths=tuple(asset_paths),
                 asset_classes=tuple(asset_classes),
                 index_snapshot_id=index_snapshot_id,
             )
@@ -726,6 +727,7 @@ class TaskContextService:
             "l2Count": int(payload.get("l2Count", 0)),
             "contentChars": int(payload.get("contentChars", 0)),
             "estimatedTokens": int(payload.get("estimatedTokens", 0)),
+            "truncated": bool(payload.get("truncated", False)),
         }
         active_work["included"] = True
         active_work["items"] = self._automatic_work_items(query=query, asset_paths=asset_paths)

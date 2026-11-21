@@ -160,34 +160,8 @@ def register_workflow_tools(
         change_set_id: str = "",
         target_identity: str = "",
     ) -> dict[str, Any]:
-        response = error_response(tool_name, error, read_only=read_only)
-        details = getattr(error, "details", {})
-        durable_failure = bool(
-            isinstance(details, dict)
-            and {
-                "batchExecutionId",
-                "checkpointId",
-                "checkpointSetId",
-                "recoveryId",
-            }.intersection(details)
-        )
-        if not durable_failure:
-            capture_rejection = getattr(
-                workflow_service,
-                "capture_memory_l0_rejection",
-                None,
-            )
-            if callable(capture_rejection):
-                capture = capture_rejection(
-                    operation=tool_name,
-                    error=error,
-                    asset_paths=asset_paths,
-                    change_set_id=change_set_id,
-                    target_identity=target_identity,
-                )
-                if capture is not None:
-                    response["memoryCapture"] = capture
-        return response
+        _ = (asset_paths, change_set_id, target_identity)
+        return error_response(tool_name, error, read_only=read_only)
 
     def _run_high_level_change(
         *,

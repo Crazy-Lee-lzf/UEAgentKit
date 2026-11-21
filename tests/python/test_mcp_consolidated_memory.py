@@ -81,8 +81,6 @@ class MemoryReadDispatchTests(unittest.TestCase):
         cases: dict[str, dict[str, Any]] = {
             "search": {"query": "背包", "limit": 5, "record_types": ["projectRule"]},
             "get": {"record_id": "mem_1"},
-            "list_l0_events": {"event_kinds": ["live_write"], "limit": 3},
-            "get_l0_event": {"event_id": "l0_1"},
             "get_context": {"query": "q", "detail_level": 2, "max_nodes": 4},
             "expand_node": {"path": "/project", "depth": 2},
             "get_evidence": {"record_id": "mem_1"},
@@ -102,8 +100,8 @@ class MemoryReadDispatchTests(unittest.TestCase):
         server, calls = _surface()
         server.tools["ue_memory"](action="search", query="q")
         self.assertEqual(calls[-1], ("ue_memory_search", {"query": "q"}))
-        server.tools["ue_memory"](action="list_l0_events", limit=0)
-        self.assertEqual(calls[-1], ("ue_memory_list_l0_events", {"limit": 0}))
+        server.tools["ue_memory"](action="get_context")
+        self.assertEqual(calls[-1], ("ue_memory_get_context", {}))
 
     def test_required_arguments_are_checked_before_dispatch(self) -> None:
         server, calls = _surface()
@@ -111,7 +109,6 @@ class MemoryReadDispatchTests(unittest.TestCase):
             ("search", "query"),
             ("get", "record_id"),
             ("expand_node", "path"),
-            ("get_l0_event", "event_id"),
             ("get_evidence", "record_id"),
         ):
             with self.subTest(action=action):
