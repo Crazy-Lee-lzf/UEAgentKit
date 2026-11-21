@@ -282,7 +282,7 @@ def _server_instructions(
         + memory_text
         + "Prefer ue_set_property, ue_asset_property, and ue_datatable for common Blueprint, asset, Material Instance, and DataTable changes. "
         "They create a strict Plan and apply into live Unreal Editor memory via ue_asset_property(action=\"apply\") "
-        "(or ue_live_write(action=\"apply_batch\")) before explicit authorized save via ue_blueprint_edit(action=\"save\"). "
+        "(or ue_live_write(action=\"apply_batch\")) before explicit authorized save via ue_save_asset (or ue_blueprint_edit(action=\"save\")). "
         "When a request contains multiple W4 operations "
         "(setAssetProperty, setVariableDefault, setComponentProperty, setPinDefault), prefer the read-only "
         "ue_live_write(action=\"plan_batch\") planner. The low-level ue_patch(action=\"plan\") remains available for "
@@ -653,8 +653,9 @@ def _capabilities_response(
             },
             "authorizedSave": {
                 "available": bool(live_editor_enabled and write_tools_enabled),
-                "tool": "ue_blueprint_edit" if write_tools_enabled else "",
-                "action": "save" if write_tools_enabled else "",
+                "tool": "ue_save_asset" if write_tools_enabled else "",
+                "legacyTool": "ue_blueprint_edit" if write_tools_enabled else "",
+                "legacyAction": "save" if write_tools_enabled else "",
                 "commitEnabled": bool(live_editor_enabled and commit_enabled),
                 "modes": ["Preview", "Commit"],
                 "singleExactLoadedAssetOnly": True,
@@ -881,6 +882,7 @@ def _capabilities_response(
                     "ue_asset_property",
                     "ue_blueprint_edit",
                     "ue_live_write",
+                    "ue_save_asset",
                 ],
             },
         },
@@ -1796,13 +1798,19 @@ def create_mcp_server(
     if workflow_service is not None and workflow_config is not None:
         raise ValueError("Provide workflow_config or workflow_service, not both.")
     if workflow_service is None and workflow_config is not None:
-        # 0-3.5: the workflow group cold-starts UnrealEditor-Cmd.exe, so it only
-        # exists when both gates are open.  With either gate off the service is
-        # not constructed at all and the group is not registered.
-        if not workflow_config.subprocess_enabled:
+        # 0-3.5 / 0.10: subprocess commandlet workflows still require
+        # SubprocessWorkflow=True, whereas live in-process writes and Resident
+        # Save run directly over the Editor Bridge when live_editor_service is
+        # present.  With neither live Editor nor SubprocessWorkflow, keep the
+        # service disabled.
+        if not workflow_config.subprocess_enabled and live_editor_service is None:
             workflow_config = None
         else:
-            workflow_service = PatchWorkflowService(index_service, workflow_config)
+            workflow_service = PatchWorkflowService(
+                index_service,
+                workflow_config,
+                live_editor_service=live_editor_service,
+            )
     _ = audit_report_root
     if (
         workflow_service is not None

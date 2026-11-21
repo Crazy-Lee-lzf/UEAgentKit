@@ -128,6 +128,7 @@ EXPECTED_ALL_TOOLS = [
     "ue_move_blueprint_node",
     "ue_move_blueprint_nodes",
     "ue_save_authorized_asset",
+    "ue_save_asset",
     "ue_change_set",
     "ue_create_change_set",
     "ue_get_change_set",
@@ -143,7 +144,7 @@ class ToolRegistryTests(unittest.TestCase):
         self.assertEqual(len(tool_names_for_mode()), 15)
         self.assertEqual(len(tool_names_for_mode()), 15)
         self.assertEqual(len(tool_names_for_mode(live_editor_enabled=True)), 52)
-        self.assertEqual(len(tool_names_for_mode(workflow_enabled=True)), 55)
+        self.assertEqual(len(tool_names_for_mode(workflow_enabled=True)), 56)
         self.assertEqual(
             tool_names_for_mode(memory_enabled=True),
             QUERY_TOOL_NAMES + EXPECTED_MEMORY_TOOLS,
@@ -155,7 +156,7 @@ class ToolRegistryTests(unittest.TestCase):
         )
         self.assertEqual(
             len(tool_names_for_mode(workflow_enabled=True, memory_enabled=True)),
-            69,
+            70,
         )
         self.assertEqual(
             len(
@@ -165,7 +166,7 @@ class ToolRegistryTests(unittest.TestCase):
                     memory_enabled=True,
                 )
             ),
-            106,
+            107,
         )
 
     def test_mcp_registration_and_editor_readers_remain_split(self) -> None:
@@ -308,6 +309,7 @@ class ToolRegistryTests(unittest.TestCase):
                 definition.name
                 for definition in TOOL_REGISTRY
                 if definition.group in {"live-read", "live-action"}
+                and not definition.requires_workflow
                 and definition.name not in replaced_tool_names()
                 and definition.name not in {
                     "ue_preview_blueprint_graph_layout",

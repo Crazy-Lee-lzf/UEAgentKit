@@ -32,6 +32,7 @@ from ue_agent_kit.database import open_database  # noqa: E402
 from ue_agent_kit.editor_bridge import LiveEditorError  # noqa: E402
 from ue_agent_kit.indexer import build_index  # noqa: E402
 from ue_agent_kit.mcp_server import create_mcp_server  # noqa: E402
+from ue_agent_kit.patches import synthesize_dev_policy  # noqa: E402
 from ue_agent_kit.subprocess_ledger import get_session_ledger, reset_session_ledger  # noqa: E402
 from ue_agent_kit.workflow_common import (  # noqa: E402
     ProcessResult,
@@ -281,6 +282,290 @@ class NoFallbackTests(unittest.TestCase):
         stats = get_session_ledger().stats()
         self.assertEqual(stats["count"], 0)
         self.assertEqual(stats["spawnedCount"], 0)
+
+
+class _ResidentFakeBridge:
+    supports_live_asset_inspect = True
+
+    def __init__(self, project_path: Path, asset_path: str, asset_class: str, on_save: Any = None) -> None:
+        from types import SimpleNamespace
+
+        self.config = SimpleNamespace(project_path=project_path)
+        self.asset_path = asset_path
+        self.asset_class = asset_class
+        self.dirty = False
+        self.on_save = on_save
+
+    def status(self) -> dict[str, Any]:
+        return {
+            "state": "available",
+            "pieState": "stopped",
+            "sessionId": "session-4b",
+            "processId": 4321,
+        }
+
+    def call_tool(self, tool_name: str, params: dict[str, Any]) -> dict[str, Any]:
+        if tool_name == "ue_inspect_asset_live":
+            return {
+                "ok": True,
+                "result": {
+                    "assetRegistry": {
+                        "found": True,
+                        "assetPath": self.asset_path,
+                        "packageName": self.asset_path.rsplit(".", 1)[0],
+                        "classPath": self.asset_class,
+                    },
+                    "memory": {
+                        "loaded": True,
+                        "packageDirty": self.dirty,
+                        "state": "loaded-unsaved" if self.dirty else "loaded-saved",
+                    },
+                },
+            }
+        raise AssertionError(f"unexpected bridge tool call: {tool_name}")
+
+    def call_method(self, method: str, params: dict[str, Any] | None = None, **_: Any) -> dict[str, Any]:
+        if method == "editor.inspectAssetLive":
+            return {
+                "assetPath": self.asset_path,
+                "editorSessionId": "session-4b",
+                "pieSessionId": 0,
+                "pieState": "stopped",
+                "assetRegistry": {
+                    "found": True,
+                    "assetPath": self.asset_path,
+                    "packageName": self.asset_path.rsplit(".", 1)[0],
+                    "classPath": self.asset_class,
+                },
+                "memory": {
+                    "loaded": True,
+                    "packageDirty": self.dirty,
+                    "classPath": self.asset_class,
+                    "state": "loaded-unsaved" if self.dirty else "loaded-saved",
+                },
+            }
+        if method == "editor.applyAssetPropertyLive":
+            self.dirty = True
+            return {
+                "action": "apply-asset-property-live",
+                "operation": "setAssetProperty",
+                "assetPath": self.asset_path,
+                "valueKind": "scalar",
+                "beforeValue": False,
+                "afterValue": True,
+                "changed": True,
+                "transactionRecorded": True,
+                "transactionId": "11111111-1111-4111-8111-111111111111",
+                "packageDirtyAfter": True,
+                "saved": False,
+                "editorSessionId": "session-4b",
+            }
+        if method == "editor.verifyAssetPropertyLiveFast":
+            return {
+                "targetResolved": True,
+                "editorSessionId": "session-4b",
+                "value": True,
+            }
+        if method == "editor.saveAuthorizedAsset":
+            if self.on_save is not None:
+                self.on_save()
+            self.dirty = False
+            return {
+                "action": "save-authorized-asset",
+                "assetPath": self.asset_path,
+                "saved": True,
+                "editorSessionId": "session-4b",
+            }
+        raise AssertionError(f"unexpected bridge method: {method}")
+
+
+class LiveDecoupledWorkflowTests(unittest.TestCase):
+    def setUp(self) -> None:
+        reset_session_ledger()
+        self._tmp = tempfile.TemporaryDirectory(prefix="ueak_4b_")
+        self.root = Path(self._tmp.name)
+        self.paths = _layout(self.root)
+        asset = make_generic_asset()
+        asset["projectName"] = "Game"
+        self.asset_path = asset["assetPath"]
+        self.asset_class = asset["assetClass"]
+        package_rel = asset["packageName"].removeprefix("/Game/") + ".uasset"
+        self.package_file = self.paths["project_path"].parent / "Content" / package_rel
+        self.package_file.parent.mkdir(parents=True, exist_ok=True)
+        self.package_file.write_bytes(b"before-save-bytes")
+        import hashlib
+
+        before_rev = "sha256:" + hashlib.sha256(b"before-save-bytes").hexdigest()
+        asset["revision"] = {"available": True, "packageDirty": False, "value": before_rev}
+        self.export_root = self.root / "export"
+        write_export(self.export_root, [asset])
+        self.db_path = self.root / "index" / "ueak.sqlite3"
+        with open_database(self.db_path) as connection:
+            build_index(connection, self.export_root, self.db_path)
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+        reset_session_ledger()
+
+    def test_live_write_and_resident_save_work_without_subprocess_workflow(self) -> None:
+        bridge = _ResidentFakeBridge(
+            self.paths["project_path"],
+            self.asset_path,
+            self.asset_class,
+            on_save=lambda: self.package_file.write_bytes(b"after-resident-save"),
+        )
+        config = PatchWorkflowConfig(
+            tool_root=self.paths["tool_root"],
+            engine_root=None,
+            project_path=self.paths["project_path"],
+            policy_path=None,
+            revision_export=self.export_root,
+            work_root=self.paths["work_root"],
+            backup_root=self.paths["backup_root"],
+            commit_enabled=True,
+            subprocess_enabled=False,
+            inline_policy=synthesize_dev_policy("Game", commit_enabled=True),
+            require_engine_binaries=False,
+        )
+        server = create_mcp_server(
+            self.db_path,
+            workflow_config=config,
+            live_editor_service=bridge,
+            tool_profile="live-write",
+        )
+        names = {tool.name for tool in asyncio.run(server.list_tools())}
+        for expected in (
+            "ue_asset_property",
+            "ue_set_property",
+            "ue_datatable",
+            "ue_live_write",
+            "ue_change_set",
+            "ue_blueprint_edit",
+            "ue_save_asset",
+        ):
+            self.assertIn(expected, names)
+        self.assertNotIn("ue_patch", names)
+
+        _, capabilities = asyncio.run(server.call_tool("ue_get_capabilities", {}))
+        self.assertEqual(capabilities["liveEditor"]["authorizedSave"]["tool"], "ue_save_asset")
+        self.assertIn("ue_save_asset", {item["name"] for item in capabilities["tools"]})
+
+        _, planned = asyncio.run(
+            server.call_tool(
+                "ue_asset_property",
+                {
+                    "action": "set",
+                    "asset_path": self.asset_path,
+                    "property_path": "BoolValue",
+                    "value": True,
+                },
+            )
+        )
+        self.assertTrue(planned["ok"], planned)
+        plan_id = planned["planId"]
+
+        _, applied = asyncio.run(
+            server.call_tool(
+                "ue_asset_property",
+                {
+                    "action": "apply",
+                    "plan_id": plan_id,
+                    "confirmation": f"LIVE APPLY {plan_id}",
+                },
+            )
+        )
+        self.assertTrue(applied["ok"], applied)
+        self.assertEqual(applied["nextActions"][0]["tool"], "ue_save_asset")
+
+        _, preview = asyncio.run(
+            server.call_tool("ue_save_asset", {"asset_path": self.asset_path, "mode": "Preview"})
+        )
+        self.assertTrue(preview["ok"], preview)
+        self.assertEqual(preview["verificationMode"], "resident")
+        save_receipt = preview["saveReceipt"]
+
+        _, saved = asyncio.run(
+            server.call_tool(
+                "ue_save_asset",
+                {
+                    "asset_path": self.asset_path,
+                    "mode": "Commit",
+                    "save_receipt": save_receipt,
+                    "confirmation": f"SAVE {save_receipt}",
+                },
+            )
+        )
+        self.assertTrue(saved["ok"], saved)
+        self.assertTrue(saved["saved"])
+        self.assertEqual(saved["tool"], "ue_save_asset")
+        self.assertEqual(saved["childUnrealProcessCount"], 0)
+        self.assertEqual(get_session_ledger().stats()["spawnedCount"], 0)
+
+    def test_immediate_save_checkpoint_verify_and_refresh_still_require_subprocess(self) -> None:
+        bridge = _ResidentFakeBridge(
+            self.paths["project_path"],
+            self.asset_path,
+            self.asset_class,
+        )
+        bridge.dirty = True
+        config = PatchWorkflowConfig(
+            tool_root=self.paths["tool_root"],
+            engine_root=self.paths["engine_root"],
+            project_path=self.paths["project_path"],
+            policy_path=None,
+            revision_export=self.export_root,
+            work_root=self.paths["work_root"],
+            backup_root=self.paths["backup_root"],
+            commit_enabled=True,
+            subprocess_enabled=False,
+            inline_policy=synthesize_dev_policy("Game", commit_enabled=True),
+        )
+        server = create_mcp_server(
+            self.db_path,
+            workflow_config=config,
+            live_editor_service=bridge,
+            tool_profile="full",
+        )
+        _, preview = asyncio.run(
+            server.call_tool(
+                "ue_save_asset",
+                {
+                    "asset_path": self.asset_path,
+                    "mode": "Preview",
+                    "verification_mode": "immediate",
+                },
+            )
+        )
+        self.assertTrue(preview["ok"], preview)
+        save_receipt = preview["saveReceipt"]
+        _, immediate_res = asyncio.run(
+            server.call_tool(
+                "ue_save_asset",
+                {
+                    "asset_path": self.asset_path,
+                    "mode": "Commit",
+                    "save_receipt": save_receipt,
+                    "confirmation": f"SAVE {save_receipt}",
+                    "verification_mode": "immediate",
+                },
+            )
+        )
+        self.assertFalse(immediate_res["ok"])
+        self.assertEqual(immediate_res["error"]["code"], DISABLED_CODE)
+        self.assertEqual(self.package_file.read_bytes(), b"before-save-bytes")
+
+        _, refresh_res = asyncio.run(
+            server.call_tool(
+                "ue_patch",
+                {"action": "refresh_index", "asset_path": self.asset_path, "mode": "Apply"},
+            )
+        )
+        self.assertFalse(refresh_res["ok"])
+        self.assertEqual(refresh_res["error"]["code"], DISABLED_CODE)
+
+        _, ledger = asyncio.run(server.call_tool("ue_get_subprocess_ledger", {}))
+        self.assertEqual(ledger["spawnedCount"], 0)
+        self.assertGreaterEqual(ledger["blockedCount"], 2)
 
 
 if __name__ == "__main__":

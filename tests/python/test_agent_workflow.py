@@ -1327,7 +1327,8 @@ class AgentWorkflowTests(unittest.TestCase):
         names = consolidated_tool_names_for_mode(
             live_editor_enabled=True, workflow_enabled=True
         )
-        self.assertEqual(len(names), 52)
+        self.assertEqual(len(names), 53)
+        self.assertIn("ue_save_asset", names)
         self.assertIn("ue_pie", names)
         self.assertIn("ue_datatable", names)
         self.assertNotIn("ue_get_pie_world_contexts", names)
@@ -2495,8 +2496,8 @@ class AgentWorkflowTests(unittest.TestCase):
             f"LIVE APPLY {plan['planId']}",
             change_set_id=change_set_id,
         )
-        self.assertEqual(applied["nextActions"][0]["tool"], "ue_blueprint_edit")
-        self.assertEqual(applied["nextActions"][0]["arguments"]["action"], "save")
+        self.assertEqual(applied["nextActions"][0]["tool"], "ue_save_asset")
+        self.assertEqual(applied["nextActions"][0]["arguments"]["mode"], "Preview")
         self.assertEqual(applied["nextActions"][0]["arguments"]["verification_mode"], "checkpoint")
         preview = service.save_authorized_asset(ASSET_PATH, change_set_id=change_set_id)
         saved = service.save_authorized_asset(

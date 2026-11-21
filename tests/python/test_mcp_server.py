@@ -2277,7 +2277,7 @@ class McpServerTests(unittest.TestCase):
             [tool.name for tool in tools],
             consolidated_tool_names_for_mode(workflow_enabled=True, memory_enabled=True),
         )
-        self.assertEqual(len(tools), 24)
+        self.assertEqual(len(tools), 25)
 
         _, capabilities = asyncio.run(server.call_tool("ue_get_capabilities", {}))
         memory_contract = capabilities["projectMemory"]
@@ -2332,7 +2332,7 @@ class McpServerTests(unittest.TestCase):
             live_editor_enabled=True, workflow_enabled=True
         )
         self.assertEqual([tool.name for tool in tools], expected_names)
-        self.assertEqual(len(tools), 52)
+        self.assertEqual(len(tools), 53)
         for tool in tools:
             definition = TOOL_DEFINITIONS_BY_NAME[tool.name]
             self.assertEqual(bool(tool.annotations.readOnlyHint), definition.read_only, tool.name)
@@ -2347,8 +2347,9 @@ class McpServerTests(unittest.TestCase):
         self.assertEqual(change_sets["actions"]["create"], "create")
         self.assertEqual(change_sets["actions"]["get"], "get")
         authorized_save = capabilities["liveEditor"]["authorizedSave"]
-        self.assertEqual(authorized_save["tool"], "ue_blueprint_edit")
-        self.assertEqual(authorized_save["action"], "save")
+        self.assertEqual(authorized_save["tool"], "ue_save_asset")
+        self.assertEqual(authorized_save["legacyTool"], "ue_blueprint_edit")
+        self.assertEqual(authorized_save["legacyAction"], "save")
         trust_contract = capabilities["verificationTrust"]
         self.assertTrue(trust_contract["available"])
         self.assertTrue(trust_contract["workflowEvidenceAvailable"])
@@ -2698,6 +2699,7 @@ class McpServerTests(unittest.TestCase):
                 "ue_asset_property",
                 "ue_blueprint_edit",
                 "ue_live_write",
+                "ue_save_asset",
             ],
         )
         self.assertEqual(

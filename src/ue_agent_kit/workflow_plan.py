@@ -473,7 +473,7 @@ class WorkflowPlanMixin:
                     "sameIdRequired": True,
                     "passToApplicableTools": [
                         'ue_asset_property(action="apply")',
-                        'ue_blueprint_edit(action="save")',
+                        "ue_save_asset",
                         'ue_live_write(action="verify")',
                         "ue_analyze_semantic_diff",
                         "ue_build_verification_plan",

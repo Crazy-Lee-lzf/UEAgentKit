@@ -196,7 +196,8 @@ class EditSessionRegistryTests(unittest.TestCase):
             self.assertTrue(annotations.destructiveHint)
             self.assertFalse(annotations.idempotentHint)
             definition = TOOL_DEFINITIONS_BY_NAME[tool]
-            self.assertEqual(definition.group, "workflow")
+            self.assertEqual(definition.group, "live-action")
+            self.assertTrue(definition.requires_workflow)
             self.assertTrue(definition.destructive)
             self.assertIn(tool, tool_names_for_mode(workflow_enabled=True))
             self.assertNotIn(tool, tool_names_for_mode())

@@ -11,6 +11,7 @@ from .mcp_consolidated_tools import (
     register_datatable_tool,
     register_live_write_tool,
     register_patch_tool,
+    register_save_asset_tool,
     register_set_property_tool,
 )
 from .batch_recovery import BatchRecoveryService
@@ -654,6 +655,12 @@ def register_workflow_tools(
 
     # A0/P2: one tool replaces move, the edit session and authorized save.
     register_blueprint_edit_tool(
+        server=server,
+        handlers=handlers,
+        annotations=destructive_annotations,
+        error_response=error_response,
+    )
+    register_save_asset_tool(
         server=server,
         handlers=handlers,
         annotations=destructive_annotations,

@@ -15,7 +15,7 @@ registered (see ``CONSOLIDATED_REPLACED_TOOLS``), so a client never sees both.
 from __future__ import annotations
 
 import sqlite3
-from typing import Any
+from typing import Any, Literal
 
 PIE_ACTIONS: dict[str, str] = {
     "state": "ue_get_pie_state",
@@ -1287,6 +1287,43 @@ def register_blueprint_edit_tool(
             return error_response("ue_blueprint_edit", exc, read_only=False)
 
 
+def register_save_asset_tool(
+    *,
+    server: Any,
+    handlers: dict[str, Any],
+    annotations: Any,
+    error_response: Any,
+) -> None:
+    """Register ``ue_save_asset`` as the top-level R3 authorized-save entry point."""
+
+    @server.tool(annotations=annotations)
+    def ue_save_asset(
+        asset_path: str,
+        mode: Literal["Preview", "Commit"] = "Preview",
+        save_receipt: str = "",
+        confirmation: str = "",
+        change_set_id: str = "",
+        verification_mode: Literal["immediate", "checkpoint", "resident"] = "resident",
+    ) -> dict[str, Any]:
+        """Save one dirty loaded asset via Preview + confirmation; defaults to resident verification (0 subprocesses)."""
+
+        try:
+            result = handlers["ue_save_authorized_asset"](
+                asset_path=asset_path,
+                mode=mode,
+                save_receipt=save_receipt,
+                confirmation=confirmation,
+                change_set_id=change_set_id,
+                verification_mode=verification_mode,
+            )
+            if isinstance(result, dict) and result.get("tool") == "ue_save_authorized_asset":
+                result = dict(result)
+                result["tool"] = "ue_save_asset"
+            return result
+        except (TypeError, ValueError, RuntimeError) as exc:
+            return error_response("ue_save_asset", exc, read_only=False)
+
+
 __all__ = [
     "ASSET_PROPERTY_ACTIONS",
     "ASSET_PROPERTY_REQUIRED",
@@ -1318,6 +1355,7 @@ __all__ = [
     "pie_world_contexts_params",
     "register_asset_property_tool",
     "register_blueprint_edit_tool",
+    "register_save_asset_tool",
     "register_change_set_tool",
     "register_patch_tool",
     "register_set_property_tool",

@@ -639,6 +639,7 @@ class WorkflowBatchMixin:
             asset_path = self._validate_refresh_asset_path(asset_path)
             if mode not in {"Preview", "Apply"}:
                 raise WorkflowError("snapshot-refresh-invalid-mode", "mode must be Preview or Apply.")
+            self._assert_subprocess_enabled(script_name="RunExport.ps1", stage="snapshot-refresh")
             if self.active_snapshot is None:
                 raise WorkflowError("snapshot-refresh-unavailable", "Snapshot refresh is unavailable because this session has no frozen active snapshot pair.")
             self._assert_refresh_policy(asset_path)

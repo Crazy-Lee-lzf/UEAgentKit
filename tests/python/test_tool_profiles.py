@@ -55,7 +55,7 @@ class ToolProfileRegistryTests(unittest.TestCase):
             memory_enabled=True,
             source_control_enabled=True,
         )
-        expected = {"core": 15, "read": 29, "live": 56, "live-write": 66, "full": 112}
+        expected = {"core": 15, "read": 29, "live": 56, "live-write": 103, "full": 113}
         for name, count in expected.items():
             self.assertEqual(
                 len(tool_names_for_profile(name, **everything)),
@@ -128,6 +128,9 @@ class ProfileFilteredServerTests(unittest.TestCase):
         def ue_apply_blueprint_patch() -> None:  # pragma: no cover - not called
             pass
 
+        def ue_patch() -> None:  # pragma: no cover - not called
+            pass
+
         def ue_set_property() -> None:  # pragma: no cover - not called
             pass
 
@@ -136,10 +139,11 @@ class ProfileFilteredServerTests(unittest.TestCase):
 
         target.tool()(ue_get_capabilities)
         target.tool()(ue_apply_blueprint_patch)
+        target.tool()(ue_patch)
         target.tool()(ue_set_property)
         target.tool()(ue_get_pie_state)
         self.assertEqual(
-            fake.registered, ["ue_get_capabilities", "ue_apply_blueprint_patch", "ue_set_property"]
+            fake.registered, ["ue_get_capabilities", "ue_apply_blueprint_patch", "ue_patch"]
         )
 
 

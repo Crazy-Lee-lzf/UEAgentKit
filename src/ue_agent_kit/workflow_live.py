@@ -377,16 +377,15 @@ class WorkflowLiveMixin:
                 "journalPersisted": journal_persisted,
                 "result": live_result,
                 "nextStep": (
-                    'Verify, Save, or Undo the in-editor change. To persist it, preview ue_blueprint_edit(action="save") for this exact asset.'
+                    "Verify, Save, or Undo the in-editor change. To persist it, preview ue_save_asset for this exact asset."
                     if changed
                     else "No value change was required."
                 ),
                 "nextActions": (
                     [
                         {
-                            "tool": "ue_blueprint_edit",
+                            "tool": "ue_save_asset",
                             "arguments": {
-                                "action": "save",
                                 "asset_path": asset_path,
                                 "mode": "Preview",
                                 "verification_mode": "checkpoint" if change_set_id else "resident",
@@ -1024,15 +1023,14 @@ class WorkflowLiveMixin:
                     "memoryRecorded": False,
                     "indexFreshness": freshness,
                     "nextStep": (
-                        'The write is not persisted. Persist it with ue_blueprint_edit(action="save") '
-                        '(Preview then Commit), or revert it with ue_asset_property(action="undo") / '
-                        'ue_asset_property(action="discard"). A successful revert closes this pending live write.'
+                        "The write is not persisted. Persist it with ue_save_asset "
+                        "(Preview then Commit), or revert it with ue_asset_property(action=\"undo\") / "
+                        "ue_asset_property(action=\"discard\"). A successful revert closes this pending live write."
                     ),
                     "nextActions": [
                         {
-                            "tool": "ue_blueprint_edit",
+                            "tool": "ue_save_asset",
                             "arguments": {
-                                "action": "save",
                                 "asset_path": asset_path,
                                 "mode": "Preview",
                                 "verification_mode": "checkpoint" if change_set_id else "resident",

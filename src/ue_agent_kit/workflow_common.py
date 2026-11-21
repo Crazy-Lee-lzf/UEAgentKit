@@ -1154,17 +1154,7 @@ class WorkflowCommonBase:
             )
 
 
-    def _run_script(
-        self,
-        script_name: str,
-        script_arguments: list[str],
-        *,
-        stage: str,
-        report_path: Path,
-    ) -> ProcessResult:
-        # 0-3.5: refuse before the command line is assembled.  The ledger entry
-        # makes "no subprocess happened" observable even when a caller reaches
-        # this method directly instead of going through the tool group.
+    def _assert_subprocess_enabled(self, *, script_name: str, stage: str) -> None:
         ledger = get_session_ledger()
         if not self.config.subprocess_enabled:
             ledger.record(
@@ -1178,6 +1168,21 @@ class WorkflowCommonBase:
                 "Subprocess workflow is disabled; enable --enable-subprocess-workflow and "
                 "set [UEAgentKit] SubprocessWorkflow=True in the project config.",
             )
+
+
+    def _run_script(
+        self,
+        script_name: str,
+        script_arguments: list[str],
+        *,
+        stage: str,
+        report_path: Path,
+    ) -> ProcessResult:
+        # 0-3.5: refuse before the command line is assembled.  The ledger entry
+        # makes "no subprocess happened" observable even when a caller reaches
+        # this method directly instead of going through the tool group.
+        ledger = get_session_ledger()
+        self._assert_subprocess_enabled(script_name=script_name, stage=stage)
         self._assert_runtime_boundaries()
         script = self.config.tool_root / "scripts" / script_name
         arguments = [

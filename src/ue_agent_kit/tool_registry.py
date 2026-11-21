@@ -16,6 +16,7 @@ class ToolDefinition:
     live_method: str = ""
     high_level_change: bool = False
     risk_tier: RiskTier = "R0"
+    requires_workflow: bool = False
 
     @property
     def read_only(self) -> bool:
@@ -146,46 +147,47 @@ TOOL_REGISTRY: tuple[ToolDefinition, ...] = (
     ToolDefinition("ue_start_batch_task", "realtime", "planning", "editor.batchTask.start", risk_tier="R0"),
     ToolDefinition("ue_get_batch_task", "realtime", "read", "editor.batchTask.status", risk_tier="R0"),
     ToolDefinition("ue_cancel_batch_task", "realtime", "planning", "editor.batchTask.cancel", risk_tier="R0"),
-    ToolDefinition("ue_set_property", "workflow", "planning", high_level_change=True, risk_tier="R1"),
-    ToolDefinition("ue_set_blueprint_default", "workflow", "planning", high_level_change=True, risk_tier="R1"),
-    ToolDefinition("ue_set_component_property", "workflow", "planning", high_level_change=True, risk_tier="R1"),
-    ToolDefinition("ue_set_pin_default", "workflow", "planning", high_level_change=True, risk_tier="R1"),
-    ToolDefinition("ue_asset_property", "workflow", "destructive", high_level_change=True, risk_tier="R1"),
-    ToolDefinition("ue_set_asset_property", "workflow", "planning", high_level_change=True, risk_tier="R1"),
-    ToolDefinition("ue_apply_asset_property_live", "workflow", "destructive", risk_tier="R1"),
-    ToolDefinition("ue_undo_asset_property_live", "workflow", "destructive", risk_tier="R1"),
-    ToolDefinition("ue_discard_asset_property_live", "workflow", "destructive", risk_tier="R1"),
-    ToolDefinition("ue_set_asset_reference_property", "workflow", "planning", high_level_change=True, risk_tier="R1"),
-    ToolDefinition("ue_set_asset_structured_property", "workflow", "planning", high_level_change=True, risk_tier="R1"),
-    ToolDefinition("ue_set_material_parameter", "workflow", "planning", high_level_change=True, risk_tier="R1"),
-    ToolDefinition("ue_datatable", "workflow", "planning", high_level_change=True, risk_tier="R2"),
-    ToolDefinition("ue_set_datatable_cell", "workflow", "planning", high_level_change=True, risk_tier="R1"),
-    ToolDefinition("ue_set_datatable_row_fields", "workflow", "planning", high_level_change=True, risk_tier="R1"),
-    ToolDefinition("ue_add_datatable_row", "workflow", "planning", high_level_change=True, risk_tier="R2"),
-    ToolDefinition("ue_remove_datatable_row", "workflow", "planning", high_level_change=True, risk_tier="R2"),
-    ToolDefinition("ue_rename_datatable_row", "workflow", "planning", high_level_change=True, risk_tier="R2"),
-    ToolDefinition("ue_patch", "workflow", "destructive", risk_tier="R1"),
-    ToolDefinition("ue_plan_patch", "workflow", "planning", risk_tier="R1"),
-    ToolDefinition("ue_live_write", "workflow", "destructive", risk_tier="R2"),
-    ToolDefinition("ue_plan_live_write_batch", "workflow", "planning", risk_tier="R1"),
-    ToolDefinition("ue_apply_live_write_batch", "workflow", "destructive", risk_tier="R2"),
-    ToolDefinition("ue_save_change_set_checkpoint", "workflow", "destructive", risk_tier="R3"),
-    ToolDefinition("ue_verify_change_set_checkpoint", "workflow", "read", risk_tier="R0"),
-    ToolDefinition("ue_recover_live_write_batch", "workflow", "destructive", risk_tier="R2"),
-    ToolDefinition("ue_verify_live_write", "workflow", "planning", risk_tier="R1"),
-    ToolDefinition("ue_verify_live_write_fast", "workflow", "read", risk_tier="R0"),
-    ToolDefinition("ue_verify_live_write_checkpoint", "workflow", "read", risk_tier="R0"),
-    ToolDefinition("ue_get_asset_state", "workflow", "read", risk_tier="R0"),
-    ToolDefinition("ue_refresh_asset_index", "workflow", "planning", risk_tier="R1"),
-    ToolDefinition("ue_blueprint_edit", "workflow", "destructive", risk_tier="R3"),
-    ToolDefinition("ue_begin_blueprint_edit_session", "workflow", "destructive", risk_tier="R2"),
-    ToolDefinition("ue_end_blueprint_edit_session", "workflow", "destructive", risk_tier="R2"),
-    ToolDefinition("ue_move_blueprint_node", "workflow", "destructive", risk_tier="R2"),
-    ToolDefinition("ue_move_blueprint_nodes", "workflow", "destructive", risk_tier="R2"),
-    ToolDefinition("ue_save_authorized_asset", "workflow", "destructive", risk_tier="R3"),
-    ToolDefinition("ue_change_set", "workflow", "planning", risk_tier="R3"),
-    ToolDefinition("ue_create_change_set", "workflow", "planning", risk_tier="R1"),
-    ToolDefinition("ue_get_change_set", "workflow", "read", risk_tier="R0"),
+    ToolDefinition("ue_set_property", "live-action", "planning", high_level_change=True, risk_tier="R1", requires_workflow=True),
+    ToolDefinition("ue_set_blueprint_default", "live-action", "planning", high_level_change=True, risk_tier="R1", requires_workflow=True),
+    ToolDefinition("ue_set_component_property", "live-action", "planning", high_level_change=True, risk_tier="R1", requires_workflow=True),
+    ToolDefinition("ue_set_pin_default", "live-action", "planning", high_level_change=True, risk_tier="R1", requires_workflow=True),
+    ToolDefinition("ue_asset_property", "live-action", "destructive", high_level_change=True, risk_tier="R1", requires_workflow=True),
+    ToolDefinition("ue_set_asset_property", "live-action", "planning", high_level_change=True, risk_tier="R1", requires_workflow=True),
+    ToolDefinition("ue_apply_asset_property_live", "live-action", "destructive", risk_tier="R1", requires_workflow=True),
+    ToolDefinition("ue_undo_asset_property_live", "live-action", "destructive", risk_tier="R1", requires_workflow=True),
+    ToolDefinition("ue_discard_asset_property_live", "live-action", "destructive", risk_tier="R1", requires_workflow=True),
+    ToolDefinition("ue_set_asset_reference_property", "live-action", "planning", high_level_change=True, risk_tier="R1", requires_workflow=True),
+    ToolDefinition("ue_set_asset_structured_property", "live-action", "planning", high_level_change=True, risk_tier="R1", requires_workflow=True),
+    ToolDefinition("ue_set_material_parameter", "live-action", "planning", high_level_change=True, risk_tier="R1", requires_workflow=True),
+    ToolDefinition("ue_datatable", "live-action", "planning", high_level_change=True, risk_tier="R2", requires_workflow=True),
+    ToolDefinition("ue_set_datatable_cell", "live-action", "planning", high_level_change=True, risk_tier="R1", requires_workflow=True),
+    ToolDefinition("ue_set_datatable_row_fields", "live-action", "planning", high_level_change=True, risk_tier="R1", requires_workflow=True),
+    ToolDefinition("ue_add_datatable_row", "live-action", "planning", high_level_change=True, risk_tier="R2", requires_workflow=True),
+    ToolDefinition("ue_remove_datatable_row", "live-action", "planning", high_level_change=True, risk_tier="R2", requires_workflow=True),
+    ToolDefinition("ue_rename_datatable_row", "live-action", "planning", high_level_change=True, risk_tier="R2", requires_workflow=True),
+    ToolDefinition("ue_patch", "workflow", "destructive", risk_tier="R1", requires_workflow=True),
+    ToolDefinition("ue_plan_patch", "workflow", "planning", risk_tier="R1", requires_workflow=True),
+    ToolDefinition("ue_live_write", "live-action", "destructive", risk_tier="R2", requires_workflow=True),
+    ToolDefinition("ue_plan_live_write_batch", "live-action", "planning", risk_tier="R1", requires_workflow=True),
+    ToolDefinition("ue_apply_live_write_batch", "live-action", "destructive", risk_tier="R2", requires_workflow=True),
+    ToolDefinition("ue_save_change_set_checkpoint", "live-action", "destructive", risk_tier="R3", requires_workflow=True),
+    ToolDefinition("ue_verify_change_set_checkpoint", "live-action", "read", risk_tier="R0", requires_workflow=True),
+    ToolDefinition("ue_recover_live_write_batch", "live-action", "destructive", risk_tier="R2", requires_workflow=True),
+    ToolDefinition("ue_verify_live_write", "live-action", "planning", risk_tier="R1", requires_workflow=True),
+    ToolDefinition("ue_verify_live_write_fast", "live-action", "read", risk_tier="R0", requires_workflow=True),
+    ToolDefinition("ue_verify_live_write_checkpoint", "live-action", "read", risk_tier="R0", requires_workflow=True),
+    ToolDefinition("ue_get_asset_state", "workflow", "read", risk_tier="R0", requires_workflow=True),
+    ToolDefinition("ue_refresh_asset_index", "workflow", "planning", risk_tier="R1", requires_workflow=True),
+    ToolDefinition("ue_blueprint_edit", "live-action", "destructive", risk_tier="R3", requires_workflow=True),
+    ToolDefinition("ue_begin_blueprint_edit_session", "live-action", "destructive", risk_tier="R2", requires_workflow=True),
+    ToolDefinition("ue_end_blueprint_edit_session", "live-action", "destructive", risk_tier="R2", requires_workflow=True),
+    ToolDefinition("ue_move_blueprint_node", "live-action", "destructive", risk_tier="R2", requires_workflow=True),
+    ToolDefinition("ue_move_blueprint_nodes", "live-action", "destructive", risk_tier="R2", requires_workflow=True),
+    ToolDefinition("ue_save_authorized_asset", "live-action", "destructive", risk_tier="R3", requires_workflow=True),
+    ToolDefinition("ue_save_asset", "live-action", "destructive", risk_tier="R3", requires_workflow=True),
+    ToolDefinition("ue_change_set", "live-action", "planning", risk_tier="R3", requires_workflow=True),
+    ToolDefinition("ue_create_change_set", "live-action", "planning", risk_tier="R1", requires_workflow=True),
+    ToolDefinition("ue_get_change_set", "live-action", "read", risk_tier="R0", requires_workflow=True),
     ToolDefinition("ue_source_control_status", "source-control", "read", risk_tier="R0"),
     ToolDefinition("ue_source_control_prepare_write", "source-control", "planning", risk_tier="R3"),
     ToolDefinition("ue_source_control_changelists", "source-control", "read", risk_tier="R0"),
@@ -293,9 +295,10 @@ LIVE_EDITOR_TOOL_NAMES = [
     definition.name
     for definition in TOOL_REGISTRY
     if definition.group in {"live-read", "live-action", "realtime"}
+    and not definition.requires_workflow
     and definition.name not in replaced_tool_names()
 ]
-WORKFLOW_TOOL_NAMES = [definition.name for definition in TOOL_REGISTRY if definition.group == "workflow"]
+WORKFLOW_TOOL_NAMES = [definition.name for definition in TOOL_REGISTRY if definition.requires_workflow]
 SOURCE_CONTROL_TOOL_NAMES = [
     definition.name for definition in TOOL_REGISTRY if definition.group == "source-control"
 ]
@@ -328,7 +331,14 @@ def tool_definitions_for_mode(
         enabled_groups.add("workflow")
     if source_control_enabled:
         enabled_groups.add("source-control")
-    return [definition for definition in TOOL_REGISTRY if definition.group in enabled_groups]
+    return [
+        definition
+        for definition in TOOL_REGISTRY
+        if (
+            (definition.group in enabled_groups and not definition.requires_workflow)
+            or (workflow_enabled and definition.requires_workflow)
+        )
+    ]
 
 
 ToolProfile = Literal["core", "read", "live", "live-write", "full"]

@@ -425,7 +425,7 @@ class WorkflowVerifyMixin:
                 "saved": False,
                 "verified": False,
                 "commitToolsEnabled": self.config.commit_enabled,
-                "nextStep": f'To save exactly this checkpoint, call ue_blueprint_edit(action="save") with mode=Commit, verification_mode=checkpoint, confirmation \'SAVE {receipt}\', and the same change_set_id.',
+                "nextStep": f"To save exactly this checkpoint, call ue_save_asset with mode=Commit, verification_mode=checkpoint, confirmation 'SAVE {receipt}', and the same change_set_id.",
             }
 
         if not self.config.commit_enabled:
@@ -560,15 +560,11 @@ class WorkflowVerifyMixin:
                 )
             self._remove_live_apply(receipt)
 
-        freshness_after = (
-            self.freshness.mark_commit(
-                asset_path,
-                before_revision,
-                after_revision,
-                editor_session_id=editor_session_id,
-            )
-            if after_revision != before_revision
-            else self.freshness.inspect_asset(asset_path)
+        freshness_after = self._safe_mark_commit_freshness(
+            asset_path,
+            before_revision,
+            after_revision,
+            editor_session_id=editor_session_id,
         )
         response = {
             "schemaVersion": WORKFLOW_SCHEMA_VERSION,
@@ -613,6 +609,35 @@ class WorkflowVerifyMixin:
             ],
         }
         return response
+
+
+    def _safe_mark_commit_freshness(
+        self,
+        asset_path: str,
+        before_revision: str,
+        after_revision: str,
+        *,
+        editor_session_id: str,
+    ) -> dict[str, Any]:
+        try:
+            if after_revision != before_revision:
+                return self.freshness.mark_commit(
+                    asset_path,
+                    before_revision,
+                    after_revision,
+                    editor_session_id=editor_session_id,
+                )
+            return self.freshness.inspect_asset(asset_path)
+        except FileNotFoundError:
+            if self.config.revision_export is not None:
+                raise
+            return {
+                "schemaVersion": "1.0",
+                "assetPath": asset_path,
+                "state": "unavailable",
+                "reason": "index-unavailable",
+                "diskRevision": after_revision,
+            }
 
 
     def preflight_checkpoint_commit(
@@ -729,22 +754,20 @@ class WorkflowVerifyMixin:
             if self.live_editor_service is None:
                 raise WorkflowError("live-editor-required", "Authorized save requires Live Editor mode for the fixed project.")
 
-            record = self.index_service.get_revision_record(asset_path)
-            if record is None:
+            record: dict[str, Any] | None = None
+            try:
+                record = self.index_service.get_revision_record(asset_path)
+            except FileNotFoundError:
+                if self.config.revision_export is not None:
+                    raise
+            if record is None and self.config.revision_export is not None:
                 raise WorkflowError("asset-not-indexed", "The requested asset is not present in the fixed SQLite index.")
-            asset_class = str(record.get("asset_class", ""))
-            package_name = str(record.get("package_name", ""))
-            if not asset_class or not package_name:
+            asset_class = str(record.get("asset_class", "")) if record is not None else ""
+            package_name = str(record.get("package_name", "")) if record is not None else ""
+            if record is not None and (not asset_class or not package_name):
                 raise WorkflowError("asset-identity-unavailable", "The indexed asset has no stable Class and Package identity.")
             if asset_class == "/Script/Engine.World":
                 raise WorkflowError("authorized-save-map-unsupported", "Authorized save does not save maps or external-actor packages.")
-            policy = self._assert_refresh_policy(asset_path, asset_class)
-            if policy.get("commitEnabled") is not True:
-                raise WorkflowError("commit-not-allowed", "The fixed Policy does not enable Commit.")
-            freshness = self._assert_asset_fresh(asset_path)
-            expected_revision = str(freshness.get("diskRevision", ""))
-            if not expected_revision.startswith("sha256:"):
-                raise WorkflowError("revision-unavailable", "The current disk Package has no usable SHA-256 Revision.")
 
             try:
                 status = self.live_editor_service.status()
@@ -765,6 +788,30 @@ class WorkflowVerifyMixin:
             registry = result.get("assetRegistry", {}) if isinstance(result, dict) else {}
             if not isinstance(memory, dict) or not isinstance(registry, dict):
                 raise WorkflowError("live-editor-protocol-error", "The target asset inspection result is incomplete.")
+            if record is None:
+                # 0.10 live-only save (--mode dev without SQLite/Revision Export):
+                # prove class & package from the live Asset Registry before Policy/disk checks.
+                if registry.get("found") is not True:
+                    raise WorkflowError("asset-not-indexed", "The requested asset was not found in the index or live Asset Registry.")
+                asset_class = str(registry.get("classPath") or memory.get("classPath") or "")
+                package_name = str(registry.get("packageName") or asset_path.rsplit(".", 1)[0])
+                if not asset_class or not package_name:
+                    raise WorkflowError("asset-identity-unavailable", "The live asset has no stable Class and Package identity.")
+                if asset_class == "/Script/Engine.World":
+                    raise WorkflowError("authorized-save-map-unsupported", "Authorized save does not save maps or external-actor packages.")
+            policy = self._assert_refresh_policy(asset_path, asset_class)
+            if policy.get("commitEnabled") is not True:
+                raise WorkflowError("commit-not-allowed", "The fixed Policy does not enable Commit.")
+            freshness = self._assert_asset_fresh(asset_path)
+            expected_revision = str(freshness.get("diskRevision", ""))
+            if not expected_revision.startswith("sha256:") and self.config.revision_export is None:
+                try:
+                    package_file = self._package_file(self.config.project_path, package_name, asset_class)
+                    expected_revision = "sha256:" + sha256_file(package_file)
+                except OSError as exc:
+                    raise WorkflowError("revision-unavailable", "The current disk Package has no usable SHA-256 Revision.") from exc
+            if not expected_revision.startswith("sha256:"):
+                raise WorkflowError("revision-unavailable", "The current disk Package has no usable SHA-256 Revision.")
             if registry.get("classPath") not in {None, "", asset_class}:
                 raise WorkflowError("asset-class-mismatch", "The live Asset Registry Class does not match the fixed snapshot.")
             if memory.get("loaded") is not True:
@@ -843,7 +890,7 @@ class WorkflowVerifyMixin:
                     "saved": False,
                     "commitToolsEnabled": self.config.commit_enabled,
                     "nextStep": (
-                        f'To save exactly this asset, call ue_blueprint_edit(action="save") with mode=Commit, '
+                        f"To save exactly this asset, call ue_save_asset with mode=Commit, "
                         f"verification_mode={verification_mode}, and confirmation 'SAVE {receipt}'."
                     ),
                 }
@@ -874,6 +921,12 @@ class WorkflowVerifyMixin:
             ):
                 raise WorkflowError("save-receipt-stale", "The asset, disk Revision, or Editor session changed after Preview.")
 
+            if verification_mode == "immediate":
+                # Refuse before modifying disk when SubprocessWorkflow is disabled.
+                self._assert_subprocess_enabled(
+                    script_name="RunExport.ps1",
+                    stage="authorized-save-verify",
+                )
             package_file = self._package_file(self.config.project_path, package_name, asset_class)
             before_revision = "sha256:" + sha256_file(package_file)
             if before_revision != expected_revision:
@@ -934,15 +987,11 @@ class WorkflowVerifyMixin:
             # authorized save and on-disk SHA, not an independent reload.
             # No strong-verified verdict may be inferred from this response.
             authorization.consumed = True
-            freshness_after = (
-                self.freshness.mark_commit(
-                    asset_path,
-                    before_revision,
-                    after_revision,
-                    editor_session_id=editor_session_id,
-                )
-                if after_revision != before_revision
-                else self.freshness.inspect_asset(asset_path)
+            freshness_after = self._safe_mark_commit_freshness(
+                asset_path,
+                before_revision,
+                after_revision,
+                editor_session_id=editor_session_id,
             )
             change_set_receipts = set(change_set.receipts) if change_set_id else set()
             live_candidates = [

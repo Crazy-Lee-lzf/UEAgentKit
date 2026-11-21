@@ -124,10 +124,17 @@ if ($EnableCommitTools -and !$EffectiveWriteTools)
     throw "EnableCommitTools requires EnableWriteTools."
 }
 
-$Arguments = @($EntryPoint, "--database", $Database)
-if (![string]::IsNullOrWhiteSpace($Mode))
+if ([string]::IsNullOrWhiteSpace($Mode))
 {
-    $Arguments += @("--mode", $Mode)
+    $Arguments = @($EntryPoint, "--database", $Database, "--tool-profile", $ToolProfile)
+}
+else
+{
+    $Arguments = @($EntryPoint, "--database", $Database, "--mode", $Mode)
+    if ($PSBoundParameters.ContainsKey("ToolProfile"))
+    {
+        $Arguments += @("--tool-profile", $ToolProfile)
+    }
 }
 foreach ($RootItem in $AllowRoot)
 {
@@ -135,10 +142,6 @@ foreach ($RootItem in $AllowRoot)
     {
         $Arguments += @("--allow-root", $RootItem)
     }
-}
-if ($PSBoundParameters.ContainsKey("ToolProfile") -or [string]::IsNullOrWhiteSpace($Mode))
-{
-    $Arguments += @("--tool-profile", $ToolProfile)
 }
 if (![string]::IsNullOrWhiteSpace($ToolGroups))
 {
