@@ -63,8 +63,6 @@ from .mcp_pure_live_tools import (
     PURE_LIVE_READ_TOOL_NAMES,
     register_pure_live_meta_tools,
 )
-from .mcp_graph_layout_test_only import register_graph_layout_test_only_tool
-from .mcp_graph_layout_p8_test_only import register_graph_layout_p8_test_only_tool
 from .mcp_graph_layout_experimental import register_graph_layout_experimental_tools
 from .mcp_patch_experimental import register_patch_experimental_tools
 from .mcp_node_spawn_read import (
@@ -81,13 +79,6 @@ from .experimental_patch import (
 from .experimental_graph_layout import (
     APPLY_TOOL_NAME as EXPERIMENTAL_APPLY_TOOL_NAME,
     SAVE_TOOL_NAME as EXPERIMENTAL_SAVE_TOOL_NAME,
-)
-from .p7_test_only import APPLY_TOOL_NAME, FIXED_ASSET_PATH, FIXED_PROJECT_PATH, is_fixed_project
-from .p8_test_only import (
-    APPLY_TOOL_NAME as P8_APPLY_TOOL_NAME,
-    FIXED_ASSET_PATH as P8_FIXED_ASSET_PATH,
-    FIXED_PROJECT_PATH as P8_FIXED_PROJECT_PATH,
-    is_fixed_project as is_fixed_p8_project,
 )
 from .mcp_memory_tools import register_memory_tools
 from .mcp_graph_patch_tools import (
@@ -360,8 +351,6 @@ def _capabilities_response(
     memory_service: ProjectMemoryService | None,
     source_control_service: P4SourceControlService | None = None,
     *,
-    p7_test_only_graph_layout_apply: bool = False,
-    p8_test_only_graph_layout_apply: bool = False,
     experimental_graph_layout_apply: bool = False,
     experimental_graphpatch_edit: bool = False,
     tool_profile: str | None = None,
@@ -446,17 +435,6 @@ def _capabilities_response(
                 )
                 if tool_group_is_allowed(tool_selection, str(descriptor["name"]))
             ]
-            + (
-                [
-                    {
-                        "name": APPLY_TOOL_NAME,
-                        "readOnly": False,
-                        "destructive": True,
-                    }
-                ]
-                if live_editor_enabled and p7_test_only_graph_layout_apply
-                else []
-            )
             + (
                 [
                     {
@@ -748,50 +726,6 @@ def _capabilities_response(
                 "maxContextBytes": 716800,
                 "sameProcessEvidenceOnly": True,
                 "acceptanceEligible": False,
-            },
-            "p7TestOnlyGraphLayoutApply": {
-                "available": bool(live_editor_enabled and p7_test_only_graph_layout_apply),
-                "registered": bool(live_editor_enabled and p7_test_only_graph_layout_apply),
-                "tool": APPLY_TOOL_NAME if live_editor_enabled and p7_test_only_graph_layout_apply else "",
-                "bridgeMethod": "editor.applyBlueprintGraphLayoutTestOnly"
-                if live_editor_enabled and p7_test_only_graph_layout_apply
-                else "",
-                "readOnly": False,
-                "destructive": True,
-                "testOnly": True,
-                "fixedProject": str(FIXED_PROJECT_PATH),
-                "fixedAsset": FIXED_ASSET_PATH,
-                "publicGeneralWrite": False,
-                "acceptsProjectParameter": False,
-                "acceptsAssetPathParameter": False,
-                "acceptsSaveParameter": False,
-                "acceptsCompileParameter": False,
-                "explicitConfirmation": True,
-                "undoRedoVerifiedInCall": True,
-                "autoSave": False,
-                "requiresExplicitSeparateSave": True,
-            },
-            "p8TestOnlyGraphLayoutApply": {
-                "available": bool(live_editor_enabled and p8_test_only_graph_layout_apply),
-                "registered": bool(live_editor_enabled and p8_test_only_graph_layout_apply),
-                "tool": P8_APPLY_TOOL_NAME if live_editor_enabled and p8_test_only_graph_layout_apply else "",
-                "bridgeMethod": "editor.applyBlueprintGraphLayoutP8TestOnly"
-                if live_editor_enabled and p8_test_only_graph_layout_apply
-                else "",
-                "readOnly": False,
-                "destructive": True,
-                "testOnly": True,
-                "fixedProject": str(P8_FIXED_PROJECT_PATH),
-                "fixedAsset": P8_FIXED_ASSET_PATH,
-                "publicGeneralWrite": False,
-                "acceptsProjectParameter": False,
-                "acceptsAssetPathParameter": False,
-                "acceptsSaveParameter": False,
-                "acceptsCompileParameter": False,
-                "explicitConfirmation": True,
-                "undoRedoVerifiedInCall": True,
-                "autoSave": False,
-                "requiresExplicitSeparateSave": True,
             },
             "experimentalGraphLayoutApply": {
                 "available": bool(experimental_registered and experimental_plugin_opt_in),
@@ -1850,8 +1784,6 @@ def _create_pure_live_mcp_server(
     live_editor_service: LiveEditorBridgeService | None,
     memory_service: ProjectMemoryService | None,
     source_control_service: P4SourceControlService | None,
-    p7_test_only_graph_layout_apply: bool,
-    p8_test_only_graph_layout_apply: bool,
     experimental_graph_layout_apply: bool,
     experimental_graphpatch_edit: bool,
 ):
@@ -1870,12 +1802,7 @@ def _create_pure_live_mcp_server(
         raise ValueError("--pure-live does not support Project Memory.")
     if source_control_service is not None:
         raise ValueError("--pure-live does not support source-control tools.")
-    if (
-        p7_test_only_graph_layout_apply
-        or p8_test_only_graph_layout_apply
-        or experimental_graph_layout_apply
-        or experimental_graphpatch_edit
-    ):
+    if experimental_graph_layout_apply or experimental_graphpatch_edit:
         raise ValueError("--pure-live does not support experimental graph tools.")
 
     server = FastMCP(
@@ -1961,8 +1888,6 @@ def create_mcp_server(
     memory_service: ProjectMemoryService | None = None,
     source_control_service: P4SourceControlService | None = None,
     audit_report_root: Path | None = None,
-    p7_test_only_graph_layout_apply: bool = False,
-    p8_test_only_graph_layout_apply: bool = False,
     experimental_graph_layout_apply: bool = False,
     experimental_graphpatch_edit: bool = False,
     experimental_node_spawn: bool = False,
@@ -1994,8 +1919,6 @@ def create_mcp_server(
             live_editor_service=live_editor_service,
             memory_service=memory_service,
             source_control_service=source_control_service,
-            p7_test_only_graph_layout_apply=p7_test_only_graph_layout_apply,
-            p8_test_only_graph_layout_apply=p8_test_only_graph_layout_apply,
             experimental_graph_layout_apply=experimental_graph_layout_apply,
             experimental_graphpatch_edit=experimental_graphpatch_edit,
         )
@@ -2061,16 +1984,6 @@ def create_mcp_server(
     commit_enabled = bool(workflow_service and workflow_service.config.commit_enabled)
     live_editor_enabled = live_editor_service is not None
     memory_enabled = memory_service is not None
-    if p7_test_only_graph_layout_apply:
-        if live_editor_service is None:
-            raise ValueError("--enable-p7-test-only-graph-layout-apply requires --enable-live-editor")
-        if not is_fixed_project(live_editor_service.config.project_path):
-            raise ValueError("P7 test-only graph layout is restricted to the exact disposable P7AutomationHost project")
-    if p8_test_only_graph_layout_apply:
-        if live_editor_service is None:
-            raise ValueError("--enable-p8-test-only-graph-layout-apply requires --enable-live-editor")
-        if not is_fixed_p8_project(live_editor_service.config.project_path):
-            raise ValueError("P8 test-only graph layout is restricted to the exact disposable P8AutomationHost project")
     if experimental_graph_layout_apply and live_editor_service is None:
         raise ValueError("--enable-experimental-graph-layout-apply requires --enable-live-editor")
     if experimental_graphpatch_edit and live_editor_service is None:
@@ -2125,8 +2038,6 @@ def create_mcp_server(
             live,
             memory_service,
             source_control_service,
-            p7_test_only_graph_layout_apply=p7_test_only_graph_layout_apply,
-            p8_test_only_graph_layout_apply=p8_test_only_graph_layout_apply,
             experimental_graph_layout_apply=experimental_graph_layout_apply,
             experimental_graphpatch_edit=experimental_graphpatch_edit,
             tool_profile=tool_profile,
@@ -2230,20 +2141,6 @@ def create_mcp_server(
             tool_annotations_type=ToolAnnotations,
             error_response=_error_response,
         )
-        if p7_test_only_graph_layout_apply:
-            register_graph_layout_test_only_tool(
-                server=registration_server,
-                live_editor_service=live_editor_service,
-                tool_annotations_type=ToolAnnotations,
-                error_response=_error_response,
-            )
-        if p8_test_only_graph_layout_apply:
-            register_graph_layout_p8_test_only_tool(
-                server=registration_server,
-                live_editor_service=live_editor_service,
-                tool_annotations_type=ToolAnnotations,
-                error_response=_error_response,
-            )
         if experimental_graph_layout_apply:
             register_graph_layout_experimental_tools(
                 server=registration_server,
@@ -2366,16 +2263,6 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
-        "--enable-p7-test-only-graph-layout-apply",
-        action="store_true",
-        help=argparse.SUPPRESS,
-    )
-    parser.add_argument(
-        "--enable-p8-test-only-graph-layout-apply",
-        action="store_true",
-        help=argparse.SUPPRESS,
-    )
-    parser.add_argument(
         "--enable-experimental-graph-layout-apply",
         action="store_true",
         help=(
@@ -2492,12 +2379,6 @@ def _build_live_editor_service(args: argparse.Namespace) -> LiveEditorBridgeServ
         return None
     if args.project_path is None:
         raise ValueError("--enable-live-editor requires --project")
-    if getattr(args, "enable_p7_test_only_graph_layout_apply", False):
-        if not is_fixed_project(args.project_path):
-            raise ValueError("P7 test-only graph layout is restricted to the exact disposable P7AutomationHost project")
-    if getattr(args, "enable_p8_test_only_graph_layout_apply", False):
-        if not is_fixed_p8_project(args.project_path):
-            raise ValueError("P8 test-only graph layout is restricted to the exact disposable P8AutomationHost project")
     return LiveEditorBridgeService(
         LiveEditorBridgeConfig(
             project_path=args.project_path,
@@ -2536,8 +2417,6 @@ def _validate_pure_live_arguments(args: argparse.Namespace) -> None:
         "--enable-commit-tools": args.enable_commit_tools,
         "--enable-project-memory": args.enable_project_memory,
         "--enable-source-control": args.enable_source_control,
-        "--enable-p7-test-only-graph-layout-apply": getattr(args, "enable_p7_test_only_graph_layout_apply", False),
-        "--enable-p8-test-only-graph-layout-apply": getattr(args, "enable_p8_test_only_graph_layout_apply", False),
         "--enable-experimental-graph-layout-apply": getattr(args, "enable_experimental_graph_layout_apply", False),
         "--enable-experimental-graphpatch-edit": getattr(args, "enable_experimental_graphpatch_edit", False),
         "--enable-experimental-node-spawn": getattr(args, "enable_experimental_node_spawn", False),
@@ -2736,8 +2615,6 @@ def main(argv: Sequence[str] | None = None) -> int:
             memory_service=memory_service,
             source_control_service=source_control_service,
             audit_report_root=args.work_root,
-            p7_test_only_graph_layout_apply=bool(getattr(args, "enable_p7_test_only_graph_layout_apply", False)),
-            p8_test_only_graph_layout_apply=bool(getattr(args, "enable_p8_test_only_graph_layout_apply", False)),
             experimental_graph_layout_apply=bool(getattr(args, "enable_experimental_graph_layout_apply", False)),
             experimental_graphpatch_edit=bool(getattr(args, "enable_experimental_graphpatch_edit", False)),
             experimental_node_spawn=bool(getattr(args, "enable_experimental_node_spawn", False)),
