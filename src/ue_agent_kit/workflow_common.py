@@ -691,6 +691,8 @@ class WorkflowCommonBase:
         process_runner: ProcessRunner | None = None,
         freshness_tracker: IndexFreshnessTracker | None = None,
         live_editor_service: Any | None = None,
+        memory_service: Any | None = None,
+        live_asset_overlay: Any | None = None,
     ) -> None:
         self.index_service = index_service
         self.config = PatchWorkflowConfig(
@@ -734,6 +736,8 @@ class WorkflowCommonBase:
         self._checkpoint_recovered_count = 0
         self._change_sets: dict[str, ChangeSetRecord] = {}
         self.live_editor_service = live_editor_service
+        self.memory_service = memory_service
+        self.live_asset_overlay = live_asset_overlay
         self.active_snapshot = self.config.active_snapshot
         self._refresh_applied = False
         self._index_refresh_candidates: dict[str, tuple[Path, dict[str, Any]]] = {}

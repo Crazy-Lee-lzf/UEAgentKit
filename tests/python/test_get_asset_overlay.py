@@ -16,6 +16,7 @@ if str(SRC) not in sys.path:
 
 from ue_agent_kit.live_asset_overlay import (  # noqa: E402
     BLUEPRINT_CLASS,
+    DATATABLE_CLASS,
     get_session_overlay,
     reset_session_overlay,
 )
@@ -291,6 +292,69 @@ class UserSaveDetectTests(unittest.TestCase):
         self.assertEqual(out["overlay"]["staleCause"], "package-file-missing")
         self.assertEqual(service.calls, [])
         self.assertNotIn("canonical", out["overlay"])
+
+    def test_non_blueprint_disk_change_and_dirty_stale_detection_via_inspect_asset_live(self) -> None:
+        dt_asset = "/Game/N1/DT_Items.DT_Items"
+        dt_pkg = self.root / "Content" / "N1" / "DT_Items.uasset"
+        dt_pkg.write_bytes(b"dt-v1")
+        v1_sha = hashlib.sha256(b"dt-v1").hexdigest()
+        get_session_overlay().install(
+            {
+                "assetPath": dt_asset,
+                "assetClass": DATATABLE_CLASS,
+                "revision": f"sha256:{v1_sha}",
+                "canonical": {"assetClass": DATATABLE_CLASS, "revision": {"value": f"sha256:{v1_sha}"}},
+                "capturedAtUtc": "2026-11-12T00:00:00Z",
+                "editorSessionId": "session-10",
+                "source": "live-editor-canonical",
+            }
+        )
+        dirty = False
+        calls: list[tuple[str, dict[str, Any]]] = []
+
+        class _InspectService:
+            def __init__(self, project: Path) -> None:
+                self.config = type("Config", (), {"project_path": project})()
+
+            def call_method(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
+                calls.append((method, dict(params)))
+                return {
+                    "assetPath": dt_asset,
+                    "editorSessionId": "session-10",
+                    "assetRegistry": {
+                        "found": True,
+                        "assetPath": dt_asset,
+                        "packageName": "/Game/N1/DT_Items",
+                        "assetName": "DT_Items",
+                        "classPath": DATATABLE_CLASS,
+                    },
+                    "memory": {
+                        "loaded": True,
+                        "packageDirty": dirty,
+                        "classPath": DATATABLE_CLASS,
+                        "state": "loaded-unsaved" if dirty else "loaded-saved",
+                    },
+                }
+
+        tool = self._tool(_InspectService(self.project))
+        dt_pkg.write_bytes(b"dt-v2")
+        v2_sha = hashlib.sha256(b"dt-v2").hexdigest()
+        refreshed = tool(asset_path=dt_asset, sections=["overlay"])
+        self.assertTrue(refreshed["ok"], refreshed)
+        self.assertEqual(calls, [("editor.inspectAssetLive", {"assetPath": dt_asset})])
+        self.assertTrue(refreshed["overlay"]["overlayRefreshed"])
+        self.assertFalse(refreshed["overlay"]["overlayStale"])
+        self.assertEqual(refreshed["overlay"]["overlayCause"], "disk-changed")
+        self.assertEqual(refreshed["overlay"]["revision"], f"sha256:{v2_sha}")
+
+        # Next disk write while Editor reports packageDirty=True marks overlay stale.
+        dirty = True
+        dt_pkg.write_bytes(b"dt-v3")
+        stale = tool(asset_path=dt_asset, sections=["overlay"])
+        self.assertTrue(stale["ok"])
+        self.assertTrue(stale["overlay"]["overlayStale"])
+        self.assertEqual(stale["overlay"]["staleCause"], "live-index-refresh-package-dirty")
+        self.assertNotIn("canonical", stale["overlay"])
 
 
 if __name__ == "__main__":

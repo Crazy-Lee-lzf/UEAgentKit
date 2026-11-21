@@ -78,11 +78,12 @@ def _overlay_record(
         return record, {**state, "overlayStale": True, "staleCause": "package-file-unreadable"}
     if record.get("revision") == f"sha256:{current_sha}":
         return record, state
+    expected_class = str(record.get("assetClass") or BLUEPRINT_CLASS)
     try:
         refreshed = prove_and_install(
             project_path=project_path,
             asset_path=asset_path,
-            expected_class=BLUEPRINT_CLASS,
+            expected_class=expected_class,
             call_method=live_editor_service.call_method,
             captured_at_utc=_utc_now_iso(),
         )

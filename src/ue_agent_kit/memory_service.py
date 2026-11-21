@@ -64,6 +64,7 @@ from .project_memory import (
     get_memory_hints_for_paths,
     get_memory_record,
     increment_memory_record_hits,
+    invalidate_asset_revision,
     invalidate_memory_revisions,
     list_memory_aliases,
     list_memory_records,
@@ -825,6 +826,21 @@ class ProjectMemoryService:
             invalidation=invalidation,
             unrevisioned_asset_count=len(unrevisioned_asset_paths),
         )
+
+    def invalidate_asset_revision(
+        self,
+        asset_path: str,
+        current_revision: str,
+    ) -> RevisionInvalidationResult:
+        if not self.database_path.exists():
+            return RevisionInvalidationResult((), (), {}, {})
+        with open_project_memory_database(self.database_path) as memory_connection:
+            return invalidate_asset_revision(
+                memory_connection,
+                project_key=self.project_key,
+                asset_path=asset_path,
+                current_revision=current_revision,
+            )
 
     def _assert_project_key(self, project_key: str, *, code: str) -> None:
         actual = project_key.strip() if isinstance(project_key, str) else ""

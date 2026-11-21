@@ -27,6 +27,42 @@ from typing import Any
 OVERLAY_SCHEMA_VERSION = "ueak.liveassetoverlay/1.0"
 MAX_OVERLAY_ENTRIES = 64
 BLUEPRINT_CLASS = "/Script/Engine.Blueprint"
+DATATABLE_CLASS = "/Script/Engine.DataTable"
+MATERIAL_INSTANCE_CONSTANT_CLASS = "/Script/Engine.MaterialInstanceConstant"
+DATA_ASSET_CLASS = "/Script/Engine.DataAsset"
+WORLD_CLASS = "/Script/Engine.World"
+SUPPORTED_OVERLAY_CLASSES = frozenset(
+    {
+        BLUEPRINT_CLASS,
+        DATATABLE_CLASS,
+        MATERIAL_INSTANCE_CONSTANT_CLASS,
+        DATA_ASSET_CLASS,
+    }
+)
+
+_BP_FALLBACK_BRIDGE_ERROR_CODES = frozenset(
+    {
+        "blueprint-graph-context-asset-unavailable",
+        "blueprint-graph-context-not-blueprint",
+        "live-editor-asset-not-blueprint",
+        "live-editor-method-unsupported",
+        "live-editor-unsupported-asset",
+    }
+)
+
+
+def is_supported_overlay_class(asset_class: str) -> bool:
+    """Return True for non-World single-file /Game asset classes supported in the overlay."""
+    if not isinstance(asset_class, str):
+        return False
+    normalized = asset_class.strip()
+    if not normalized or normalized == WORLD_CLASS:
+        return False
+    if normalized in SUPPORTED_OVERLAY_CLASSES:
+        return True
+    return normalized.startswith("/Script/") or (
+        normalized.startswith("/Game/") and normalized.endswith("_C")
+    )
 
 
 class LiveOverlayError(ValueError):
@@ -73,6 +109,73 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _normalize_inspect_asset_live_payload(
+    payload: dict[str, Any],
+    *,
+    asset_path: str,
+    disk_sha256: str,
+) -> tuple[str, dict[str, Any]]:
+    """Normalize a Bridge ``editor.inspectAssetLive`` response for proof checks.
+
+    Two Bridge inspect payload shapes are supported:
+    1. Canonical inspect payloads carrying a ``context`` dict (validated verbatim
+       by ``build_overlay_record``).
+    2. Live Editor C++ ``editor.inspectAssetLive`` payloads carrying
+       ``assetRegistry`` + ``memory`` without ``context``, proved against
+       ``assetRegistry.found == True``, ``memory.packageDirty == False``, and
+       the verified on-disk ``.uasset`` SHA-256.
+    """
+    if "context" in payload:
+        context = payload.get("context")
+        asset_class = str(context.get("assetClass", "")) if isinstance(context, dict) else ""
+        return asset_class, payload
+    registry = payload.get("assetRegistry")
+    memory = payload.get("memory")
+    if not isinstance(registry, dict) or not isinstance(memory, dict):
+        return "", payload
+    if payload.get("available") is False or registry.get("found") is not True:
+        return "", {**payload, "available": False}
+    if payload.get("readOnly") is False:
+        return "", {**payload, "readOnly": False}
+    package_dirty = payload["packageDirty"] if "packageDirty" in payload else memory.get("packageDirty")
+    if package_dirty is not False:
+        return "", {**payload, "available": True, "readOnly": True, "packageDirty": True}
+    registry_class = str(registry.get("classPath") or "").strip()
+    memory_class = str(memory.get("classPath") or "").strip()
+    if registry_class and memory_class and registry_class != memory_class:
+        raise LiveOverlayError(
+            "live-index-refresh-identity-drift",
+            f"AssetRegistry reported {registry_class!r} while loaded memory reported {memory_class!r}.",
+        )
+    asset_class = registry_class or memory_class
+    revision_value = ""
+    raw_revision = payload.get("revision")
+    if isinstance(raw_revision, dict):
+        revision_value = str(raw_revision.get("value", ""))
+    elif isinstance(raw_revision, str):
+        revision_value = raw_revision
+    elif "diskRevision" in payload:
+        revision_value = str(payload.get("diskRevision") or "")
+    elif disk_sha256:
+        revision_value = f"sha256:{disk_sha256}"
+    return asset_class, {
+        "available": True,
+        "readOnly": True,
+        "packageDirty": False,
+        "editorSessionId": str(payload.get("editorSessionId", "")),
+        "context": {
+            "schemaVersion": "ueak.liveassetinspect/1.0",
+            "assetPath": asset_path,
+            "assetClass": asset_class,
+            "packageName": str(registry.get("packageName") or asset_path.rsplit(".", 1)[0]),
+            "assetName": str(registry.get("assetName") or ""),
+            "revision": {"scheme": "file-sha256", "value": revision_value},
+            "assetRegistry": dict(registry),
+            "memory": dict(memory),
+        },
+    }
+
+
 def build_overlay_record(
     *,
     asset_path: str,
@@ -103,11 +206,21 @@ def build_overlay_record(
             "The package is dirty; save it before refreshing the index so the "
             "overlay cannot describe unsaved memory as disk state.",
         )
-    if asset_class != expected_class:
+    if asset_class == WORLD_CLASS:
+        raise LiveOverlayError(
+            "live-index-refresh-unsupported-class",
+            "World and level packages cannot be installed in the live asset overlay.",
+        )
+    if expected_class and asset_class != expected_class:
         raise LiveOverlayError(
             "live-index-refresh-identity-drift",
             f"The Bridge reported class {asset_class!r} but the index records "
             f"{expected_class!r}.",
+        )
+    if not is_supported_overlay_class(asset_class):
+        raise LiveOverlayError(
+            "live-index-refresh-unsupported-class",
+            f"Asset class {asset_class!r} is not supported in the live asset overlay.",
         )
     context = bridge_canonical.get("context")
     if not isinstance(context, dict):
@@ -147,15 +260,16 @@ def prove_and_install(
     *,
     project_path: Any,
     asset_path: str,
-    expected_class: str,
+    expected_class: str = "",
     call_method: Any,
     captured_at_utc: str,
+    overlay: LiveAssetOverlay | None = None,
 ) -> dict[str, Any]:
     """Prove one saved asset against the live Bridge and install its record.
 
-    This is the single refresh core: the explicit tool and the read-path
-    auto-refresh both call it, so the five refusals in ``build_overlay_record``
-    (including "bridge revision == disk sha256") are enforced exactly once.
+    This is the single refresh core: the explicit tool, read-path auto-refresh,
+    and post-save refresh all call it, so the proof checks (including bridge
+    revision == disk sha256 and clean package state) are enforced in one place.
     """
     if not str(project_path):
         raise LiveOverlayError(
@@ -169,27 +283,53 @@ def prove_and_install(
             "live-index-refresh-asset-file-missing",
             "There is no package file on disk for this asset path.",
         )
-    payload = call_method(
-        "editor.getBlueprintGraphContext",
-        {"assetPath": asset_path, "offset": 0, "limit": 1},
-    )
+    disk_sha256 = sha256_file(package_file)
+    strict_expected_class = expected_class
+    if expected_class == BLUEPRINT_CLASS:
+        payload = call_method(
+            "editor.getBlueprintGraphContext",
+            {"assetPath": asset_path, "offset": 0, "limit": 1},
+        )
+    elif expected_class:
+        if not is_supported_overlay_class(expected_class):
+            raise LiveOverlayError(
+                "live-index-refresh-unsupported-class",
+                f"Asset class {expected_class!r} is not supported in the live asset overlay.",
+            )
+        payload = call_method("editor.inspectAssetLive", {"assetPath": asset_path})
+    else:
+        try:
+            payload = call_method(
+                "editor.getBlueprintGraphContext",
+                {"assetPath": asset_path, "offset": 0, "limit": 1},
+            )
+            strict_expected_class = BLUEPRINT_CLASS
+        except Exception as exc:
+            if getattr(exc, "code", "") not in _BP_FALLBACK_BRIDGE_ERROR_CODES:
+                raise
+            payload = call_method("editor.inspectAssetLive", {"assetPath": asset_path})
+            strict_expected_class = ""
     if not isinstance(payload, dict):
         raise LiveOverlayError(
             "live-index-refresh-no-canonical",
             "The Editor Bridge returned no canonical object for this asset.",
         )
-    context = payload.get("context")
-    asset_class = str(context.get("assetClass", "")) if isinstance(context, dict) else ""
+    asset_class, normalized_payload = _normalize_inspect_asset_live_payload(
+        payload,
+        asset_path=asset_path,
+        disk_sha256=disk_sha256,
+    )
     record = build_overlay_record(
         asset_path=asset_path,
         asset_class=asset_class,
-        expected_class=expected_class,
-        bridge_canonical=payload,
-        disk_sha256=sha256_file(package_file),
-        editor_session_id=str(payload.get("editorSessionId", "")),
+        expected_class=strict_expected_class,
+        bridge_canonical=normalized_payload,
+        disk_sha256=disk_sha256,
+        editor_session_id=str(normalized_payload.get("editorSessionId", "")),
         captured_at_utc=captured_at_utc,
     )
-    return get_session_overlay().install(record)
+    target_overlay = overlay if overlay is not None else get_session_overlay()
+    return target_overlay.install(record)
 
 
 class LiveAssetOverlay:

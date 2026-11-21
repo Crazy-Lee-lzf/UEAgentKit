@@ -2077,6 +2077,74 @@ def invalidate_memory_revisions(
     return RevisionInvalidationResult(checked, tuple(sorted(stale_ids)), reasons, unverifiable)
 
 
+def invalidate_asset_revision(
+    connection: sqlite3.Connection,
+    *,
+    project_key: str,
+    asset_path: str,
+    current_revision: str,
+) -> RevisionInvalidationResult:
+    """Mark active records referencing ``asset_path`` stale when its revision changed.
+
+    Inspects only the named asset's revision rows so records anchored strictly to
+    other assets (or multi-asset revision sets whose other assets were not
+    re-scanned) are never treated as missing.
+    """
+    normalized_project = _require_text(project_key, "project_key")
+    normalized_asset = _require_text(asset_path, "asset_path")
+    normalized_revision = _require_text(current_revision, "current_revision")
+
+    rows = connection.execute(
+        """
+        SELECT r.record_id, v.revision
+        FROM memory_records AS r
+        JOIN memory_revisions AS v ON v.record_id = r.record_id
+        WHERE r.project_key = ?
+          AND r.status NOT IN ('stale', 'superseded')
+          AND v.revision_stable = 1
+          AND v.asset_path = ?
+        ORDER BY r.record_id, v.ordinal
+        """,
+        (normalized_project, normalized_asset),
+    ).fetchall()
+
+    expected_by_record: dict[str, list[str]] = {}
+    for row in rows:
+        expected_by_record.setdefault(str(row[0]), []).append(str(row[1]))
+
+    checked = tuple(sorted(expected_by_record))
+    stale_ids: list[str] = []
+    reasons: dict[str, dict[str, Any]] = {}
+    with connection:
+        for record_id, expected_revisions in expected_by_record.items():
+            mismatched = [
+                {
+                    "assetPath": normalized_asset,
+                    "expectedRevision": expected_revision,
+                    "currentRevision": normalized_revision,
+                }
+                for expected_revision in expected_revisions
+                if expected_revision != normalized_revision
+            ]
+            if not mismatched:
+                continue
+            detail: dict[str, Any] = {
+                "missingAssetPaths": [],
+                "mismatchedRevisions": mismatched,
+                "trigger": "live-asset-save",
+            }
+            _transition_status(
+                connection,
+                record_id=record_id,
+                to_status=MemoryStatus.STALE,
+                reason="revision-set-mismatch",
+                details=detail,
+            )
+            stale_ids.append(record_id)
+            reasons[record_id] = detail
+    return RevisionInvalidationResult(checked, tuple(sorted(stale_ids)), reasons, {})
+
+
 def increment_memory_record_hits(
     connection: sqlite3.Connection,
     record_ids: Sequence[str],

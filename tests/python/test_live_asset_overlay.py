@@ -13,10 +13,15 @@ if str(SRC) not in sys.path:
 
 from ue_agent_kit.live_asset_overlay import (  # noqa: E402
     BLUEPRINT_CLASS,
+    DATA_ASSET_CLASS,
+    DATATABLE_CLASS,
+    MATERIAL_INSTANCE_CONSTANT_CLASS,
     OVERLAY_SCHEMA_VERSION,
+    WORLD_CLASS,
     LiveAssetOverlay,
     LiveOverlayError,
     build_overlay_record,
+    is_supported_overlay_class,
     package_file_for_object_path,
 )
 
@@ -116,6 +121,41 @@ class ProofTests(unittest.TestCase):
         with self.assertRaises(LiveOverlayError) as ctx:
             record(bridge_canonical=broken)
         self.assertEqual(ctx.exception.code, "live-index-refresh-no-canonical")
+
+    def test_accepts_non_blueprint_and_refuses_world_classes(self) -> None:
+        for asset_class, asset_path in (
+            (DATATABLE_CLASS, "/Game/Data/DT_Items.DT_Items"),
+            (MATERIAL_INSTANCE_CONSTANT_CLASS, "/Game/Materials/MI_Hero.MI_Hero"),
+            (DATA_ASSET_CLASS, "/Game/Data/DA_Tuning.DA_Tuning"),
+            ("/Game/Data/DA_BlueprintDataAsset.DA_BlueprintDataAsset_C", "/Game/Data/DA_Config.DA_Config"),
+        ):
+            with self.subTest(asset_class=asset_class):
+                self.assertTrue(is_supported_overlay_class(asset_class))
+                rec = build_overlay_record(
+                    asset_path=asset_path,
+                    asset_class=asset_class,
+                    expected_class="",
+                    bridge_canonical=canonical(),
+                    disk_sha256=SHA,
+                    editor_session_id=SESSION,
+                    captured_at_utc="2026-11-12T00:00:00Z",
+                )
+                self.assertEqual(rec["assetClass"], asset_class)
+                self.assertEqual(rec["revision"], f"sha256:{SHA}")
+
+        self.assertFalse(is_supported_overlay_class(WORLD_CLASS))
+        self.assertFalse(is_supported_overlay_class(""))
+        with self.assertRaises(LiveOverlayError) as world_ctx:
+            build_overlay_record(
+                asset_path="/Game/Maps/L_Main.L_Main",
+                asset_class=WORLD_CLASS,
+                expected_class="",
+                bridge_canonical=canonical(),
+                disk_sha256=SHA,
+                editor_session_id=SESSION,
+                captured_at_utc="2026-11-12T00:00:00Z",
+            )
+        self.assertEqual(world_ctx.exception.code, "live-index-refresh-unsupported-class")
 
 
 class OverlayStoreTests(unittest.TestCase):

@@ -1763,7 +1763,14 @@ def create_mcp_server(
                 index_service,
                 workflow_config,
                 live_editor_service=live_editor_service,
+                memory_service=memory_service,
             )
+    elif (
+        workflow_service is not None
+        and memory_service is not None
+        and getattr(workflow_service, "memory_service", None) is None
+    ):
+        workflow_service.memory_service = memory_service
     _ = audit_report_root
     if (
         workflow_service is not None
@@ -2492,6 +2499,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 index_service,
                 workflow_config,
                 live_editor_service=live_editor_service,
+                memory_service=memory_service,
             )
             if workflow_config is not None
             else None

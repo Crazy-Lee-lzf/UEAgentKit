@@ -5,7 +5,6 @@ from typing import Any
 
 from .editor_bridge import LiveEditorBridgeService, LiveEditorError
 from .live_asset_overlay import (
-    BLUEPRINT_CLASS,
     LiveOverlayError,
     get_session_overlay,
     prove_and_install,
@@ -188,12 +187,12 @@ def register_live_action_tools(
         return call("ue_set_niagara_module_input", params)
     @server.tool(annotations=action_annotations)
     def ue_refresh_asset_index_live(asset_path: str) -> dict[str, Any]:
-        """Prove one saved Blueprint's live canonical record and install it in this session's overlay without writing the index, saving, or restarting."""
+        """Prove one saved asset's live canonical record and install it in this session's overlay without writing the index, saving, or restarting."""
         try:
             stored = prove_and_install(
                 project_path=getattr(live_editor_service.config, "project_path", ""),
                 asset_path=asset_path,
-                expected_class=BLUEPRINT_CLASS,
+                expected_class="",
                 call_method=live_editor_service.call_method,
                 captured_at_utc=_utc_now_iso(),
             )
@@ -204,6 +203,7 @@ def register_live_action_tools(
                 "ok": True,
                 "readOnly": False,
                 "assetPath": asset_path,
+                "assetClass": stored["assetClass"],
                 "revision": stored["revision"],
                 # Local overlay only: the immutable index was not touched, so the
                 # snapshot is not fresh and no restart is implied.

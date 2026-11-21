@@ -14,7 +14,12 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from ue_agent_kit.live_asset_overlay import BLUEPRINT_CLASS  # noqa: E402
+from ue_agent_kit.editor_bridge import LiveEditorError  # noqa: E402
+from ue_agent_kit.live_asset_overlay import (  # noqa: E402
+    BLUEPRINT_CLASS,
+    DATATABLE_CLASS,
+    MATERIAL_INSTANCE_CONSTANT_CLASS,
+)
 from ue_agent_kit.mcp_live_action_tools import (  # noqa: E402
     get_session_overlay,
     register_live_action_tools,
@@ -163,6 +168,85 @@ class RefreshToolTests(unittest.TestCase):
             "ue_refresh_asset_index_live",
             tool_names_for_mode(workflow_enabled=True),
         )
+
+    def test_refreshes_datatable_material_instance_and_data_asset_via_inspect_fallback(self) -> None:
+        assets = [
+            ("/Game/Data/DT_Items.DT_Items", "Content/Data/DT_Items.uasset", DATATABLE_CLASS, b"dt-v1"),
+            (
+                "/Game/Materials/MI_Hero.MI_Hero",
+                "Content/Materials/MI_Hero.uasset",
+                MATERIAL_INSTANCE_CONSTANT_CLASS,
+                b"mi-v1",
+            ),
+            (
+                "/Game/Data/DA_Config.DA_Config",
+                "Content/Data/DA_Config.uasset",
+                "/Game/Data/DA_ConfigBase.DA_ConfigBase_C",
+                b"da-v1",
+            ),
+        ]
+        by_path: dict[str, tuple[str, str]] = {}
+        for asset_path, rel_file, asset_class, raw_bytes in assets:
+            file_path = Path(self._tmp.name) / rel_file
+            file_path.parent.mkdir(parents=True, exist_ok=True)
+            file_path.write_bytes(raw_bytes)
+            by_path[asset_path] = (asset_class, hashlib.sha256(raw_bytes).hexdigest())
+
+        class _MultiAssetService:
+            def __init__(self, project: Path) -> None:
+                self.config = type("Config", (), {"project_path": project})()
+                self.calls: list[tuple[str, dict[str, Any]]] = []
+
+            def call_method(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
+                self.calls.append((method, dict(params)))
+                target = str(params.get("assetPath", ""))
+                if method == "editor.getBlueprintGraphContext":
+                    raise LiveEditorError(
+                        "blueprint-graph-context-asset-unavailable",
+                        "Not a Blueprint asset.",
+                    )
+                if method == "editor.inspectAssetLive":
+                    asset_class, _sha = by_path[target]
+                    return {
+                        "assetPath": target,
+                        "editorSessionId": "session-multi",
+                        "assetRegistry": {
+                            "found": True,
+                            "assetPath": target,
+                            "packageName": target.rsplit(".", 1)[0],
+                            "assetName": target.rsplit(".", 1)[1],
+                            "classPath": asset_class,
+                        },
+                        "memory": {
+                            "loaded": True,
+                            "packageDirty": False,
+                            "classPath": asset_class,
+                            "state": "loaded-saved",
+                        },
+                    }
+                raise AssertionError(f"unexpected method: {method}")
+
+        server = _Server()
+        service = _MultiAssetService(self.project)
+        register_live_action_tools(
+            server=server,
+            live_editor_service=service,
+            tool_annotations_type=_Annotations,
+            error_response=_error_response,
+        )
+        tool = server.tools["ue_refresh_asset_index_live"]
+
+        for asset_path, _rel, asset_class, _raw in assets:
+            _cls, expected_sha = by_path[asset_path]
+            with self.subTest(asset_path=asset_path):
+                out = tool(asset_path)
+                self.assertTrue(out["ok"], out)
+                self.assertEqual(out["assetClass"], asset_class)
+                self.assertEqual(out["revision"], f"sha256:{expected_sha}")
+                stored = get_session_overlay().get(asset_path)
+                self.assertIsNotNone(stored)
+                self.assertEqual(stored["assetClass"], asset_class)
+                self.assertEqual(stored["revision"], f"sha256:{expected_sha}")
 
 
 if __name__ == "__main__":

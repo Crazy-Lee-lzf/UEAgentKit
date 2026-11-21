@@ -3,8 +3,16 @@ from __future__ import annotations
 import hashlib
 import secrets
 import shutil
+import sqlite3
 from pathlib import Path
 from typing import Any, Literal
+from .editor_bridge import LiveEditorError
+from .live_asset_overlay import (
+    LiveOverlayError,
+    get_session_overlay,
+    is_supported_overlay_class,
+    prove_and_install,
+)
 from .workflow_common import (
     AuthorizedSaveRollbackDryRunRecord,
     CHECKPOINT_RECORD_SCHEMA_VERSION,
@@ -566,6 +574,12 @@ class WorkflowVerifyMixin:
             after_revision,
             editor_session_id=editor_session_id,
         )
+        overlay_refreshed, memory_invalidated_record_ids = self._post_save_overlay_and_memory(
+            asset_path=asset_path,
+            asset_class=asset_class,
+            after_revision=after_revision,
+            editor_session_id=editor_session_id,
+        )
         response = {
             "schemaVersion": WORKFLOW_SCHEMA_VERSION,
             "tool": "ue_save_authorized_asset",
@@ -597,6 +611,8 @@ class WorkflowVerifyMixin:
             "supersededReceipts": list(authorization.superseded_receipts),
             "journalPersisted": journal_persisted,
             "changeSetUpdated": change_set_updated,
+            "overlayRefreshed": overlay_refreshed,
+            "memoryInvalidatedRecordIds": memory_invalidated_record_ids,
             "bridge": _safe_report(bridge_result, configured_paths=self.configured_paths),
             "indexFreshness": freshness_after,
             "nextStep": 'Call ue_live_write(action="verify_checkpoint") with this checkpointId to perform exactly one independent export and verify all effective operations.',
@@ -638,6 +654,64 @@ class WorkflowVerifyMixin:
                 "reason": "index-unavailable",
                 "diskRevision": after_revision,
             }
+
+    def _post_save_overlay_and_memory(
+        self,
+        *,
+        asset_path: str,
+        asset_class: str,
+        after_revision: str,
+        editor_session_id: str,
+    ) -> tuple[bool, list[str]]:
+        """Best-effort refresh the session overlay and invalidate stale Memory records."""
+        overlay_refreshed = False
+        if self.live_editor_service is not None and is_supported_overlay_class(asset_class):
+            def _inspect_call(method: str, params: dict[str, Any]) -> Any:
+                try:
+                    return self.live_editor_service.call_method(method, params)
+                except (LiveEditorError, AssertionError, NotImplementedError, AttributeError):
+                    if method == "editor.inspectAssetLive" and hasattr(
+                        self.live_editor_service, "call_tool"
+                    ):
+                        envelope = self.live_editor_service.call_tool(
+                            "ue_inspect_asset_live",
+                            {"assetPath": params.get("assetPath", asset_path)},
+                        )
+                        if isinstance(envelope, dict) and isinstance(envelope.get("result"), dict):
+                            inspected = dict(envelope["result"])
+                            inspected.setdefault("editorSessionId", editor_session_id)
+                            return inspected
+                    raise
+
+            target_overlay = (
+                self.live_asset_overlay
+                if self.live_asset_overlay is not None
+                else get_session_overlay()
+            )
+            try:
+                prove_and_install(
+                    project_path=self.config.project_path,
+                    asset_path=asset_path,
+                    expected_class=asset_class,
+                    call_method=_inspect_call,
+                    captured_at_utc=utc_now_iso(),
+                    overlay=target_overlay,
+                )
+                overlay_refreshed = True
+            except (LiveOverlayError, LiveEditorError, AssertionError, OSError, ValueError, RuntimeError):
+                overlay_refreshed = False
+
+        invalidated_record_ids: list[str] = []
+        if self.memory_service is not None:
+            try:
+                invalidation = self.memory_service.invalidate_asset_revision(
+                    asset_path,
+                    after_revision,
+                )
+                invalidated_record_ids = list(invalidation.stale_record_ids)
+            except (OSError, ValueError, sqlite3.Error, RuntimeError):
+                invalidated_record_ids = []
+        return overlay_refreshed, invalidated_record_ids
 
 
     def preflight_checkpoint_commit(
@@ -993,6 +1067,12 @@ class WorkflowVerifyMixin:
                 after_revision,
                 editor_session_id=editor_session_id,
             )
+            overlay_refreshed, memory_invalidated_record_ids = self._post_save_overlay_and_memory(
+                asset_path=asset_path,
+                asset_class=asset_class,
+                after_revision=after_revision,
+                editor_session_id=editor_session_id,
+            )
             change_set_receipts = set(change_set.receipts) if change_set_id else set()
             live_candidates = [
                 (candidate.applied_at_utc, candidate_receipt, candidate)
@@ -1047,6 +1127,8 @@ class WorkflowVerifyMixin:
                 "liveApplyReceipt": live_receipt,
                 "liveWriteSaved": bool(live_receipt),
                 "journalPersisted": journal_persisted,
+                "overlayRefreshed": overlay_refreshed,
+                "memoryInvalidatedRecordIds": memory_invalidated_record_ids,
                 "bridge": _safe_report(bridge_result, configured_paths=self.configured_paths),
                 "indexFreshness": freshness_after,
                 "nextStep": (
