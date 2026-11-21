@@ -1011,6 +1011,13 @@ class WorkflowVerifyMixin:
             backup_directory.mkdir(parents=True, exist_ok=False)
             backup_file = backup_directory / package_file.name
             shutil.copy2(package_file, backup_file)
+            backup_directory_text = str(backup_directory)
+            backup_file_name = backup_file.name
+            post_save_recovery_hint = (
+                f"The package was already saved to disk and backed up under `{backup_directory_text}`. "
+                'Re-verify via `ue_live_write(action="verify")`; to restore, unload the asset in the Editor '
+                f"and copy `{backup_file_name}` from that directory back over the package."
+            )
             manifest_path = backup_directory / "manifest.json"
             _write_json_atomic(
                 manifest_path,
@@ -1084,11 +1091,9 @@ class WorkflowVerifyMixin:
                                 "afterRevision": after_revision,
                                 "backupId": save_receipt,
                                 "backupManifestId": manifest_path.name,
-                                "recoveryHint": (
-                                    "The package was already saved to disk and backed up. Re-verify via "
-                                    'ue_live_write(action="verify") or restore the pre-save backup via '
-                                    "`ue-agent patch rollback` (after closing/unloading the asset in Editor)."
-                                ),
+                                "backupDirectory": backup_directory_text,
+                                "backupFileName": backup_file_name,
+                                "recoveryHint": post_save_recovery_hint,
                             },
                         )
             except WorkflowError as exc:
@@ -1100,12 +1105,9 @@ class WorkflowVerifyMixin:
                     details.setdefault("afterRevision", after_revision)
                 details.setdefault("backupId", save_receipt)
                 details.setdefault("backupManifestId", manifest_path.name)
-                details.setdefault(
-                    "recoveryHint",
-                    "The package was already saved to disk and backed up. Re-verify via "
-                    'ue_live_write(action="verify") or restore the pre-save backup via '
-                    "`ue-agent patch rollback` (after closing/unloading the asset in Editor).",
-                )
+                details.setdefault("backupDirectory", backup_directory_text)
+                details.setdefault("backupFileName", backup_file_name)
+                details.setdefault("recoveryHint", post_save_recovery_hint)
                 raise WorkflowError(exc.code, str(exc), details=details) from exc
             except Exception as exc:
                 details = {
@@ -1114,11 +1116,9 @@ class WorkflowVerifyMixin:
                     "beforeRevision": before_revision,
                     "backupId": save_receipt,
                     "backupManifestId": manifest_path.name,
-                    "recoveryHint": (
-                        "The package was already saved to disk and backed up. Re-verify via "
-                        'ue_live_write(action="verify") or restore the pre-save backup via '
-                        "`ue-agent patch rollback` (after closing/unloading the asset in Editor)."
-                    ),
+                    "backupDirectory": backup_directory_text,
+                    "backupFileName": backup_file_name,
+                    "recoveryHint": post_save_recovery_hint,
                 }
                 if after_revision:
                     details["afterRevision"] = after_revision

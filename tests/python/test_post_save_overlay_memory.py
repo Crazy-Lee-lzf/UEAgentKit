@@ -354,7 +354,15 @@ class PostSaveOverlayAndMemoryTests(unittest.TestCase):
         self.assertTrue(ctx.exception.details.get("savedOnDisk"))
         self.assertEqual(ctx.exception.details.get("backupId"), preview["saveReceipt"])
         self.assertEqual(ctx.exception.details.get("backupManifestId"), "manifest.json")
-        self.assertIn("rollback", str(ctx.exception.details.get("recoveryHint", "")))
+        self.assertIn(
+            str(preview["saveReceipt"]),
+            str(ctx.exception.details.get("backupDirectory", "")),
+        )
+        self.assertEqual(ctx.exception.details.get("backupFileName"), self.package_file.name)
+        hint = str(ctx.exception.details.get("recoveryHint", ""))
+        self.assertIn("ue_live_write", hint)
+        self.assertIn("copy", hint)
+        self.assertNotIn("ue-agent patch rollback", hint)
         # Even if the package becomes dirty again, replaying the same receipt fails cleanly
         # as save-receipt-invalid (consumed), NOT backup-exists.
         bridge.dirty = True
