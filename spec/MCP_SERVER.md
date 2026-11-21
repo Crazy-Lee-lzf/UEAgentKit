@@ -73,7 +73,7 @@
 
 Agent 调用工具前应先读取 `ue_get_capabilities`，重点字段包括：
 - `tools[]`：仅包含当前可见工具，每项包含 `{name, readOnly, destructive, riskTier, experimental?}`（与 `list_tools()` 严格一致，包含已启用的 6 个实验性图编辑/布局工具）。
-- `operations`：当前可用 WritePolicy 下注册的 Operation 列表。
+- `operations`：`{available, items}`。`available` 表示本次会话是否启用写工具；`items` 为当前可用 WritePolicy 下注册的 Operation 列表（未启用写工具时为空）。
 - `liveEditor.authorizedSave`：声明 `tool: "ue_save_asset"`、`verificationModes: ["resident", "checkpoint", "immediate"]`、`defaultVerificationMode: "resident"`、`saveAllSupported: false`。
 - `safety`：`fixedServerConfiguration: true`、`arbitrarySql/Shell/Filesystem/Console/Python/UObject: false`、`unboundedSaveAll: false`。
 
