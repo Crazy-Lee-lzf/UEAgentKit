@@ -1,5 +1,6 @@
 #include "AssetReaders/AssetReaderCommon.h"
 #include "AssetReaders/AssetReaderImplementations.h"
+#include "Misc/EngineVersionComparison.h"
 
 namespace AssetReaderRegistryPrivate
 {
@@ -55,7 +56,13 @@ namespace AssetReaderRegistryPrivate
 		TSharedRef<FJsonObject> Nanite = MakeShared<FJsonObject>();
 #if WITH_EDITORONLY_DATA
 		Nanite->SetBoolField(TEXT("enabled"), StaticMesh->NaniteSettings.bEnabled);
+#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 7, 0)
+		Nanite->SetBoolField(
+			TEXT("preserveArea"),
+			StaticMesh->NaniteSettings.ShapePreservation == ENaniteShapePreservation::PreserveArea);
+#else
 		Nanite->SetBoolField(TEXT("preserveArea"), StaticMesh->NaniteSettings.bPreserveArea);
+#endif
 		Nanite->SetBoolField(TEXT("explicitTangents"), StaticMesh->NaniteSettings.bExplicitTangents);
 		Nanite->SetNumberField(TEXT("keepPercentTriangles"), StaticMesh->NaniteSettings.KeepPercentTriangles);
 		Nanite->SetNumberField(TEXT("trimRelativeError"), StaticMesh->NaniteSettings.TrimRelativeError);
