@@ -1,59 +1,30 @@
 {
-
   "schemaVersion": "1.0",
-
   "validationEnabled": true,
-
   "commitEnabled": true,
-
   "allowedProjectNames": [
-
     "ExampleProject"
-
   ],
-
   "allowedAssetRoots": [
-
     "/Game/UEAgentKitTests",
-
     "/Game/Characters/Animations"
-
   ],
-
   "allowedReferenceRoots": [
-
     "/Game/Characters"
-
   ],
-
   "allowedOperations": [
-
     "setVariableDefault",
-
     "setBlueprintDescription"
-
   ],
-
   "allowedAssetClasses": [
-
     "/Script/Engine.Blueprint"
-
   ],
-
   "allowedAssetProperties": [],
-
   "allowedMaterialParameters": [],
-
   "allowedDataTableFields": [],
-
   "requireRevision": true,
-
   "rejectDirtyPackages": true,
-
   "maxAssetsPerPatch": 8,
-
   "maxOperationsPerAsset": 1,
-
   "maxValueBytes": 65536
-
 }

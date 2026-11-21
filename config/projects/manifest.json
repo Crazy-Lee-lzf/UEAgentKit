@@ -1,23 +1,12 @@
 {
-
   "schemaVersion": "1.0",
-
   "projects": {
-
     "ExampleProject": {
-
       "default": "example-read.json",
-
       "profiles": {
-
         "read": "example-read.json",
-
         "test-write": "example-write.json"
-
       }
-
     }
-
   }
-
 }

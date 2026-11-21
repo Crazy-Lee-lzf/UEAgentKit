@@ -1,103 +1,134 @@
-# AI Agent 快速接入指南
+# AI Agent 快速上手指南
 
-[English](AGENT_QUICKSTART_EN.md)
+> **TL;DR（三句话看懂）**
+> 1. **最省心启动路径**：`setup_python.cmd -WithMcp` -> `BuildPluginDirect.cmd` 编译插件 -> `ue-agent doctor` 体检 -> `--mode dev` 启动。
+> 2. **日常开发默认无需折腾**：`--mode dev --allow-root /Game` 自带 Live Editor 读写、Undo 事务与显式保存权限，**不强制提前构建资产索引或手写白名单 Policy**。
+> 3. **标准 Agent 工作节奏**：`ue_get_capabilities`（确认权限）-> `ue_get_task_context` / `ue_search`（摸清上下文与记忆）-> 改内存 -> `ue_compile_blueprint` / `ue_validate_asset` -> `ue_save_asset`（独立确认后保存）。
 
-> 适用于通过 MCP 使用 UE Agent Kit 的用户及 AI Agent。**先确认服务端实际启用的模式，再调用 `ue_get_capabilities` 返回的 Tool**。本文不授权绕过任何项目或写入门禁。
+[English Quickstart](AGENT_QUICKSTART_EN.md) · [MCP 工具目录](TOOL_CATALOG.md) · [构建与运行手册](BUILD_AND_RUN.md)
 
-## 1. 先确认运行模式
+---
 
-UE Agent Kit 的 Tool 是**按启动参数动态注册**的。连接后看不到某个 Tool，通常不是 Agent 调用错误，而是服务端没有开对应模式。
+## 一、按场景选择启动模式
 
-| 模式 | 启动方式 | 你应看到 |
-|---|---|---|
-| 离线只读 | `RunMcp.cmd -Database ...` | query、离线 GraphPatch 预览（Memory 需单独开启） |
-| Pure Live 只读 | `RunMcp.cmd -EnableLiveEditor -PureLive -ProjectPath ...` | live-read，无索引、无写入 |
-| Live + 索引 | `RunMcp.cmd -EnableLiveEditor -ProjectPath ... -Database ...` | live-read + query |
-| 受控写入 | 直接 `.venv\Scripts\python.exe scripts\ue-agent-mcp.py`，开启 write-tools + subprocess + Policy | `workflow` 组 |
-| 实验 Blueprint | 直接 `py -m ...`，开启 graphpatch / node-spawn 双门禁 | 原子 patch、节点创建 |
-| P4 | 直接 `py -m ... --enable-source-control --project ...` | Source Control |
+| 场景 | 推荐参数 | 是否需要 UE Editor 在运行 | 是否需要预先构建索引 `.sqlite3` |
+|---|---|---|---|
+| **纯实时只读 / PIE 诊断** | `--pure-live --enable-live-editor --project <uproject>` | **需要** | 否（16 个固定只读工具） |
+| **日常本地开发（最常用）** | `--mode dev --project <uproject> --allow-root /Game` | **需要** | 否（若额外加 `--enable-project-memory` 则需要） |
+| **只读索引 + Project Memory** | `--mode read --database .data\ue_agent_kit.sqlite3` | 否 | **需要** |
+| **索引 + 记忆 + Live 只读** | `--mode live --project <uproject> --database .data\ue_agent_kit.sqlite3` | **需要** | **需要** |
+| **严格受控 CI / 白名单写入** | `--mode ci --enable-write-tools --policy <strict.json> --engine-root <UE_5.6> --project <uproject> --database ... --revision-export ...` | 视需求而定 | **需要** |
 
-`RunMcp.cmd` 只覆盖只读和 Pure Live；写入与实验模式的完整命令见 [构建与运行](BUILD_AND_RUN.md)。受控写入需要同时满足：
+---
 
-```text
-MCP:    --enable-write-tools --enable-subprocess-workflow
-Project: Config/DefaultEngine.ini -> [UEAgentKit] SubprocessWorkflow=True
-Policy: 目标资产/操作在 Write Policy 范围内
+## 二、4 步完成环境与插件安装
+
+```powershell
+# Step 1：初始化 Python 虚拟环境（Windows 需 Python 3.11–3.14）
+scripts\setup_python.cmd -WithMcp
+
+# Step 2：直接构建双模块插件到目标 UE 5.6 工程（UEAgentKitEditor + UEAgentKitEditorTests）
+scripts\BuildPluginDirect.cmd `
+  -ProjectPath "<PROJECT_ROOT>\ProjectName.uproject" `
+  -EngineRoot "<UE_5.6>"
+
+# Step 3：确保工程开启 UEAgentKit 插件（重启一次 Editor 生效），执行环境自检
+scripts\EnableProjectPlugin.cmd -ProjectPath "<PROJECT_ROOT>\ProjectName.uproject"
+.venv\Scripts\python.exe scripts\ue-agent.py doctor --project "<PROJECT_ROOT>\ProjectName.uproject"
+
+# Step 4：（可选）构建全工程只读索引，供跨资产搜索、影响面分析与 Project Memory 使用
+scripts\RunAssetCatalog.cmd -ProjectPath "<PROJECT_ROOT>\ProjectName.uproject" -EngineRoot "<UE_5.6>" -Root /Game
+.venv\Scripts\python.exe scripts\ue-agent.py index build Output\AssetCatalog --project-key ProjectName --database .data\ue_agent_kit.sqlite3
+scripts\RunCodeKnowledge.cmd -ProjectPath "<PROJECT_ROOT>\ProjectName.uproject" -EngineRoot "<UE_5.6>"
 ```
 
-档位不要忘：直接启动 `ue-agent-mcp.py` 时默认档位是 `core`（只有 query 组），
-写入/实验需要 `--tool-profile full` 或 `--tool-profile live-write`，
-也可以用 `--tool-groups` 直接点名分组（例如 `query,workflow`）。
+> 使用 `ue-agent doctor` 出现红色/异常项时，请按输出的 `suggestedAction` 修复后再接入 MCP 客户端。
 
-实验 Blueprint 写入不走 Write Policy，另需 `--enable-experimental-graphpatch-edit` + `[UEAgentKit] ExperimentalGraphPatchEdit=True`；创建 Registry 节点再加 `--enable-experimental-node-spawn` + `[UEAgentKit] ExperimentalNodeSpawn=True`。
+---
 
-## 2. 用户一次性接入
+## 三、在 MCP 客户端中配置
 
-安装、插件接入、导出/索引、固定项目和 Policy 的完整命令见 [构建与运行](BUILD_AND_RUN.md)；最短版本在 [README 快速开始](../README.md)。Agent 不需要重复执行这些步骤，只需确认服务端已启动。
+大多数支持 stdio MCP Server 的客户端（Claude Code / Codex / Cursor / Antigravity）通用配置如下（请使用绝对路径）：
 
-## 3. Agent 第一步：发现能力
+### 方案 A：日常开发模式（`--mode dev`，推荐个人开发使用）
 
-连接后先调用 `ue_get_capabilities`，确认：
-
-- 当前启用了哪些组（query / live-read / workflow / memory / source-control）。
-- `workflow` 是否存在。不存在时，写入类 Tool 一律不可用，应先让用户检查双门禁。
-- 实验 patch、`ue_search_node_actions` 是否出现。没出现就不要假装能调用。
-
-不要根据 Markdown 总数、源码里的 handler 或历史 release notes 推断 Tool 已开放。
-
-## 4. 只读查询
-
-```text
-ue_get_capabilities
-→ ue_get_project_status
-→ ue_search（先定位 Asset / Symbol）
-→ ue_get_asset（只取必要详情）
-→ ue_find_references（确认依赖与影响范围）
-→ 需要当前 Editor 状态时，再调用 live-read 工具
+```json
+{
+  "mcpServers": {
+    "ue-agent-kit": {
+      "command": "<TOOL_ROOT>\\.venv\\Scripts\\python.exe",
+      "args": [
+        "<TOOL_ROOT>\\scripts\\ue-agent-mcp.py",
+        "--mode", "dev",
+        "--project", "<PROJECT_ROOT>\\ProjectName.uproject",
+        "--allow-root", "/Game"
+      ]
+    }
+  }
+}
 ```
 
-读取结果要区分：
+### 方案 B：日常开发 + Project Memory + C++/资产索引（完整体验）
 
-- **事实**：直接来自 Canonical JSON、BPCTX 或 SQLite。
-- **推断**：根据引用、命名、调用关系得出的解释。
-- **未知**：当前 Reader 或索引没有导出的字段。
+先运行 `RunAssetCatalog` 构建好 `.data\ue_agent_kit.sqlite3`，再加入 `--database` 与 `--enable-project-memory`：
 
-SQLite 是保存时的快照；Live Editor 是当前内存。`ue_get_asset` 如果带有 overlay 信息，注意 `overlayCause`、`overlayRefreshed`、`overlayStale` 与 `staleCause`：`overlayStale=true` 时不能把该 canonical 当作当前磁盘事实。
-
-## 5. 受控写入
-
-**默认不写。** 仅在用户明确要求、服务端已开 workflow 门禁、目标受 Write Policy 覆盖、Revision / Dirty / 身份检查通过时执行：
-
-```text
-ue_patch(action="plan")
-→ ue_patch(action="dry_run")
-→ 向用户展示目标资产、Diff、风险，取得明确授权
-→ ue_patch(action="apply")（一次性 Receipt / 精确确认）
-→ 显式 Save（如需要）
-→ ue_patch(action="verify")（独立验证）
-→ 返回已保存/已验证/失败项
+```json
+{
+  "mcpServers": {
+    "ue-agent-kit": {
+      "command": "<TOOL_ROOT>\\.venv\\Scripts\\python.exe",
+      "args": [
+        "<TOOL_ROOT>\\scripts\\ue-agent-mcp.py",
+        "--mode", "dev",
+        "--project", "<PROJECT_ROOT>\\ProjectName.uproject",
+        "--allow-root", "/Game",
+        "--database", "<TOOL_ROOT>\\.data\\ue_agent_kit.sqlite3",
+        "--enable-project-memory"
+      ]
+    }
+  }
+}
 ```
 
-对已在 Editor 中打开、干净的单个非 Blueprint 资产，也可使用 `ue_asset_property(action="apply")` 修改内存值；它进入 Undo 栈并标记 Dirty，但**不保存**。保存必须另调 `ue_blueprint_edit(action="save")`；放弃用 `ue_asset_property(action="undo")` / `ue_asset_property(action="discard")`。
+### 方案 C：零索引纯实时只读（`--pure-live`，仅诊断 / 查 PIE）
 
-注意：
-
-- 不要从自然语言猜 Receipt、Revision、confirmation 或 Backup 引用。
-- Dry Run 通过不等于允许 Commit；Live Apply 成功不等于磁盘已保存；保存成功也不等于独立 Verify 通过。
-- 失败时停止继续写入，返回错误码和当前状态；需要回滚时按 [备份与回滚契约](../spec/BACKUP_AND_ROLLBACK.md) 执行 Dry Run → 确认 → Commit → 验证。
-- MCP 重启或快照刷新后，旧 Receipt 可能失效，需要重新 Plan。
-
-## 6. 实验 Blueprint 结构写入
-
-实验能力，默认关闭，只能在隔离测试工程使用。最短路径：
-
-```text
-ue_search_node_actions（可选，拿 actionId）
-→ ue_preview_blueprint_patch_experimental（拿 planId / confirmation）
-→ ue_apply_blueprint_patch_experimental（回传 preview 返回的确认）
-→ ue_save_blueprint_patch_experimental（单独显式保存）
+```json
+{
+  "mcpServers": {
+    "ue-agent-kit": {
+      "command": "<TOOL_ROOT>\\.venv\\Scripts\\python.exe",
+      "args": [
+        "<TOOL_ROOT>\\scripts\\ue-agent-mcp.py",
+        "--pure-live",
+        "--enable-live-editor",
+        "--project", "<PROJECT_ROOT>\\ProjectName.uproject"
+      ]
+    }
+  }
+}
 ```
 
-一次 Apply 一个事务；失败会返回逐操作结果并回滚已执行部分。具体操作、限制和错误码见 [Blueprint 实验用法](BLUEPRINT_AGENT_E2E_USAGE.md)。
+> 启动前可用 `--check` 参数干跑验证参数与服务状态（不启动 stdio 循环）：
+> `.venv\Scripts\python.exe scripts\ue-agent-mcp.py --mode dev --project "<PROJECT_ROOT>\ProjectName.uproject" --check`
 
-相关：[当前能力状态](PROJECT_STATUS.md) · [构建与运行](BUILD_AND_RUN.md) · [程序开发工作流](DEVELOPER_WORKFLOWS.md) · [MCP 契约](../spec/MCP_SERVER.md)。
+---
+
+## 四、Agent 首个日常开发闭环
+
+```text
+  1. 能力握手      ue_get_capabilities() / ue_editor_status()
+        │
+  2. 上下文与定位  ue_get_task_context(query="...", asset_paths=[...])
+        │          └─ 自动返回相关资产、影响面提醒、C++/索引关联与实时 Memory Hints
+  3. 读取实态      ue_get_asset(...) + ue_inspect_asset_live(...)
+        │          └─ 若资产已在 Editor 打开修改，自动通过 LiveAssetOverlay 叠加最新值
+  4. 原子内存修改  ue_set_property / ue_asset_property / ue_datatable -> apply
+        │          └─ 包在 Editor FScopedTransaction 内（不自动 Save，不满意可随时 Undo）
+  5. 编译与校验    ue_compile_blueprint / ue_validate_asset / ue_get_output_log
+        │
+  6. 显式保存      ue_save_asset(mode="Preview") -> 核对确认短语 -> ue_save_asset(mode="Commit")
+        │          └─ 先备份后写盘，Post-Save 自动刷新 Overlay 并使过时记忆记录失效
+  7. 沉淀经验      ue_memory_write(action="record_task" | "record_finding")
+```
+
+> 需要修改规则与避坑指南？可继续阅读 [开发者日常工作流](DEVELOPER_WORKFLOWS.md) 与 [Agent 使用技巧](AI_USAGE.md)。

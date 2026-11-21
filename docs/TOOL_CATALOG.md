@@ -1,100 +1,143 @@
-# Tool 目录（面向用户与 AI Agent）
+# UE Agent Kit MCP 工具目录
 
-实际可调用的 Tool 及其输入/返回 Schema，**始终以当前服务器的 `ue_get_capabilities` 和 MCP 工具定义为准**。下面只列入口与归属，不承诺每个部署都注册同一组。
+> **TL;DR（三句话看懂）**
+> 1. **精简工具面**：注册表共有 119 项定义，其中 52 个旧单动词工具已被 **10 个聚合 Facade** 取代，MCP 客户端实际可见上限为 **67 个工具**（不含实验性工具时为 **61 个**）。
+> 2. **双重裁剪维度**：运行期可见工具由 **7 个 Tool Group（对应 5 档 `--tool-profile`）** 与 **R0–R3 风险分级** 共同决定；任何时候请先调用 `ue_get_capabilities` 获取本会话准确能力与风险声明。
+> 3. **安全契约不变**：`R1/R2` 写入只在原子 `FScopedTransaction` 内改内存且**不自动 Save**，`R3` Save 需要 Preview 收据与精确确认短语，不提供任意 UObject / Python / Shell / Console 执行。
 
-## 工具档位（`--tool-profile` / `--tool-groups`）
+[快速上手](AGENT_QUICKSTART.md) · [项目状态](PROJECT_STATUS.md) · [MCP Server 规范](../spec/MCP_SERVER.md)
 
-工具数量会直接影响每个新会话的上下文体积，所以 MCP 启动时用**档位**限制可见工具面。
-档位是**上限**：它只会隐藏，不会打开任何被开关关掉的组。
+---
 
-| 档位 | 可见分组 | 工具数 | 适用 |
-|---|---|---:|---|
-| `core`（默认） | query | **15** | 只做检索/分析/能力发现 |
-| `read` | + memory | 17 | 需要 Project Memory 的只读会话 |
-| `live` | + live-read、realtime | **48** | 连 Editor 做只读诊断（PIE / 图 / 资产） |
-| `live-write` | + live-action | 58 | 需要受控写入（原子 patch、Niagara 参数） |
-| `full` | + workflow、source-control | 74 | 离线批处理 / 源控；仍需各自的开关 |
+## 一、Tool Profile 与 Tool Group 总览
 
-默认档位取决于入口：`ue-agent-mcp.py` 的 `--tool-profile` 默认 `core`，
-`RunMcp.cmd` / `RunMcp.ps1` 的 `-ToolProfile` 默认 `live-write`。
+在未启用实验性图编辑开关（`--enable-experimental-graphpatch-edit` / `--enable-experimental-graph-layout-apply`）时与启用全部标志时的暴露数量对比：
 
-```powershell
-python scripts\ue-agent-mcp.py --enable-live-editor --tool-profile live ...
-```
+| `--tool-profile` | 包含的 Tool Group | 常规暴露工具数 | 开启实验性开关后 | 典型用途 |
+|---|---|---|---|---|
+| `core` | `query` | **15** | 15 | 仅只读 SQLite 索引检索、影响面与语义分析 |
+| `read` | `core` + `memory` | **17** | 17 | 只读索引 + Project Memory v8 读写维护 |
+| `live` | `read` + `live-read` + `realtime` | **37** | 38 | 日常只读观察、PIE 诊断与 Editor 上下文聚合 |
+| `live-write` | `live` + `live-action` | **54** | 60 | `--mode dev` 默认档：含原子改值、校验、编译与 `ue_save_asset` |
+| `full` | `live-write` + `workflow` + `source-control` | **61** | 67 | 含 `ue_patch`（离线计划/索引刷新）与 Perforce 辅助工具 |
+| `--pure-live` | 固定白名单（无需索引） | **16** | 16 | 零 SQLite 纯实时 Live Editor + PIE 只读诊断 |
 
-档位只是常用组合的预设。需要预设之外的组合时，用 `--tool-groups` 直接点名分组，
-它会**覆盖** `--tool-profile`：
+> 提示：可用 `--tool-groups` 按逗号精确覆盖档位（例如 `--tool-groups query,memory,live-read`）。
+> `RunMcp.ps1` 在未传 `-Mode` 时默认 `-ToolProfile live-write`；`ue-agent-mcp.py` 在未传 `--mode` 时默认 `--tool-profile core`。
 
-```powershell
-# 只做写入流程、不要 Editor 只读面：query + workflow，25 个工具
-python scripts\ue-agent-mcp.py --enable-write-tools ... --tool-groups query,workflow
-```
+---
 
-| 分组 | 内容 |
+## 二、R0–R3 风险分级统计
+
+全部 67 个可暴露工具按风险分级分布如下（`ue_get_capabilities.tools[].riskTier` 字段实时返回）：
+
+| 风险等级 | 数量 | 含义 | 包含工具 |
+|---|---|---|---|
+| **R0** | **50** | 只读查询、只读诊断、编译与校验（不改资产文件） | 全部 `query` (15)、`ue_memory` (1)、全部 `realtime` (4)、全部 `live-read` (17)、8 个 R0 `live-action` + `ue_refresh_asset_index_live` + `ue_focus_blueprint_graph` (10)、3 个 R0 `source-control` |
+| **R1** | **5** | 单资产内存改值 / 记忆写入 / Patch Plan（可 Undo，不自动 Save） | `ue_memory_write`、`ue_set_niagara_module_input`、`ue_set_property`、`ue_asset_property`、`ue_patch` |
+| **R2** | **4** | 结构变更 / 批量内存修改 / 实验性图 Apply（不自动 Save） | `ue_datatable`、`ue_live_write`、`ue_apply_blueprint_graph_layout_experimental`、`ue_apply_blueprint_patch_experimental` |
+| **R3** | **8** | 显式 Package Save、检验点落盘或 P4 工作区准备 | `ue_save_asset`、`ue_blueprint_edit`、`ue_change_set`、`ue_save_blueprint_graph_layout_experimental`、`ue_save_blueprint_patch_experimental`、`ue_source_control_prepare_write`、`ue_source_control_prepare_changelist`、`ue_source_control_resolve_text` |
+
+---
+
+## 三、10 个聚合 Facade 工具速查
+
+以下 10 个聚合工具替代了 52 个旧单动词接口，调用时通过 `action` 参数分发：
+
+| Facade 工具 | 所属分组 | 风险 | 支持的 `action` 值（按代码精确校验） | 说明 |
+|---|---|---|---|---|
+| `ue_pie` | `live-read` | R0 | `state`, `worlds`, `list_actors`, `inspect_actor`, `scalars`, `list_properties`, `read_properties` | PIE 运行期严格只读诊断（含声明类来源） |
+| `ue_memory` | `memory` | R0 | `search`, `get`, `toc`, `aliases`, `get_context`, `expand_node`, `get_evidence` | Project Memory v8 检索、批量读取（最多 8 条）与别名列表 |
+| `ue_memory_write` | `memory` | R1 | `add_rule`, `record_finding`, `record_task`, `mark_superseded`, `validate`, `set_alias`, `delete_alias`, 知识树 (`create_node`/`update_node`/`delete_node`/`attach_record`/`detach_record`/`add_record`/`update_record`/`confirm_record`), 工作流 (`plan`/`start`/`get`/`add_todo`/`complete_todo`/`reopen_todo`/`set_next_action`/`block`/`resume`/`complete`/`cancel`/`set_links`) | 写入/修订/确认记忆、维护业务别名与 Work Item |
+| `ue_set_property` | `live-action` | R1 | `blueprint_default`, `component_property`, `pin_default`, `material_parameter` | 最常用的蓝图/组件/Pin/材质单参数 Plan 工具 |
+| `ue_asset_property` | `live-action` | R1 | `set`, `set_reference`, `set_structured`, `apply`, `undo`, `discard` | 通用 UObject 标量/引用/结构化属性 Plan 与 Live 事务 Apply/Undo/Discard |
+| `ue_datatable` | `live-action` | R2 | `set_cell`, `set_row_fields`, `add_row`, `remove_row`, `rename_row` | DataTable 行与单元格 Plan |
+| `ue_live_write` | `live-action` | R2 | `plan_batch`, `apply_batch`, `recover_batch`, `verify`, `verify_fast`, `verify_checkpoint` | 批量 Plan/Apply/整批恢复与独立验证 |
+| `ue_blueprint_edit` | `live-action` | R3 | `move_node`, `move_nodes`, `begin_session`, `end_session`, `save` | 蓝图节点坐标移动（R2/R3 事务会话）与历史兼容保存入口（推荐用 `ue_save_asset`） |
+| `ue_change_set` | `live-action` | R3 | `create`, `get`, `save_checkpoint`, `verify_checkpoint` | 多资产变更集日志、检查点保存与独立检验 |
+| `ue_patch` | `workflow` | R1 | `plan`, `state`, `refresh_index` | 底层 Patch Plan（用于高层工具未覆盖的 Operation）、多源状态与快照刷新 |
+
+---
+
+## 四、按分组列出全部 67 个暴露工具
+
+### 1. `query`（15 个，均为 R0）
+
+| 工具名 | 用途说明 |
 |---|---|
-| `query` | 检索、分析、能力发现 |
-| `memory` | Project Memory 读写 |
-| `realtime` | Editor 实时状态与日志 |
-| `live-read` | Blueprint 图、PIE、Niagara 的只读面 |
-| `live-action` | 受控写入（原子 patch、Niagara 参数） |
-| `workflow` | 子进程 workflow 组 |
-| `source-control` | Perforce 只读查询 |
+| `ue_get_capabilities` | 获取当前会话工具列表、`riskTier`、支持 Operation、限制上限与特性开关 |
+| `ue_get_project_status` | 获取工程路径、SQLite 索引状态、新鲜度、Memory 与 Bridge 概览 |
+| `ue_search` | 全文检索资产、符号、C++ 文件/符号，并发起 Memory `memoryAliasHints` 扩展 |
+| `ue_get_asset` | 获取资产详情，若与 Live Editor 重合则自动融合 `LiveAssetOverlay` 并附带 `memoryHints` |
+| `ue_get_task_context` | 按自然语言任务自动聚合相关资产、C++ 代码关联、变更风险与有界实时 Memory 召回 |
+| `ue_find_references` | 查询静态资产/符号/代码引用边 |
+| `ue_find_world_actors` | 查询静态索引中的关卡 Actor |
+| `ue_find_world_partition_actors` | 查询 World Partition 数据层与空间网格中的 Actor |
+| `ue_get_world_summary` | 获取索引中指定地图的摘要统计 |
+| `ue_analyze_change_impact` | 基于反向引用 BFS 计算受影响的直接/间接消费方与建议校验资产 |
+| `ue_analyze_semantic_diff` | 跨 Live/Persisted/Verified 阶段计算语义字段级 Diff |
+| `ue_build_verification_plan` | 基于变更内容生成只读推荐验证计划（编译/资产校验/Automation Test） |
+| `ue_evaluate_trust_verdict` | 汇总本次会话实际捕获到的验证证据，输出确定性可信结论 |
+| `ue_preview_graph_patch` | 离线只读预览 GraphPatch IR（不连 Editor 也不改资产） |
+| `ue_get_subprocess_ledger` | 查看本会话内部通过只读/校验子进程执行的日志台账 |
 
-未点名的分组不注册。分组名写错在启动时直接报错（不会静默缩小工具面），
-空列表同样报错；`--pure-live` 不接受 `--tool-groups`，因为它有固定的只读工具集。
+### 2. `memory`（2 个）
 
-`ue_get_capabilities` 的 `toolProfile` 字段回报当前档位（用 `--tool-groups` 时是 `custom`），
-`toolGroups` 回报实际生效的分组。档位/分组与既有开关是**交集**：
-例如 `--tool-profile full` 但没有 `--enable-live-editor`，仍然看不到 live 工具。
-
-`--pure-live` 是固定的 16 个只读工具，不受档位裁剪；两种模式都通过 `ue_pie` 暴露 PIE 读取。
-
-## 读取
-
-| 领域 | 代表性 Tool | 说明 |
+| 工具名 | 风险 | 用途说明 |
 |---|---|---|
-| 能力与状态 | `ue_get_capabilities`、`ue_get_project_status`、`ue_get_subprocess_ledger` | 先发现能力；ledger 用于确认有没有启动子进程 |
-| 资产 / 符号 / 引用 | `ue_search`、`ue_get_asset`、`ue_find_references` | 索引查询；`ue_get_asset` 可能带 overlay 信息 |
-| 影响与验证 | `ue_analyze_change_impact`、`ue_analyze_semantic_diff`、`ue_build_verification_plan`、`ue_evaluate_trust_verdict` | 只读分析 |
-| 离线 GraphPatch 预览 | `ue_preview_graph_patch` | 只验证 IR，不连接 Editor、不写入 |
-| Live Editor | `ue_editor_status`、`ue_get_selection`、`ue_get_open_assets`、`ue_get_dirty_assets`、`ue_get_current_level` | 当前 Editor 状态 |
-| Live 图 / PIE | `ue_get_blueprint_graph_context`、`ue_get_focused_blueprint_graph_context`、`ue_get_blueprint_graph_layout_preflight`、`ue_pie` | 只读；PIE 全部走 `ue_pie(action=...)`：`state`、`worlds`、`list_actors`、`inspect_actor`、`scalars`、`list_properties`、`read_properties`（原 7 个逐动词 Tool 已合并，不再单独注册）。`list_actors` 按 object path 稳定排序并分页，Name/Class/Tag 为大小写不敏感子串过滤，Server/Client 世界分开；`scalars` / `list_properties` / `read_properties` 走反射（不以 Edit/BlueprintVisible 为门槛），容器按 `offset`/`limit` 分页，对象引用只返回身份（`objectRef.path` 可直接作为下一跳的 `objectPath`，逐跳显式调用、跨世界引用标记 `crossWorld` 并拒绝继续），不支持的类型返回 `unsupported-type` + 原因 |
-| 资产 / 日志 | `ue_inspect_asset_live`、`ue_get_output_log`、`ue_get_compile_errors` | 只读诊断 |
-| Niagara Stack | `ue_get_niagara_module_stack` | 按真实执行阶段只读 Module / Input 与来源 |
-| Project Memory | `ue_memory`（读：`search` / `get` / `get_context` / `expand_node` / `get_evidence` / `list_l0_events` / `get_l0_event`）、`ue_memory_write`（写：`add_rule` / `record_finding` / `record_task` / `mark_superseded` / `validate`；knowledge 子动作 `create_node` / `update_node` / `delete_node` / `attach_record` / `detach_record` / `add_record` / `update_record` / `confirm_record`；work 子动作 `plan` / `start` / `get` / `add_todo` / `complete_todo` / `reopen_todo` / `set_next_action` / `block` / `resume` / `complete` / `cancel` / `set_links`） | 需要 `--enable-project-memory`；`update_record` 只改内容与证据字段，身份字段改动必须走 `add_record` + `mark_superseded` |
-| 代码知识 | `ue_search(scope="symbols", profile="code")` | C++ 符号与静态调用点 |
+| `ue_memory` | R0 | 只读查询、目录树 `toc`、批量 `get`、业务 `aliases` 与结构化上下文 |
+| `ue_memory_write` | R1 | 新增规则/发现/任务记录、管理别名、更新知识节点与 Work Item |
 
-## 写入
+### 3. `realtime`（4 个，均为 R0）
 
-| 领域 | 代表性 Tool | 门禁 |
+| 工具名 | 依赖 Bridge | 用途说明 |
 |---|---|---|
-| 稳定 patch / Save / Verify | `ue_patch(action="plan")`、`ue_patch(action="dry_run")`、`ue_patch(action="apply")`、`ue_patch(action="verify")`、`ue_patch(action="rollback")` | workflow 双门禁 + Write Policy |
-| 配置写入 | `ue_datatable`（DataTable 行：`set_cell` / `set_row_fields` / `add_row` / `remove_row` / `rename_row`）、`ue_set_asset_*`、`ue_set_property(action="material_parameter")`、`ue_set_property(action="blueprint_default")`、`ue_set_property(action="component_property")`、`ue_set_property(action="pin_default")` | workflow 双门禁 + Write Policy |
-| Live 单资产修改 | `ue_asset_property(action="apply")`、`ue_asset_property(action="undo")`、`ue_asset_property(action="discard")`、`ue_blueprint_edit(action="save")` | workflow 双门禁 + Write Policy |
-| Niagara Module Input | `ue_set_niagara_module_input` | 仅 Local 常量；一次修改一次 Undo；不自动 Save |
-| 位置批量移动 / edit session | `ue_blueprint_edit`（`move_node` / `move_nodes` / `begin_session` / `end_session` / `save`） | workflow 双门禁 |
-| 实验 Blueprint patch | `ue_preview_blueprint_patch_experimental`、`ue_apply_blueprint_patch_experimental`、`ue_save_blueprint_patch_experimental` | `--enable-experimental-graphpatch-edit` + ini |
-| Action Registry 节点创建 | `ue_search_node_actions`（只读）+ `createNode` 的 `actionId` | 再加 `--enable-experimental-node-spawn` + ini |
-| 实时索引 | `ue_refresh_asset_index_live` | 需要 Live Editor；不写索引 |
-| Source Control | `ue_source_control_status`、`ue_source_control_prepare_write`、`ue_source_control_changelists`、`ue_source_control_prepare_changelist`、`ue_source_control_resolve_status`、`ue_source_control_resolve_text` | `--enable-source-control` + P4 CLI |
+| `ue_get_editor_context` | `editor.getEditorContext` | 单次聚合选区、打开资产、脏包、当前关卡、聚焦蓝图与输出日志（带耗时与建议下一步） |
+| `ue_start_batch_task` | `editor.batchTask.start` | 在当前编辑器世界启动有界分帧异步扫描任务（如 `scanCurrentWorld`） |
+| `ue_get_batch_task` | `editor.batchTask.status` | 轮询分帧扫描任务进度与结果 |
+| `ue_cancel_batch_task` | `editor.batchTask.cancel` | 取消正在运行的分帧扫描任务 |
 
-`workflow` 组只有在 MCP `--enable-write-tools`、`--enable-subprocess-workflow`、项目 `[UEAgentKit] SubprocessWorkflow=True` 同时成立时才会注册。实验 patch 与 Source Control 使用各自的门禁，不经过 Write Policy。
+### 4. `live-read`（17 个，均为 R0）
 
-## 专用工具文档
+- **编辑器与资产状态**：`ue_editor_status`、`ue_get_selection`、`ue_get_open_assets`、`ue_get_dirty_assets`、`ue_get_current_level`、`ue_get_output_log`、`ue_get_compile_errors`
+- **资产与栈实时检查**：`ue_inspect_asset_live`（支持 `Blueprint` / `DataTable` / `DataAsset` / `MaterialInstanceConstant`，附带 `memoryHints`）、`ue_get_niagara_module_stack`
+- **PIE 只读诊断**：`ue_pie`（含 7 个只读 action）
+- **蓝图图上下文与布局预检**：`ue_get_blueprint_graph_selection`、`ue_get_blueprint_graph_layout_preflight`、`ue_get_focused_blueprint_graph_context`、`ue_get_blueprint_graph_context`、`ue_preview_blueprint_graph_layout`、`ue_search_node_actions`
+- **实验性图预览**（需 `--enable-experimental-graphpatch-edit`）：`ue_preview_blueprint_patch_experimental`
 
-| 功能领域 | 文档 |
-|---|---|
-| Additive 动画诊断与求值 | [Diagnosis](ADDITIVE_ANIMATION_DIAGNOSIS_TOOL.md) · [Evaluation](ADDITIVE_ANIMATION_EVALUATION_TOOL.md) |
-| Additive Base Pose 修复 | [Plan](ADDITIVE_BASE_POSE_FIX_PLAN_TOOL.md) · [Write](ADDITIVE_BASE_POSE_FIX_WRITE_TOOL.md) |
-| 动画比例审计 / 修复 | [Audit](ANIMATION_SCALE_AUDIT_TOOL.md) · [Fix](ANIMATION_SCALE_FIX_TOOL.md) · [Batch](ANIMATION_SCALE_FIX_BATCH_TOOL.md) |
-| 角色接地 / 次级运动 | [Ground Contact](CHARACTER_GROUND_CONTACT_TOOL.md) · [Secondary Motion](SKELETAL_SECONDARY_MOTION_TOOL.md) |
-| 重定向后处理 | [Retarget Postprocess](RETARGET_POSTPROCESS_TOOL.md) |
-| Blueprint 实验写入 | [Blueprint 实验用法](BLUEPRINT_AGENT_E2E_USAGE.md) |
+### 5. `live-action`（22 个）
 
-## 调用规则
+| 分类 | 工具与风险 | 说明 |
+|---|---|---|
+| **R0 编辑辅助与校验** | `ue_open_asset`、`ue_focus_asset`、`ue_sync_content_browser`、`ue_focus_actor`、`ue_compile_blueprint`、`ue_validate_asset`、`ue_validate_folder`、`ue_run_automation_test`、`ue_refresh_asset_index_live` | 导航、编译、数据校验与触发已知精确名称的原生测试，均不保存 `.uasset` |
+| **R1 单资产/参数改值** | `ue_set_property`、`ue_asset_property`、`ue_set_niagara_module_input` | `ue_set_property`/`ue_asset_property` 依赖写开关；`ue_set_niagara_module_input` 仅需 Live Bridge 与写事务保护（不强制 `requires_workflow`） |
+| **R2 结构/批量内存改值** | `ue_datatable`、`ue_live_write` | 批量或结构修改并在事务失败时整批回滚 |
+| **R3 显式保存与变更集** | `ue_save_asset`、`ue_blueprint_edit`、`ue_change_set` | `ue_save_asset` 为统一顶层 Save 入口，支持 `verification_mode`: `"resident"`（默认，零子进程）/ `"checkpoint"` / `"immediate"` |
+| **实验性图与布局写入** | `ue_focus_blueprint_graph` [R0]、`ue_apply_blueprint_graph_layout_experimental` [R2]、`ue_save_blueprint_graph_layout_experimental` [R3]、`ue_apply_blueprint_patch_experimental` [R2]、`ue_save_blueprint_patch_experimental` [R3] | 默认全部隐藏，必须服务侧参数与 `[UEAgentKit]` INI **双开启** |
 
-- 先 `ue_get_capabilities`；缺失的 Tool 不能假装存在。
-- 严格按当前 Schema 填参数；不猜 ID、路径、Receipt 或确认字符串。
-- 只读诊断、规划、Editor 内存修改、Save / Commit 分开。
-- 返回实际错误码和阻塞条件，不绕过 Dirty / Policy / Revision / Session 门禁。
-- 修改失败时按对应文档执行 Undo / Discard / rollback，不继续叠加写入。
+### 6. `workflow`（1 个）
+
+- `ue_patch`（`R1`，`requires_workflow=True`）：提供 `plan`（覆盖 `OPERATION_REGISTRY` 中全部 16 种 Operation）、`state`（四源状态对照）与 `refresh_index`（刷新指定单资产离线索引快照；需要双开启子进程工作流）。
+
+### 7. `source-control`（6 个，需 `--enable-source-control`）
+
+- **R0 只读**：`ue_source_control_status`、`ue_source_control_changelists`、`ue_source_control_resolve_status`
+- **R3 准备/文本解决**：`ue_source_control_prepare_write`、`ue_source_control_prepare_changelist`、`ue_source_control_resolve_text`
+- 永不提供 P4 `submit` / `revert` / `delete` 或二进制内容自动 resolve。
+
+---
+
+## 五、16 个 `--pure-live` 固定只读工具
+
+当以 `--pure-live --enable-live-editor --project <uproject>` 启动时，服务器不打开任何 SQLite 数据库，仅注册下列 16 个只读工具：
+
+`ue_get_capabilities`、`ue_get_project_status`、`ue_editor_status`、`ue_get_selection`、`ue_get_open_assets`、`ue_get_dirty_assets`、`ue_get_current_level`、`ue_pie`、`ue_get_output_log`、`ue_get_compile_errors`、`ue_inspect_asset_live`、`ue_get_niagara_module_stack`、`ue_get_blueprint_graph_selection`、`ue_get_blueprint_graph_layout_preflight`、`ue_get_focused_blueprint_graph_context`、`ue_get_blueprint_graph_context`。
+
+---
+
+## 六、Agent 安全调用守则
+
+1. **先读再写**：修改前先看 `ue_get_capabilities` 与 `ue_get_asset`（或 `ue_inspect_asset_live`），不要凭旧路径或模型记忆猜属性名。
+2. **禁止裸造确认码**：Apply 与 Save 的 `confirmation` 必须严格复制对应 Preview/Apply 返回的精确短语与一次性收据（`planId` / `saveReceipt`）。
+3. **验证不等于 Save 成功**：Save 成功不代表逻辑无误；涉及蓝图务必跑 `ue_compile_blueprint`，涉及资产合规跑 `ue_validate_asset`，必要时跑 `ue_run_automation_test` 并查看 `ue_evaluate_trust_verdict`。
+4. **控制返回体积**：查询类工具均设有硬上限与默认紧凑模式（如 `ue_memory(action="search")` 默认 `limit=8`、`max_chars=4000`），避免一次拉全库。

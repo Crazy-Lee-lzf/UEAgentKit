@@ -1,124 +1,35 @@
-# AI 使用指南
+# AI Agent 实战使用手册（Prompt 与上下文最佳实践）
 
-首次接入请先读 [AI Agent 快速接入](AGENT_QUICKSTART.md)。本文只补充查询、证据和 Memory 的使用细节。
+> **TL;DR（三句话看懂）**
+> 1. **开局三连不要全库乱翻**：`ue_get_capabilities` -> `ue_get_task_context(query, asset_paths)` -> 按需 `ue_search` / `ue_get_asset`。
+> 2. **善用自动推送的记忆信号**：不要每步都重新盲搜 Memory；`ue_get_asset` / `ue_inspect_asset_live` / `ue_get_compile_errors` 会被动附带 `memoryHints`，`ue_search` 会返回 `memoryAliasHints`。
+> 3. **永远区分“已改内存”、“已保存”与“已独立验证”**：未经过 `ue_compile_blueprint` / `ue_validate_asset` / `ue_evaluate_trust_verdict` 的修改不得宣称任务彻底验证完成。
 
-## 1. 版本与运行模式
+[快速上手](AGENT_QUICKSTART.md) · [MCP 工具目录](TOOL_CATALOG.md) · [Memory v8 架构](MEMORY_ARCHITECTURE.md)
 
-- 当前版本 **0.9.0**。
-- Tool 按启动参数动态注册。连接后先调用 `ue_get_capabilities`；没出现的 Tool 就是当前不可用。
-- `workflow` 组需要 `--enable-write-tools` + `--enable-subprocess-workflow` + 项目 `[UEAgentKit] SubprocessWorkflow=True` + Write Policy。缺任一项时不要尝试写入。
-- 实验 Blueprint 写入使用独立门禁，不经过 Write Policy；见 [Blueprint 实验用法](BLUEPRINT_AGENT_E2E_USAGE.md)。
+---
 
-## 2. 索引与查询
+## 一、推荐工具调用主循环
 
-先把通用资产目录和 Blueprint 深度结果导入同一个 SQLite 数据库：
+| 阶段 | 首选工具 | 目的与注意点 |
+|---|---|---|
+| **1. 了解权限边界** | `ue_get_capabilities` | 确认当前 Session 开了哪些组、`riskTier` 分布与实验开关是否真正在 Editor 生效。 |
+| **2. 任务冷启动上下文** | `ue_get_task_context` | 单次聚合：相关资产/C++ 文件、静态影响提示、Active Work、以及 300ms 有界实时 Project Memory 召回。 |
+| **3. 精准读取资产** | `ue_get_asset` / `ue_inspect_asset_live` / `ue_get_editor_context` | 若 Blueprint / DataTable / DataAsset / MaterialInstance 在 Editor 有未保存改动，`LiveAssetOverlay` 自动覆盖旧快照，并顺带返回 `memoryHints`。 |
+| **4. 深入查规则/坑** | `ue_memory(action="toc" \| "search" \| "get" \| "aliases")` | `search` 默认返回紧凑卡片（`limit=8, max_chars=4000`）；需要完整正文再用 `get(record_ids=[...])` 批量取（最多 8 条）。 |
+| **5. 规划与改值（R1/R2）** | `ue_set_property` / `ue_asset_property` / `ue_datatable` / `ue_live_write` | 严禁瞎猜字段路径与属性名；批量多改优先 `ue_live_write(action="plan_batch")`；必须原样复制 Plan 返回的确认短语。 |
+| **6. 检查与验证** | `ue_compile_blueprint` / `ue_validate_asset` / `ue_run_automation_test` / `ue_evaluate_trust_verdict` | 仅在当前会话实际跑通校验拿到证据时才宣称验证通过。 |
+| **7. 显式保存（R3）** | `ue_save_asset` | 先 `mode="Preview"` 取收据与确认短语，再 `Commit`；默认 `verification_mode="resident"` 轻量校验，Post-Save 自动更新 Overlay 并失效旧记忆。 |
+| **8. 沉淀高质量记忆** | `ue_memory_write` | 注意 `similarExistingRecords` 与 1500 字符 `lengthWarning`：优先更新或 `mark_superseded` 旧记录，附带 `/Game/...` 或 `Source/...` Revision 锚点。 |
 
-```bat
-scripts\ue-agent.cmd index build Output\AssetCatalog
-scripts\ue-agent.cmd index build Output\Blueprints
-```
+---
 
-```bat
-scripts\ue-agent.cmd search assets --class StaticMesh
-scripts\ue-agent.cmd search assets --class SkeletalMesh
-scripts\ue-agent.cmd search assets Manny --class Texture2D
-scripts\ue-agent.cmd asset /Game/Environment/SM_Wall.SM_Wall --details
-scripts\ue-agent.cmd references --target-asset /Game/Environment/SM_Wall.SM_Wall
-```
+## 二、常见反模式（请避免）
 
-优先用 Asset Class 筛选，不要仅凭 `SM_`、`T_` 等前缀猜类型。通用记录使用 `asset-index` Profile；同一路径有 Blueprint 深度记录时，深度记录优先。
-
-## 3. Blueprint 查询
-
-```text
-1. 查找 Blueprint 资产。
-2. 获取资产摘要和 Revision。
-3. 查找相关 Symbol。
-4. 查询结构化 Reference。
-5. 只展开相关 Graph、Node 和 Pin。
-6. 输出 Asset Path、Graph、Node GUID 和引用类型。
-```
-
-```bat
-scripts\ue-agent.cmd search symbols MaxWalkSpeed
-scripts\ue-agent.cmd references --kind writes --target-name MaxWalkSpeed
-```
-
-不要一次把大型 Blueprint 的完整 Canonical JSON 塞进模型上下文。离线索引是保存时的快照；需要当前图、选区或 PIE 状态时，使用 live-read 工具。
-
-Blueprint Profile：
-
-```text
-index       快速资产和符号发现
-structure   类、变量、组件、函数签名和接口
-logic       Graph、Node、Pin 和连接
-defaults    CDO 与组件模板默认值
-full        完整归档与回归验证
-ai          面向模型的紧凑上下文
-```
-
-## 4. 事实、推断和未知
-
-```text
-事实：直接来自 Canonical JSON、BPCTX 或 SQLite 结构化记录。
-推断：根据依赖、命名、调用关系和控制流得出的解释。
-未知：当前 Reader 或索引没有导出的字段。
-```
-
-Registry Tags 能证明资产类型和部分构建元数据，但不能证明 Socket、Collision 或每级 LOD 的内部结构已经被解析。结论尽量附上 Asset Path、Asset Class、Package、Revision、Graph / Node GUID 和 Pin ID，便于在 Editor 中复核。
-
-## 5. 受控写入
-
-```text
-ue_patch(action="plan")
-→ ue_patch(action="dry_run")
-→ 用户确认 Diff / 目标 / 风险
-→ ue_patch(action="apply")（一次性 Receipt + 精确确认）
-→ 显式 Save
-→ ue_patch(action="verify")
-→ 必要时 ue_patch(action="rollback") DryRun → Commit
-```
-
-对已打开、干净的非 Blueprint 单资产，`ue_asset_property(action="apply")` 修改 Editor 内存并进入 Undo 栈，但不保存；保存用 `ue_blueprint_edit(action="save")`，放弃用 `ue_asset_property(action="undo")` / `ue_asset_property(action="discard")`。
-
-不要从自然语言猜 Receipt、Revision、确认字符串或 Backup 引用。Dry Run 通过不等于允许 Commit；Live Apply 成功不等于磁盘已保存；保存成功也不等于独立验证通过。失败时停止写入，返回错误码和当前状态；回滚按 [备份与回滚契约](../spec/BACKUP_AND_ROLLBACK.md) 执行。
-
-## 6. Project Memory
-
-按需逐层读取，不要每轮加载全部 Memory：
-
-```text
-ue_memory(action="get_context")
-→ ue_memory(action="expand_node")
-→ ue_memory(action="get_evidence")
-→ 需要精确记录时 ue_memory(action="search") / ue_memory(action="get")
-```
-
-服务器会强制 Token Budget，默认过滤 `stale` / `superseded`，并返回建议的 `nextActions`。当前目标、TODO 和阻塞属于 Active Work，不混入长期知识记录。
-
-批处理或人工审计可以不启动 MCP：
-
-```bat
-scripts\ue-agent.cmd memory search "damage formula" ^
-  --memory-database ".data\ue_agent_kit_memory.sqlite3" ^
-  --project-key "MyProject"
-
-scripts\ue-agent.cmd memory export ^
-  --memory-database ".data\ue_agent_kit_memory.sqlite3" ^
-  --project-key "MyProject" ^
-  --output "Output\ProjectMemory\memory-audit.json"
-```
-
-审计导出中 `contentSha256` 用于语义内容比较，`evidenceSha256` 绑定 Source、Revision Set 与 Artifact，`snapshotSha256` 绑定整份可移植快照。
-
-## 7. 写入后的 Memory 记录
-
-```text
-ue_patch(action="apply")
-→ ue_patch(action="verify")
-→ ue_memory_write(**)   # 原样传入 memoryTaskEvidence.arguments
-```
-
-只在 `ue_patch(action="verify").verified=true` 且返回 `memoryTaskEvidence` 时记录成功 Task，并原样使用 `memoryTaskEvidence.arguments`。Rollback Commit 返回 `restored=true` 和 `memoryTaskEvidence` 时同样记录，outcome 为 `rolledBack`；不要把 rollback Dry Run 记录成终态。
-
-能读取某类数据，不代表支持对应写入；完整能力边界与不支持列表见 [能力状态](PROJECT_STATUS.md)。
+| 反模式 | 为什么不好 | 正确做法 |
+|---|---|---|
+| 一上来连续调用 10 次 `ue_get_selection` / `ue_get_open_assets` | 浪费 RTT 与上下文 | 用一次 `ue_get_editor_context` 聚合选区、打开资产、脏包、聚焦图与日志 |
+| 明明知道改过但又立刻用离线静态检索 | 离线索引尚未导出更新，易出现读旧值幻觉 | 看 `ue_get_asset`（自动走 `LiveAssetOverlay`）或直接 `ue_inspect_asset_live` |
+| 用 `ue_memory(action="search", include_history=True)` 拉全库 | 挤占宝贵 token 预算 | 先 `toc` 或默认紧凑 `search`，确认 ID 后再 `get(record_ids=[...])` |
+| 重复新增同类 `projectFact` 导致冲突 | 形成大量冗余/冲突记录 | 观察 `ue_memory_write` 返回的 `similarExistingRecords`，用 `mark_superseded` 收敛 |
+| Save 成功就报告“全部功能正常” | Save 只保证包成功写盘，不代表蓝图编译通过、引用不坏、游戏逻辑正确 | 必须结合 `ue_compile_blueprint`、`ue_validate_asset`、`ue_analyze_semantic_diff` 与独立验证证据报告结果与剩余未验证边界 |

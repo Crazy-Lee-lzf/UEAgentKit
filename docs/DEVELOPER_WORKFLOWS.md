@@ -1,91 +1,91 @@
-# UE Agent Kit：程序开发工作流
+# 开发者日常工作流指南
 
-[English](DEVELOPER_WORKFLOWS_EN.md)
+> **TL;DR（三句话看懂）**
+> 1. **标准改值节奏**：查上下文（`ue_get_task_context` / `ue_get_asset`）-> 生成 Plan（`ue_set_property` / `ue_datatable` / `ue_asset_property`）-> Live 事务 Apply -> 编译/校验 -> `ue_save_asset` 显式保存。
+> 2. **多资产协同不乱盘**：用 `ue_change_set` 串起一批修改，按需做 `save_checkpoint` / `verify_checkpoint`，全程保留精准 Undo 与失败整批回滚。
+> 3. **代码与运行态联动**：C++ 源码与反射通过索引关联影响面，PIE 严格只读排查逻辑问题，Perforce 只协助准备与受限文本解冲突（提交永远由人把关）。
 
-**先调用 `ue_get_capabilities`。** 当前版本为 0.9.0。下面的 Live / 实验工具只在已部署服务器实际注册时可用。
+[English Workflows](DEVELOPER_WORKFLOWS_EN.md) · [MCP 工具目录](TOOL_CATALOG.md) · [AI Agent 上手指南](AGENT_QUICKSTART.md)
 
-## Blueprint 与 C++ 查询
+---
 
-1. 用 `ue_search` 找到资产或符号，再用 `ue_get_asset`、`ue_find_references` 获取对象和引用。
-2. 查询 C++ 时，可用 `ue_search(scope="symbols", profile="code")`，需要函数时加 `kind="function"`；用返回的稳定 Symbol ID 查静态调用来源。
-3. 读取当前 Blueprint 图：有精确 asset path 时用 `ue_get_blueprint_graph_context(asset_path=...)`；已有聚焦图时用 `ue_get_focused_blueprint_graph_context()`。没有聚焦图或身份不匹配时不要猜节点。
-
-离线索引是保存时的快照，Live Editor 是当前内存；C++ `calls` 是**静态调用点证据**，不能证明运行时实际执行。详见 [C++ 查询](CODE_KNOWLEDGE.md)。
-
-## PIE Server/Client 只读排障
-
-固定项目的 MCP 必须启用 Live Editor，Editor 正在 PIE。带索引 Live 与**无索引 Pure Live** 都可以启动；实际可用性以 `ue_get_capabilities` 为准。
+## 一、工作流 1：修改蓝图变量 / 组件 / Pin 默认值并保存
 
 ```text
-ue_pie(action="state")
-ue_pie(action="worlds", max_contexts=16)
-ue_pie(
-    action="list_actors",
-    world_context_id="<World 列表返回的 contextId>",   # 或 pie_instance_id=<整数>
-    offset=0, limit=50,
-    name_contains="", class_contains="", tag_contains=""
-)
-ue_pie(
-    action="inspect_actor",
-    pie_instance_id=<World 列表返回的整数>,
-    actor_path="<该 PIE World 的精确 Actor 路径>"
-)
+  ue_get_asset / ue_inspect_asset_live      (读当前值 + LiveOverlay + memoryHints)
+       │
+  ue_set_property(action="blueprint_default" | "component_property" | "pin_default")
+       │                                    (生成受 Policy 保护的 Plan 与 confirmation)
+  ue_asset_property(action="apply", plan_id=..., confirmation=...)
+       │                                    (Editor FScopedTransaction 原子改内存，不自动 Save)
+  ue_compile_blueprint + ue_validate_asset  (编译并校验)
+       │
+  ue_save_asset(asset_path=..., mode="Preview" -> "Commit")
+                                            (备份恢复点 + resident 验证 + 刷新 Overlay/Memory)
 ```
 
-`ue_pie(action="list_actors")` 只列一个精确 PIE World 的 Actor 概要（path/name/class/transform/NetRole/owner/tags），按 object path 稳定排序并分页；Name/Class/Tag 都是大小写不敏感子串过滤，Server 与 Client 世界永不混合。`totalCount`/`truncated` 说明这一页是否是全部；翻页时保持同一 `worldContextId` 和过滤条件即可复现。
+- 不满意内存修改时，可直接调用 `ue_asset_property(action="undo")` 或 `discard`（也可在 Unreal Editor 内按 `Ctrl+Z`）。
+- 一次需要改多个 Blueprint 变量 / 组件 / Pin / 通用属性时，优先使用 `ue_live_write(action="plan_batch")` + `apply_batch`，失败会自动整批回滚。
 
-`ue_pie(action="inspect_actor")` 的 `actor_path` / `actor_guid` / `actor_name` / `actor_label` **只能选一个**。从 World 列表选择确切的 Server/Client `pieInstanceId`，不要猜测；必要时传 `world_path`。返回 Actor 类、Transform、NetRole 及有界组件信息，不提供运行时 Pin 或完整 GAS 状态。
+---
 
-需要运行时属性时用只读 `ue_pie(action="scalars")`：指定精确 PIE instance、Actor 身份、可选一个组件及 1–8 个标量属性名。已解析属性包含反射声明类来源；C++ 继承属性已通过原生验收，Blueprint 自声明属性和 PIE Client 标量值尚未等量覆盖。遇到 `pie-not-running`、`pie-instance-stale`、`pie-actor-ambiguous` 时重新枚举实例，不使用过期数据。
+## 二、工作流 2：DataTable 数值与增删改行
 
-## 运行时属性与对象导航（PIE）
+使用 `ue_datatable` 统一覆盖全部 5 种行/单元格操作，再走 `ue_live_write` / `ue_asset_property` 应用与 `ue_save_asset` 保存：
 
-```text
-ue_pie(action="worlds")                            # 先拿到精确 pieInstanceId
-ue_pie(
-    action="list_properties",
-    pie_instance_id=<整数>, actor_path="<Actor 路径>",
-    name_contains=""                               # 可选，过滤属性名
-)
-ue_pie(
-    action="read_properties",
-    pie_instance_id=<整数>, actor_path="<Actor 路径>",
-    property_names=["Health", "Inventory", "OwnerState"],
-    offset=0, limit=50                             # 容器元素分页
-)
-# 上一步返回的 objectRef.path 可以直接作为下一跳目标
-ue_pie(
-    action="read_properties",
-    pie_instance_id=<整数>, object_path="<objectRef.path>",
-    property_names=["bIsActive"]
-)
-```
+| 需求 | `ue_datatable` `action` | 关键参数 |
+|---|---|---|
+| 修改单个单元格 | `set_cell` | `asset_path`、`row_name`、`column_name`、`value` |
+| 一次修改同行多个字段 | `set_row_fields` | `asset_path`、`row_name`、`fields` |
+| 新增一行 | `add_row` | `asset_path`、`row_name`、`fields` |
+| 删除一行 | `remove_row` | `asset_path`、`row_name` |
+| 重命名行 | `rename_row` | `asset_path`、`row_name`、`new_row_name` |
 
-`ue_pie(action="list_properties")` 只列属性名与 kind，不读值；`ue_pie(action="read_properties")` 才按名取值。两者都不以 `BlueprintVisible` / `Edit` 作为门槛，读不了的类型返回 `unsupported-type` 与原因且不返回值——**不要**把 unsupported 当成 0 或空。
+> `LiveAssetOverlay` 支持对在编辑器里未保存的 `DataTable` 直接读取实时行数据，修改后可立即用 `ue_get_asset` 或 `ue_inspect_asset_live` 复查。
 
-容器用 `offset`/`limit` 分页，返回 `totalCount` / `hasMore`；对象引用只返回 `objectRef`（path/class/world），**不会**自动展开被引用对象。想继续看就显式再调一次，把 `objectRef.path` 当成 `object_path`。跨世界的引用会标记 `worldKey` 不一致并拒绝，不要绕过。
+---
 
-## Niagara 模块栈
+## 三、工作流 3：DataAsset（含 `/Game/..._C`）与材质实例调参
 
-```text
-ue_get_niagara_module_stack(system_path="/Game/Dev/NS_DevStack.NS_DevStack", include_inputs=True)
-ue_set_niagara_module_input(
-    system_path="/Game/Dev/NS_DevStack.NS_DevStack",
-    emitter_name="Emitter A", module_name="Spawn Rate", input_name="SpawnRate",
-    value=25.0, expected_value_mode="Local"
-)
-```
+- **材质实例**：使用 `ue_set_property(action="material_parameter")`（指定 `parameter_type`: `scalar` / `vector` / `texture` / `staticSwitch`）-> `ue_asset_property(action="apply")` -> `ue_save_asset`。
+- **DataAsset 与自定义蓝图数据资产（`/Game/..._C`）**：
+  - 标量/基础属性：`ue_asset_property(action="set")`
+  - 资产/类/软引用：`ue_asset_property(action="set_reference")`（受 `allowedReferenceRoots` / `allowedReferenceClasses` 约束，支持 `/Game/..._C`）
+  - Struct / Array / Set / Map：`ue_asset_property(action="set_structured")`
+- **Niagara 模块输入**：使用 `ue_inspect_asset_live` / `ue_get_niagara_module_stack` 检查模块栈，再通过 `ue_set_niagara_module_input`（R1 事务保护）调节输入并显式 `ue_save_asset`。
 
-`ue_get_niagara_module_stack` 按真实执行阶段返回模块，顺序即引擎顺序，不要自行排序；每个 Input 的 `source` 决定能不能改——只有 `Local` 可以直接写。`ue_set_niagara_module_input` 一次修改一个事务（可 Undo/Redo），`saved=false` 表示还需要显式 Save；来源是 Linked/Dynamic 时会拒绝并给出 `linkedTarget`，共享 Module Script 资产永远只读。
+---
 
-## Blueprint 和配置修改
+## 四、工作流 4：C++ 源码、影响面与记忆锚点联动
 
-**稳定写入**：先确认 workflow 门禁（`--enable-write-tools` + `--enable-subprocess-workflow` + 项目 `SubprocessWorkflow=True` + Write Policy），再走 Plan → Dry Run → 用户明确确认 → Apply → 显式 Save → 独立 Verify。DataTable、DataAsset、Material Instance 的受支持字段以实际 Schema 为准；P4 Submit 仍需人工完成。
+1. **构建代码知识**：日常修改 C++ 后运行 `scripts\RunCodeKnowledge.cmd -ProjectPath "<PROJECT_ROOT>\ProjectName.uproject"`（纯源码刷新可加 `-CodeOnly`）。
+2. **改前影响面评估**：调用 `ue_analyze_change_impact`，沿着 `inherits` / `include` / `implements` 反向引用图找出受牵连的 Blueprint 子类与校验资产列表。
+3. **跨 Session 经验绑定代码修订**：写入重要架构约束时，可通过 `Source/...` 路径绑定源码 Revision 锚点；以后源码变化可追踪过期记录。
 
-**实验原子 Blueprint patch**：默认关闭，**不受稳定 Write Policy 白名单约束**。仅隔离测试工程可设置 MCP `--enable-experimental-graphpatch-edit` 与工程 `[UEAgentKit] ExperimentalGraphPatchEdit=True`，并回传 Preview 返回的精确确认值。七种操作是 `createNode` / `connect` / `disconnect` / `setPinDefault` / `createVariable` / `rewirePin` / `removeNode`；一次 Apply 一个事务，失败回滚，Save 独立。只接受干净 Package、非 PIE、精确图身份；不提供任意 Graph CRUD、自动编译或 Save All。
+---
 
-**Action Registry 节点创建**：先 `ue_search_node_actions` 拿 `actionId`，再在 `createNode` 中使用；可创建 `K2Node_CallFunction`（引擎 / 项目 / 蓝图自建函数）与 `K2Node_DynamicCast`。需要 `--enable-experimental-node-spawn` 与工程 `ExperimentalNodeSpawn=True`。CustomEvent、事件绑定、Timeline、MathExpression 以及 `Select` / `PromotableOperator` 本身不能这样创建。
+## 五、工作流 5：PIE 只读运行态排错
 
-**用户与 Agent 同时编辑**：位置批量移动 / edit session 允许 Dirty Package，按节点期望坐标检测冲突；结构 patch 仍要求干净 Package。rollback 只还原 Agent 最后写入且用户未改的节点。
+在 Editor 中手动启动 PIE 后，Agent 可调用 `ue_pie` 做只读排查（绝不控制 PIE 启停或写入游戏状态）：
 
-更多：[Agent Quickstart](AGENT_QUICKSTART.md) · [Blueprint 实验用法](BLUEPRINT_AGENT_E2E_USAGE.md)。
+| 排查阶段 | `ue_pie` `action` | 重点观察 |
+|---|---|---|
+| 检查状态与端侧拓扑 | `state` / `worlds` | Server / Client WorldContext 区分 |
+| 定位目标 Actor | `list_actors` / `inspect_actor` | Transform、NetRole、所属组件列表 |
+| 读取关键变量与所属类 | `scalars` / `list_properties` / `read_properties` | 支持常见标量（含 `declaringClassPath` 反射来源） |
+
+若出现蓝图运行异常，可配合 `ue_get_output_log` 抓取运行时日志并记录为 `runtimeEvidence` / `knownIssue` 记忆。
+
+---
+
+## 六、工作流 6：Perforce（P4）多人协作分工
+
+启用 `--enable-source-control` 时，Agent 与人类遵循清晰的职责分界：
+
+- **Agent 可协助**：
+  - `ue_source_control_status` / `ue_source_control_changelists` / `ue_source_control_resolve_status`（R0 只读状态查询）
+  - `ue_source_control_prepare_write` / `ue_source_control_prepare_changelist`（R3 检查并准备 Pending Changelist / Checkout）
+  - `ue_source_control_resolve_text`（R3 受限纯文本冲突解决）
+- **永远由人亲自执行**：
+  - `p4 submit`、`p4 revert`、`p4 delete`
+  - `.uasset` / `.umap` 二进制资产冲突的最终裁决

@@ -1,100 +1,116 @@
-# 项目级配置
+# 项目级配置、WritePolicy 与 INI 门禁
 
-UE Agent Kit 支持按 Unreal 项目绑定固定的 Project Profile 和 Write Policy。Profile 决定该项目默认使用哪份 Policy；Write Policy 决定允许写哪些项目、目录、资产类型、Operation 和字段。
+> **TL;DR（三句话看懂）**
+> 1. **两种 Policy 模式**：`policyMode: "directory"`（按 `/Game/...` 目录边界授权，适合日常开发；支持 `--mode dev --allow-root` 零配置内存合成）与 `policyMode: "strict"`（逐字段 / 逐类白名单，**CI 模式强制要求**）。
+> 2. **零参数 Policy 自动解析**：省略 `--policy` 时，服务器按 `<ProjectDir>/Config/UEAgentKit/manifest.json` -> 工具仓 `config/projects/manifest.json` 顺序解析默认或 `--policy-profile` 指定策略。
+> 3. **双门禁保护**：子进程独立校验、实验性 Blueprint 图修改与自动布局均要求 **MCP 启动参数 + 目标工程 `[UEAgentKit]` INI 双重开启**。
 
-## 推荐原则
+[快速上手](AGENT_QUICKSTART.md) · [引用安全策略](REFERENCE_POLICY.md) · [Patch Schema 规范](../spec/PATCH_SCHEMA.md)
 
-- 每个真实项目使用独立的 `.uproject` 路径、SQLite Index、Memory Database 和 Work Root。
-- 默认 profile 保持只读。
-- 写入 profile 必须显式选择，并从隔离测试目录开始。
-- 不要直接把示例 Policy 用于商业项目。
+---
 
-## 示例 Profile
+## 一、`policyMode`: `directory` vs `strict`
 
-仓库自带 `config/projects/` 只用于演示格式：
+| 对比项 | `policyMode: "directory"` | `policyMode: "strict"` |
+|---|---|---|
+| **典型用途** | 本地日常开发、`--mode dev` | CI 自动化校验、生产受控写入 |
+| **目录范围限制** | 强制限制在 `allowedAssetRoots`（必须为 `/Game/...`） | 强制限制在 `allowedAssetRoots` |
+| **类与字段白名单** | `allowedAssetClasses` 可为空（放开授权目录内可写类），且不强制逐字段列举 | **强制校验** `allowedAssetClasses`、`allowedAssetProperties` / `allowedMaterialParameters` / `allowedDataTableFields` |
+| **`--mode ci` 允许度** | **拒绝**（`--mode ci` 显式报错禁止 `directory` 模式） | 允许 |
+| **Blueprint DataAsset** | 支持 `/Game/Path/Asset.Asset_C` 类路径 | 支持 `/Script/...` 与 `/Game/..._C` 显式列举 |
+
+### 示例 A：`directory` Policy（可直接用于项目自管 JSON，也可由 `--mode dev --allow-root /Game` 自动合成）
+
+```json
+{
+  "schemaVersion": "1.0",
+  "policyMode": "directory",
+  "validationEnabled": true,
+  "commitEnabled": true,
+  "allowedProjectNames": ["MyGame"],
+  "allowedAssetRoots": ["/Game/Gameplay", "/Game/UI"],
+  "allowedReferenceRoots": ["/Game"],
+  "allowedOperations": [
+    "setVariableDefault",
+    "setComponentProperty",
+    "setPinDefault",
+    "setBlueprintDescription",
+    "setAssetProperty",
+    "setAssetReferenceProperty",
+    "setAssetStructuredProperty",
+    "setMaterialInstanceScalarParameter",
+    "setMaterialInstanceVectorParameter",
+    "setMaterialInstanceTextureParameter",
+    "setMaterialInstanceStaticSwitchParameter",
+    "setDataTableCell",
+    "setDataTableRowFields",
+    "addDataTableRow",
+    "removeDataTableRow",
+    "renameDataTableRow"
+  ],
+  "allowedAssetClasses": [],
+  "allowedAssetProperties": [],
+  "allowedMaterialParameters": [],
+  "allowedDataTableFields": [],
+  "requireRevision": true,
+  "rejectDirtyPackages": true,
+  "maxAssetsPerPatch": 16,
+  "maxOperationsPerAsset": 16,
+  "maxValueBytes": 65536
+}
+```
+
+> 注意：即使 `commitEnabled: false` 或 `policyMode: "directory"`，`allowedOperations` 也必须是非空唯一数组且每项都属于已注册 Operation。需要更严格的 `strict` 示例可参考 [`config/write-policy.example.json`](../config/write-policy.example.json)。
+
+---
+
+## 二、零参数 Policy 自动解析（`manifest.json`）
+
+当未使用 `--mode dev` 合成内存策略、且未显式传 `--policy` 时，只要开启 `--enable-write-tools` 并传入 `--project`，服务端会按以下顺序查找并加载策略：
+
+1. `<ProjectRoot>/Config/UEAgentKit/manifest.json`（推荐放在项目仓库内由团队维护）
+2. `<TOOL_ROOT>/config/projects/manifest.json`（工具仓内置回退映射）
+
+`manifest.json` 示例（详见 [`config/projects/manifest.json`](../config/projects/manifest.json)）：
 
 ```json
 {
   "schemaVersion": "1.0",
   "projects": {
-    "ExampleProject": {
-      "default": "example-read.json",
+    "MyGame": {
+      "default": "dev-directory.json",
       "profiles": {
-        "read": "example-read.json",
-        "test-write": "example-write.json",
-        "animation-write": "example-animation-write.json"
+        "read": "ci-readonly.json",
+        "ci-strict": "ci-strict.json"
       }
     }
   }
 }
 ```
 
-真实项目应把 `ExampleProject`、资产目录和授权项替换成自己的值。
+使用时仅传 `--policy-profile ci-strict` 即可切换对应文件；显式传入 `--policy` 时永远覆盖自动解析。
 
-## 只读 Policy
+---
 
-```json
-{
-  "schemaVersion": "1.0",
-  "validationEnabled": true,
-  "commitEnabled": false,
-  "allowedProjectNames": ["ExampleProject"],
-  "allowedAssetRoots": ["/Game/UEAgentKitExamples"],
-  "allowedOperations": [],
-  "allowedAssetClasses": [],
-  "requireRevision": true,
-  "rejectDirtyPackages": true
-}
+## 三、Unreal 工程侧 `[UEAgentKit]` INI 双门禁开关
+
+以下高风险或重资源能力在运行期遵循 **双门禁**（目标工程 `Config/DefaultEngine.ini` + MCP 命令行参数同时启用才生效）：
+
+| 能力 | 工程 INI（`[UEAgentKit]`） | MCP Server 启动开关 | 说明 |
+|---|---|---|---|
+| **独立验证/刷新索引子进程** | `SubprocessWorkflow=True` | `--enable-subprocess-workflow` | 仅当需要 `verification_mode="immediate"` 或 `ue_patch(action="refresh_index")` 拉起 `UnrealEditor-Cmd.exe` 时开启；日常 `resident` Save 不需要 |
+| **实验性蓝图图原子修改** | `ExperimentalGraphPatchEdit=True` | `--enable-experimental-graphpatch-edit` | 解锁 `createNode`、`connect`、`disconnect`、`rewirePin`、`removeNode` 等实验工具 |
+| **Action Registry 节点生成** | `ExperimentalNodeSpawn=True` | `--enable-experimental-node-spawn` | 允许 `createNode` 按 `actionId` 创建任意 Action 节点（依赖 GraphPatchEdit） |
+| **实验性蓝图自动布局落盘** | `ExperimentalGraphLayoutApply=True` | `--enable-experimental-graph-layout-apply` | 允许将 `LayoutPlan` 坐标写回活跃蓝图编辑器并保存 |
+
+`Config/DefaultEngine.ini` 配置示例（仅在需要开启的测试或开发工程中配置）：
+
+```ini
+[UEAgentKit]
+SubprocessWorkflow=False
+ExperimentalGraphPatchEdit=False
+ExperimentalNodeSpawn=False
+ExperimentalGraphLayoutApply=False
 ```
 
-`commitEnabled=false` 会关闭持久化写入。
-
-## 最小写入 Policy
-
-第一次接入真实项目时，建议只开放一个测试目录和少量 Operation，例如：
-
-```json
-{
-  "schemaVersion": "1.0",
-  "validationEnabled": true,
-  "commitEnabled": true,
-  "allowedProjectNames": ["ExampleProject"],
-  "allowedAssetRoots": ["/Game/UEAgentKitTests"],
-  "allowedOperations": ["setDataTableCell", "setDataTableRowFields"],
-  "allowedAssetClasses": ["/Script/Engine.DataTable"],
-  "requireRevision": true,
-  "rejectDirtyPackages": true
-}
-```
-
-确认 Plan、Dry Run、Save、Verify 和 rollback 流程稳定后，再逐步扩大允许范围。
-
-## Source Control
-
-Write Policy 和 P4 是两层独立约束：
-
-```text
-Write Policy
-→ UE Agent Kit 是否允许修改这个资产/字段
-
-P4 状态
-→ 当前 workspace/client/opened/lock/have/head 是否适合协作修改
-```
-
-UE Agent Kit 不提供 Agent 侧 P4 Submit、Revert、P4-managed Delete 或通用 P4 命令透传；最终提交仍由人完成。
-
-## 推荐接入顺序
-
-```text
-Clone
-→ Build Plugin
-→ 接入真实项目
-→ 只读导出与索引
-→ 启动只读 MCP
-→ 检查 P4 mapping（如使用 P4）
-→ 创建项目专属只读/测试写 Profile
-→ 隔离资产 Plan / Dry Run
-→ 再逐步开放真实配置目录
-```
-
-项目专属 Policy、本地数据库和 `.venv` 都应该在新项目环境重新建立，不要直接复制旧测试环境。
+> 可运行 `ue-agent doctor --project "<PROJECT_ROOT>\ProjectName.uproject"` 一键检查工程 INI 开关与实际策略是否一致。

@@ -1,63 +1,33 @@
-# 第三方参考与独立实现规则
+# 跨资产引用与路径安全策略（WritePolicy）
 
-## 基本原则
+> **TL;DR（三句话看懂）**
+> 1. **只写 `/Game/` 授权目录**：所有 Policy 强制拒绝 `/Engine`、插件只读内容与 `/Game/` 之外路径。
+> 2. **支持 Blueprint DataAsset 类（`/Game/..._C`）**：无论资产类型还是引用类型校验，均支持原生类（`/Script/...`）与蓝图生成类（`/Game/Package.Asset_C`）。
+> 3. **双模式协同**：日常 `--mode dev` 使用 `policyMode: "directory"` 免去逐字段登记；`strict` 模式与引用写入继续受 `allowedReferenceRoots` / `allowedReferenceClasses` 严格把关。
 
-UE Agent Kit 优先参考 Epic 官方文档、公开头文件、UE API 行为和本项目测试结果。第三方仓库主要用于功能发现、架构比较、风险识别和 API 使用方式参考，不作为直接复制来源。
+[项目级配置](PROJECT_LEVEL_CONFIG.md) · [Patch Schema 规范](../spec/PATCH_SCHEMA.md) · [安全边界示例](../config/write-policy.example.json)
 
-## 允许
+---
 
-- 研究公开项目提供了哪些功能。
-- 对比其工作流、安全边界和模块划分。
-- 记录使用到的公开 UE API。
-- 根据本项目需求和官方 API 独立重新实现。
-- 编写独立测试验证相同行为目标。
+## 一、核心安全校验规则
 
-## 默认禁止
+| 校验项 | 含义与合法格式 | 说明 |
+|---|---|---|
+| **`allowedAssetRoots`** | 非空唯一字符串数组，每项必须以 `/Game` 开头 | 决定允许修改哪些目录下的资产；禁止 `/Engine` 或插件目录 |
+| **`allowedAssetClasses`** | 原生类 `/Script/Module.Class` 或蓝图类 `/Game/Pkg.Asset_C` | `strict` 模式必填；`directory` 模式可留空数组 `[]` |
+| **`allowedReferenceRoots`** | 合法 `/Game/...` 目录前缀数组 | 执行 `setAssetReferenceProperty` 或含引用的结构化写入时，目标引用路径必须落入此白名单前缀下（可空数组禁止跨引用） |
+| **`allowedReferenceClasses`** | `/Script/Module.Class` 或 `/Game/Pkg.Asset_C` | 可选限制目标被引用对象的类；空或未设置时按类路径合法性与引擎规则检查 |
+| **`allowedAssetProperties`** | `<ClassPath>#<Property.Path>` | `strict` 模式下针对 `setAssetProperty` / `setAssetReferenceProperty` / `setAssetStructuredProperty` 的逐属性白名单 |
+| **`allowedDataTableFields`** | `/Script/Engine.DataTable#<StructPath>#<Column>` | `strict` 模式下限制可改的 DataTable 行结构字段 |
 
-- 直接复制第三方源码、注释、文档段落、测试数据、提示词或资源。
-- 仅替换变量名后保留原有控制流和结构。
-- 将许可证不明确的源码作为生成式 AI 的实现输入。
-- 未经记录把第三方代码混入普通提交。
-- 复制 Unreal Engine 源码或私有项目内容进入公开仓库。
+---
 
-## 参考项目记录
+## 二、引用写入为什么需要独立白名单？
 
-每个重要参考项目应记录：
+资产间的硬引用/软引用（Object、Class、SoftObject、SoftClass）容易把测试/未审核资源链入主流程或触发意外 Cook 依赖：
 
-```text
-Repository:
-Reviewed Revision:
-Observed License:
-Reference Purpose:
-Imported Source Code: No/Yes
-Vendored Files: No/Yes
-Independent Implementation Notes:
-```
-
-仅作为研究参考、但未随项目分发代码的第三方项目不属于发布依赖。真正随发行包分发的依赖必须记录在 `THIRD_PARTY_NOTICES.md`、`licenses/` 和 SBOM 中。
-
-## 引入代码的例外流程
-
-确实需要引入第三方代码时，必须单独审查并记录：
-
-- 精确仓库和 Commit。
-- 精确文件或函数。
-- 许可证与版权声明。
-- 修改内容。
-- UE 版本适配。
-- 测试结果。
-- 许可证正文和 Notice 的放置位置。
-
-许可证缺失、禁止商业使用、禁止再分发或条款不明确的内容不得引入。
-
-## AI 使用边界
-
-不得把以下内容提交给未经授权的外部 AI 服务：
-
-- Unreal Engine 私有源代码。
-- 公司或客户私有项目代码。
-- 未公开 Blueprint 导出结果。
-- 第三方无明确许可证源码。
-- 访问令牌、密钥和本机私有配置。
-
-优先提供官方 API 名称、编译错误、独立需求描述和脱敏最小复现。
+1. 通过 `ue_asset_property(action="set_reference", ...)` 写入任何引用时，Live Bridge 与 Python Policy 会同时核对：
+   - 被修改资产本身在 `allowedAssetRoots` 内；
+   - 被引用的目标路径（若非置空 `None`）落入 `allowedReferenceRoots`（绝不引用 `/Engine` 临时对象或未授权目录）；
+   - 目标对象可由编辑器安全解析且类路径符合 `allowedReferenceClasses`（若配置）。
+2. 在 `--mode dev` 默认合成的目录策略中，`allowedReferenceRoots` 默认沿用授权的 `--allow-root`（默认为 `["/Game"]`），方便日常联调；在 `--mode ci` 下必须配置严格的 `strict` Policy JSON，显式收窄引用目录与目标类。

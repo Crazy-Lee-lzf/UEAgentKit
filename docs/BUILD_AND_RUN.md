@@ -1,495 +1,161 @@
-# 构建与运行
+# 构建、导出与运行手册
 
-本文面向从 GitHub 获取 UE Agent Kit 并接入 Unreal Engine 5.6 项目的用户。
+> **TL;DR（三句话看懂）**
+> 1. **双模块编译**：`BuildPluginDirect.cmd` 会为目标 UE 5.6 工程编译出 `UEAgentKitEditor`（生产运行）与 `UEAgentKitEditorTests`（自动化测试）两枚 DLL；C++ 源码同时保持 UE 5.7 向前兼容（未在 5.7 实测）。
+> 2. **三件套命令**：`setup_python.cmd -WithMcp` 装 Python 环境、`ue-agent.py doctor` 做 7 项只读体检、`RunMcp.cmd -Mode dev` 或 `ue-agent-mcp.py --mode ...` 启动服务。
+> 3. **离线只读分离**：离线 Commandlet 仅保留只读导出（`AssetCatalogExport` / `BlueprintContextExport` / `ReflectionExport`）；旧的离线写盘脚本 `RunPatch.*` / `RunRollback.*` 已全部移除。
 
-当前版本：**0.9.0**。
+[快速上手](AGENT_QUICKSTART.md) · [MCP 工具目录](TOOL_CATALOG.md) · [项目级配置](PROJECT_LEVEL_CONFIG.md)
 
-## 1. 环境要求
+---
 
-```text
-Windows 10 / 11
-Unreal Engine 5.6
-Visual Studio 2022 C++ Toolchain
-PowerShell 5.1+
-Python 3.11–3.14（0.8.0 已发布版为 3.11–3.12）
-P4 CLI（仅启用 Source Control 时需要）
-```
+## 一、环境与版本要求
 
-UE Agent Kit 是 Editor-only 插件，不用于打包后的游戏运行时。
+| 组件 | 当前要求 / 基线 | 说明 |
+|---|---|---|
+| **操作系统** | Windows x64 | 脚本与插件均在 Win64 下验证 |
+| **Unreal Engine** | **UE 5.6（已验证基线）** | 源码保持 **UE 5.7 向前兼容**，尚未在 5.7 实测验收 |
+| **Python** | **3.11 – 3.14** | 需支持 SQLite FTS5；使用 `scripts\setup_python.cmd -WithMcp` 初始化 `.venv` |
+| **构建工具链** | Visual Studio 2022 + MSVC | 仅编译插件 C++ 时需要；纯查询索引可脱离 VS |
 
-## 2. Clone 与 Python 环境
+---
 
-```bash
-git clone git@github.com:Crazy-Lee-lzf/UEAgentKit.git
-cd UEAgentKit
-```
+## 二、安装、构建与体检（日常必跑）
 
-创建 Python 环境并安装 MCP 依赖：
+### 1. 初始化 Python 环境
 
-```bat
+```powershell
 scripts\setup_python.cmd -WithMcp
 ```
 
-项目虚拟环境位于：
+### 2. 编译插件（双模块）
 
-```text
-<TOOL_ROOT>\.venv
+Direct Build 仅编译 `UEAgentKit` 插件自身的两个 Editor 模块，不触发全量引擎重编：
+
+```powershell
+scripts\BuildPluginDirect.cmd `
+  -ProjectPath "<PROJECT_ROOT>\ProjectName.uproject" `
+  -EngineRoot "<UE_5.6>"
 ```
 
-不要从其它机器或旧工作目录复制 `.venv`。
+预期产物位于插件输出目录下：
+- `UnrealEditor-UEAgentKitEditor.dll`（运行期 Live Bridge、只读查询、资产/蓝图/DataTable/材质/Niagara 编辑与导出 Commandlet）
+- `UnrealEditor-UEAgentKitEditorTests.dll`（纯 C++ Automation Tests，与生产逻辑解耦）
 
-## 3. 构建 UE5.6 Plugin
+若需打包独立可分发插件副本或挂载到工程 `Plugins/UEAgentKit`：
+- 安装到工程或引擎：`scripts\InstallProjectPlugin.cmd` / `scripts\InstallEnginePlugin.cmd`
+- 在 `.uproject` 启停插件：`scripts\EnableProjectPlugin.cmd` / `scripts\DisableProjectPlugin.cmd`
 
-该入口使用 UAT 编译和打包，不再依赖目录链接。
+### 3. 一键环境自检（`ue-agent doctor`）
 
-```bat
-scripts\BuildPluginDirect.cmd -EngineRoot "<UE_5.6>"
+```powershell
+.venv\Scripts\python.exe scripts\ue-agent.py doctor `
+  --project "<PROJECT_ROOT>\ProjectName.uproject" `
+  --engine-root "<UE_5.6>"
 ```
 
-默认输出：
+`doctor` 为**纯只读诊断**，依次核对以下 7 项并给出 `suggestedAction`：
+1. `python_sqlite`（Python 版本与 SQLite FTS5 可用性）
+2. `index_database`（资产/代码 SQLite 索引库存在性与 Schema v2 状态）
+3. `memory_database`（Project Memory v8 库状态与工程绑定）
+4. `project_and_plugin`（`.uproject` 启用状态与双模块 DLL 完整性）
+5. `live_editor_bridge`（`localhost` Bridge 握手端口与运行中 Editor 状态）
+6. `default_engine_ini`（`[UEAgentKit]` 下各开关是否一致）
+7. `policy`（自动解析到的 `WritePolicy` 或 `--policy` 文件校验）
 
-```text
-<TOOL_ROOT>\Build\Compiled\UEAgentKit
+---
+
+## 三、构建只读索引与导出资产（按需）
+
+如果只做 `--pure-live` 或轻量 `--mode dev`（不需要历史记忆、全局引用搜索与影响面分析），可跳过本节。若启用 Project Memory、跨资产影响面分析或 `strict` CI 模式，请构建 `.data\ue_agent_kit.sqlite3`：
+
+```powershell
+# 1. 只读导出项目资产目录（AssetCatalogExport）
+scripts\RunAssetCatalog.cmd `
+  -ProjectPath "<PROJECT_ROOT>\ProjectName.uproject" `
+  -EngineRoot "<UE_5.6>" `
+  -Root /Game
+
+# 2. 导入到不可变 SQLite Schema v2 索引库
+.venv\Scripts\python.exe scripts\ue-agent.py index build Output\AssetCatalog `
+  --project-key ProjectName `
+  --database .data\ue_agent_kit.sqlite3
+
+# 3. 索引 C++ Source/ 与 Unreal 反射导出（ReflectionExport）
+scripts\RunCodeKnowledge.cmd `
+  -ProjectPath "<PROJECT_ROOT>\ProjectName.uproject" `
+  -EngineRoot "<UE_5.6>"
+
+# 可选：若只要深入导出某目录蓝图图结构与引脚详情
+scripts\RunExport.cmd `
+  -ProjectPath "<PROJECT_ROOT>\ProjectName.uproject" `
+  -EngineRoot "<UE_5.6>" `
+  -Root /Game/Blueprints `
+  -Profile logic
 ```
 
-成功后至少应存在：
+校验导出完整性：
 
-```text
-Build\Compiled\UEAgentKit\UEAgentKit.uplugin
-Build\Compiled\UEAgentKit\Binaries\Win64\UnrealEditor-UEAgentKitEditor.dll
+```powershell
+.venv\Scripts\python.exe scripts\ValidateExport.py --output Output\AssetCatalog
+.venv\Scripts\python.exe scripts\ue-agent.py index stats --database .data\ue_agent_kit.sqlite3
 ```
 
-## 4. 安装到项目
+---
 
-### 使用源码 Plugin
+## 四、启动 MCP Server
 
-适合首次接入和调试。此模式是**一次性复制**，不会与源码目录自动同步；源码更新后需先移除之前由脚本安装的副本，再重新安装。
+### 方式 1：使用 `--mode` 预设（推荐）
 
-```bat
-scripts\InstallProjectPlugin.cmd ^
-  -Mode Source ^
-  -ProjectPath "<PROJECT_ROOT>\ProjectName.uproject"
+| 模式 | 命令行等价组合 | 典型场景 |
+|---|---|---|
+| `--mode read` | 开启 Memory + `tool_profile=read` | 离线分析代码、资产引用与项目知识库 |
+| `--mode live` | 开启 Memory + Live Bridge + `tool_profile=live` | 连上打开的 Editor 读状态、查 PIE 与 Live Overlay |
+| `--mode dev` | 开启 Live Bridge + Write + Commit + 内存合成 `directory` Policy + `tool_profile=live-write` | 日常本地开发闭环，支持 `--allow-root /Game/SubDir` 收窄目录 |
+| `--mode ci` | 根据显式开关选工具集，且若传 `--policy` 则要求 `policyMode == "strict"` | 受控自动化 / 严格白名单验证 |
+
+```powershell
+# 推荐：PowerShell / CMD 包装脚本（需先跑过 setup_python.cmd -WithMcp）
+scripts\RunMcp.cmd -Mode dev -ProjectPath "<PROJECT_ROOT>\ProjectName.uproject" -AllowRoot /Game
+
+# 或直接用 venv python（支持全部完整开关，包括 --enable-source-control / 实验性开关）
+.venv\Scripts\python.exe scripts\ue-agent-mcp.py `
+  --mode dev `
+  --project "<PROJECT_ROOT>\ProjectName.uproject" `
+  --allow-root /Game `
+  --database .data\ue_agent_kit.sqlite3 `
+  --enable-project-memory
 ```
 
-### 使用编译后的 Package
-
-```bat
-scripts\InstallProjectPlugin.cmd ^
-  -Mode Package ^
-  -ProjectPath "<PROJECT_ROOT>\ProjectName.uproject"
-```
-
-安装脚本现在**复制插件文件**，不再创建目录链接。目标目录已存在时会拒绝覆盖；移除操作仅删除带有管理标记的安装副本，旧版链接不会被自动清理。
-
-构建直接使用 Visual Studio 已安装的 MSVC 工具链，不创建编译器目录映射，也不清理 VS 安装目录。
-
-## 5. 导出资产
-
-### 普通资产
-
-```bat
-scripts\RunAssetCatalog.cmd ^
-  -ProjectPath "<PROJECT_ROOT>\ProjectName.uproject" ^
-  -Root "/Game" ^
-  -Output "Output\AssetCatalog"
-```
-
-导出单个资产：
-
-```bat
-scripts\RunAssetCatalog.cmd ^
-  -ProjectPath "<PROJECT_ROOT>\ProjectName.uproject" ^
-  -Asset "/Game/Environment/SM_Wall" ^
-  -Output "Output\SingleAsset"
-```
-
-### Blueprint 语义
-
-```bat
-scripts\RunExport.cmd ^
-  -ProjectPath "<PROJECT_ROOT>\ProjectName.uproject" ^
-  -Root "/Game" ^
-  -Profile full ^
-  -Format both ^
-  -Output "Output\Blueprints"
-```
-
-单个 Blueprint：
-
-```bat
-scripts\RunExport.cmd ^
-  -ProjectPath "<PROJECT_ROOT>\ProjectName.uproject" ^
-  -Asset "/Game/Characters/BP_Player" ^
-  -Profile logic ^
-  -Format both
-```
-
-### 分块导出与只看注册表
-
-整棵树一次性导出在真实项目里代价很高：夜间增量会把几千个 Blueprint 重复导出多遍，全量目录又会把 8 万个资产全部加载并算一遍内容哈希。两个参数分别解决这两件事。
-
-按块导出 Blueprint（命令件先按 Object Path 排序再切片，所以相邻块不会重叠也不会漏）：
-
-```bat
-scripts\RunExport.cmd -ProjectPath "<PROJECT>.uproject" -Root "/Game" -Offset 0 -Limit 600 -Output "Output\Chunk0"
-scripts\RunExport.cmd -ProjectPath "<PROJECT>.uproject" -Root "/Game" -Offset 600 -Limit 600 -Output "Output\Chunk1"
-```
-
-- `-Offset` / `-Limit` 默认都是 0，表示不限制；不带这两个参数时输出与以前逐字节一致。切片后为空沿用既有的 `No Blueprint assets found.` 退出码 2。
-- 资产文件被移走或删除、AssetRegistry 还留着旧条目时，导出器不再把它当资产失败：先按 `manifest.json` 的 `staleRegistryAssets` 单独列出，再继续导出其余资产，`assetCount` / `successCount` 只描述真正尝试过的资产。这样一个块不会因为两条陈旧条目整晚中止；若整块都是陈旧条目，退出码仍是 2 并说明原因。
-- 只导出资产目录、不加载资产：`scripts\RunAssetCatalog.cmd -Root "/Game" -RegistryOnly -Output "Output\AssetCatalog"`。此时 `revision.strategy` 变成 `package-stat-v1`（只有文件大小与 mtime，没有内容哈希），`assetReaderStatus` 是 `not-handled`，`assetDetails` 为空；`assetRegistry` 段与 `dependencies` 与默认导出完全一致。
-
-> 注意：registry-only 输出不带 revision，**不能覆盖已有详细行**。索引侧已按此规则处理（入站 revision 为空且库中行有 revision 时跳过，理由为 `keep-revisioned-row-over-registry-only`）；如果要让某批资产改用详细数据，用详细导出而不是再加 `--force`。另外全量目录导出不要带 `-IncludeBlueprints`，否则蓝图行会先被目录覆盖、再被分块导出覆盖一次。
-
-**查看当前索引更新时间：** 两个导出脚本现在都会在结束时输出索引数据库路径、项目标识、最近索引构建时间（last_indexed_at_utc）和最近资产记录更新时间（MAX(assets.indexed_at_utc)）。如果 MCP 使用了自定义数据库，导出时必须传入相同的 -Database：
-
-    scripts\RunExport.cmd -ProjectPath "<PROJECT>.uproject" -Asset "/Game/BP_Player" -Database "<INDEX>.sqlite3"
-    scripts\RunAssetCatalog.cmd -ProjectPath "<PROJECT>.uproject" -Root "/Game" -Database "<INDEX>.sqlite3"
-
-未指定时默认读取 <TOOL_ROOT>\.data\ue_agent_kit.sqlite3，与 RunMcp.cmd 默认值一致。数据库不存在或不可读会明确显示不可用，且不会创建数据库。**导出文件不会自动刷新 SQLite 索引**，后续仍需执行 scripts\ue-agent.cmd index build <EXPORT_DIRECTORY>；时间戳本身不能证明单个 Blueprint 节点已经同步。使用固定快照的 MCP 还需按既有快照生命周期重新加载新一代索引。
-
-## 6. 建立 SQLite 索引
-
-```bat
-scripts\ue-agent.cmd index build Output\AssetCatalog
-scripts\ue-agent.cmd index build Output\Blueprints
-scripts\ue-agent.cmd index stats
-```
-
-索引构建默认是严格模式：逐个读取 Canonical、重新计算 SHA-256，并校验 revision/schema/exporter/profile。`--batch-size N`（默认 100）只改变 SQLite 提交批次，不减少逐资产校验；每个资产仍有独立 savepoint，失败资产会回滚，不会留下半条资产或 World V2 行。
-
-当 exporter manifest 的资产条目带有 `canonicalSha256`（也接受 `canonical_sha256`）时，Python 索引器可将其作为候选快速过滤：只有 manifest、schema/exporter 身份和 DB 中 canonical SHA 都一致才跳过 Canonical 读取/哈希。旧 manifest 没有该字段时自动走严格全量校验。真实 `AssetCatalogExport` 0.8.0 现在只为成功且已完整写盘的 Canonical 文件写入该字段，值是该文件原始 bytes 的 SHA-256；ReaderFailed、写盘失败或哈希失败不会写可信 hash。外部变更集是更显式的快速路径，必须提供 manifest 指纹和 exportRoot：
-
-```json
-{
-  "schemaVersion": "1.0",
-  "manifestSha256": "<manifest.json 的 sha256，可带 sha256: 前缀>",
-  "exportRoot": "<本次导出的绝对路径>",
-  "changedAssetPaths": ["/Game/Characters/BP_Player.BP_Player"],
-  "source": "CI changed-file list"
-}
-```
-
-```bat
-scripts\ue-agent.cmd index build Output\AssetCatalog --changed-path-file changed.json
-```
-
-该文件是显式信任输入：未列出的非 World 资产会被视为未变化；World 资产仍会读取 Canonical 并事务性校验/修复 World V2。指纹不匹配时构建直接失败，不会静默降级。若不能保证变更集完整，不要传该参数，使用默认严格模式（或 `--no-manifest-digest` 明确关闭 manifest 摘要快速路径）。
-
-`index build` 完成后会记录 manifest SHA-256、export UTC、数据库路径和构建模式。`ue_get_project_status` 返回 `indexSnapshotState`（`fresh|stale|unknown`）、`exportSnapshotState`、`indexSnapshotReasons`、`lastExportUtc` 和 `databasePath`。冷 SQLite 只能证明“索引与记录的导出快照一致”，看不到 Editor 当前 PackageRevision，因此默认 `indexSnapshotState=unknown` 并带 `editor-state-not-compared`；只有结合 live/Revision freshness 才会报告 `fresh`。manifest 被重建、数据库被复制到另一路径或构建不完整时会报告 `stale`，不会伪造 `fresh`。
-
-查询示例：
-
-```bat
-scripts\ue-agent.cmd search assets Door
-scripts\ue-agent.cmd search assets --class StaticMesh
-scripts\ue-agent.cmd search symbols MaxWalkSpeed
-scripts\ue-agent.cmd references --target-asset /Game/Characters/BP_Player.BP_Player
-```
-
-### 写命令结束后的库收尾
-
-`index build` / `index code` / `index reflection` 结束时会自动把库收敛回单文件状态：checkpoint WAL、`journal_mode=delete`、删掉残留的 `-wal` / `-shm` / `-journal`，并把结果写进命令 JSON 的 `quiesce` 段（`journalMode`、`checkpointed`、`sidecarsRemoved`）。
-
-因为读端（MCP 的 `ue_get_*`）拒绝任何还带 sidecar 的库，写命令不做这一步的话，下一次读会直接报 `index-not-quiescent`。收尾失败不会改变索引命令自己的退出码，但会在 `quiesce.error` 里给出原因（`database-not-found` / `quiesce-failed` / `sidecar-removal-failed`），按它处理即可。
-
-## 7. 验证导出
-
-```bat
-python scripts\ValidateAssetCatalog.py ^
-  --output Output\AssetCatalog ^
-  --expect-exporter 0.8.0
-```
-
-### 作为 Revision Export 使用
-
-Patch 类写入需要一个 Revision Export，用来在 Commit 前证明"改之前磁盘上是什么"。没有单独的制作步骤：**`RunExport.cmd` / `RunAssetCatalog.cmd` 的 `-Output` 目录就是**，只要它包含：
-
-```text
-<EXPORT>\manifest.json      projectName 必须与 .uproject 文件名一致
-<EXPORT>\canonical\...      每个资产的 Canonical JSON
-<EXPORT>\bpctx\...          Blueprint 语义（-Format bpctx/both 时）
-```
-
-启动时还会核对 SQLite 索引的 projectKey 与这个 `projectName` 相同，不一致直接拒绝启动。用法：
-
-```bat
-scripts\RunAssetCatalog.cmd -ProjectPath "<PROJECT>.uproject" -Root "/Game" -Output "Output\AssetCatalog"
-.venv\Scripts\python.exe scripts\ue-agent-mcp.py ^
-  --enable-write-tools ^
-  --enable-subprocess-workflow ^
-  --tool-profile full ^
-  --project "<PROJECT>.uproject" --engine-root "<UE_5.6>" --policy "<POLICY_JSON>" ^
-  --revision-export "Output\AssetCatalog"
-```
-
-Blueprint patch 的 Revision Export 用 `ValidateExport.py` 检查，普通资产用 `ValidateAssetCatalog.py`；两者都只读，不改导出内容。只开 `--enable-live-editor` 而不给 `--revision-export` 也能启动，但 patch 类写入会在调用时以 `revision-export-required` 拒绝——这是 live-only 写与 patch 写的分界，不是配置错误。
-
-## 8. 启动 MCP
-
-### 只读与 Pure Live
-
-检查固定 SQLite 数据库：
-
-```bat
-scripts\RunMcp.cmd ^
-  -Database "<TOOL_ROOT>\.data\ue_agent_kit.sqlite3" ^
-  -Check
-```
-
-启动本地 stdio MCP：
-
-```bat
-scripts\RunMcp.cmd -Database "<TOOL_ROOT>\.data\ue_agent_kit.sqlite3"
-```
-
-启用 Project Memory：
-
-```bat
-scripts\RunMcp.cmd ^
-  -Database "<TOOL_ROOT>\.data\ue_agent_kit.sqlite3" ^
-  -EnableProjectMemory ^
-  -MemoryDatabase "<TOOL_ROOT>\.data\ue_agent_kit_memory.sqlite3"
-```
-
-在 Live Editor 上做只读查询（无索引、无 SQLite）：
-
-```bat
-scripts\RunMcp.cmd ^
-  -EnableLiveEditor ^
-  -PureLive ^
-  -ProjectPath "<PROJECT_ROOT>\ProjectName.uproject"
-```
-
-### 写入 / 实验 / P4
-
-`RunMcp.cmd` 只封装只读与 Pure Live。写入、实验和 P4 需要直接启动 Python 模块；固定项目、Policy 和数据库仍然在启动时确定。注意：`RunMcp.cmd -EnableWriteTools` 不会传 `--enable-subprocess-workflow`，因此启动后仍然没有 `workflow` 组；写入请使用下面的直启命令。
-
-稳定写入（示例为没有索引 / Revision Export 的 live-only 启动）：
-
-```bat
-.venv\Scripts\python.exe scripts\ue-agent-mcp.py ^
-  --enable-write-tools ^
-  --enable-live-editor ^
-  --enable-subprocess-workflow ^
-  --tool-profile full ^
-  --project "<PROJECT_ROOT>\ProjectName.uproject" ^
-  --engine-root "<UE_5.6>" ^
-  --policy "<POLICY_JSON>" ^
-  --database "<TOOL_ROOT>\.data\ue_agent_kit.sqlite3"
-```
-
-`--tool-profile` 不能省：默认档位是 `core`（只有 query 组），没有它启动出来就没有写入工具。
-
-项目 `Config/DefaultEngine.ini` 同时需要：
-
-```ini
-[UEAgentKit]
-SubprocessWorkflow=True
-```
-
-`--enable-subprocess-workflow` 与 ini 缺一不可；否则 `workflow` 组不会注册。若机器上有 Revision Export，追加 `--revision-export "<REVISION_EXPORT>"`；patch 类写入在缺少它时会以 `revision-export-required` 拒绝。`--policy` 始终必填。
-
-实验 Blueprint 结构写入：
-
-```bat
-.venv\Scripts\python.exe scripts\ue-agent-mcp.py ^
-  --enable-live-editor ^
-  --enable-experimental-graphpatch-edit ^
-  --enable-experimental-node-spawn ^
-  --tool-profile live-write ^
-  --project "<PROJECT_ROOT>\ProjectName.uproject" ^
-  --database "<TOOL_ROOT>\.data\ue_agent_kit.sqlite3"
-```
-
-项目 ini 同时需要 `ExperimentalGraphPatchEdit=True`；使用 Action Registry 创建节点时再加 `ExperimentalNodeSpawn=True`。这两个开关只对隔离测试工程使用。
-
-P4 / Source Control：
-
-```bat
-.venv\Scripts\python.exe scripts\ue-agent-mcp.py ^
-  --enable-source-control ^
-  --tool-profile full ^
-  --project "<PROJECT_ROOT>\ProjectName.uproject" ^
-  --database "<TOOL_ROOT>\.data\ue_agent_kit.sqlite3"
-```
-
-实际可用 Tool 以 `ue_get_capabilities` 返回值为准。不同启动模式会启用不同的 Offline / Live / Workflow / Memory / Source Control Tool 集合。
-
-档位只覆盖常见组合；需要其它组合时用 `--tool-groups` 点名分组，它覆盖 `--tool-profile`。
-例如只做写入流程、不要 Editor 只读面：
-
-```bat
-.venv\Scripts\python.exe scripts\ue-agent-mcp.py ^
-  --enable-write-tools ^
-  --enable-subprocess-workflow ^
-  --tool-groups query,workflow ^
-  ...其余参数同上...
-```
-
-完整 MCP 契约见 [`../spec/MCP_SERVER.md`](../spec/MCP_SERVER.md)。
-
-## 9. 固定真实项目
-
-Live Editor、Writer 和 Source Control 模式都应在服务器启动时固定目标项目，不让单个 Tool 调用任意替换 Project / Database / Policy / Work Root。
-
-建议首次真实项目接入顺序：
-
-```text
-Read-only audit
-→ 导出资产 / Blueprint
-→ 建立 SQLite 索引
-→ 启动只读 MCP
-→ 检查 P4 mapping（如使用 P4）
-→ 创建项目专属 Write Policy
-→ 选择测试资产
-→ Plan / Dry Run
-→ 显式 Apply / Save / Verify
-```
-
-项目级配置说明见 [`PROJECT_LEVEL_CONFIG.md`](PROJECT_LEVEL_CONFIG.md)。
-
-## 10. Write Policy
-
-仓库提供：
-
-```text
-config\write-policy.example.json
-```
-
-真实项目应创建自己的 Policy，至少限制：
-
-- `allowedProjectNames`
-- `allowedAssetRoots`
-- `allowedOperations`
-- `allowedAssetClasses`
-- 对应属性 / Material 参数 / DataTable 字段 / Reference 白名单
-
-第一次接入不要直接允许整个 `/Game` 写入。
-
-## 11. Patch / Dry Run / Commit
-
-只读预校验：
-
-```bat
-scripts\ue-agent.cmd patch validate ^
-  --patch <PATCH_JSON> ^
-  --policy <POLICY_JSON> ^
-  --export <REVISION_EXPORT> ^
-  --report <VALIDATION_REPORT>
-```
-
-Dry Run：
-
-```bat
-scripts\RunPatch.cmd ^
-  -ProjectPath "<PROJECT_ROOT>\ProjectName.uproject" ^
-  -Patch "<PATCH_JSON>" ^
-  -Policy "<POLICY_JSON>" ^
-  -RevisionExport "<REVISION_EXPORT>" ^
-  -Mode DryRun
-```
-
-Commit 需要命令行显式选择并且 Policy 中允许 Commit：
-
-```bat
-scripts\RunPatch.cmd ^
-  -ProjectPath "<PROJECT_ROOT>\ProjectName.uproject" ^
-  -Patch "<PATCH_JSON>" ^
-  -Policy "<POLICY_JSON>" ^
-  -RevisionExport "<REVISION_EXPORT>" ^
-  -Mode Commit ^
-  -BackupDir "Backups\Patches"
-```
-
-成功 Commit 会生成外部备份与 Backup Manifest。完整格式见 [`../spec/BACKUP_AND_ROLLBACK.md`](../spec/BACKUP_AND_ROLLBACK.md)。
-
-**编辑器开着也能跑。** 每次落盘都会新起一个 `UnrealEditor-Cmd`，而它会重新加载工程的全部模块；如果工程里有插件占用固定端口（例如 UELLMToolkit 固定监听 `127.0.0.1:3000`），子进程就会 `HttpListener unable to bind` 然后 exit 1——补丁其实是成功的，但调用方只看到通用失败。四个命令件脚本（`RunPatch` / `RunAssetCatalog` / `RunExport` / `RunReflectionExport`）现在默认给子进程一个自己挑的空闲回环端口：
-
-```bat
-:: 默认 auto：自动挑一个空闲端口，编辑器可以继续保持打开
-scripts\RunPatch.cmd ... -Mode DryRun
-:: 需要固定端口（例如防火墙/日志对齐）
-scripts\RunPatch.cmd ... -McpPort 34567
-:: 明确不传（依赖工程自身默认行为）
-scripts\RunPatch.cmd ... -McpPort off
-```
-
-端口只是透传给命令件；工程没有该插件时它被 UE 当作无关参数忽略，行为与以前一致。
-
-## 12. Rollback
-
-默认先 Dry Run：
-
-```bat
-scripts\RunRollback.cmd ^
-  -ProjectPath "<PROJECT_ROOT>\ProjectName.uproject" ^
-  -Manifest "<BACKUP_MANIFEST>" ^
-  -Policy "<POLICY_JSON>" ^
-  -BackupRoot "<BACKUP_ROOT>" ^
-  -Mode DryRun
-```
-
-确认后使用 `-Mode Commit`。Rollback 会重新校验当前 Revision、Backup hash 和项目状态，并在恢复后执行独立验证。
-
-## 13. P4 / Source Control
-
-Source Control 默认关闭。启用后可读取 mapping/opened/lock/have/head，并在严格范围内进行 checkout、safe sync、pending changelist、reopen 和普通文本 resolve。
-
-产品边界：
-
-```text
-P4 Submit          人工执行
-P4 Revert          人工执行
-P4-managed Delete  人工执行
-.uasset/.umap      不自动做内容 Resolve
-```
-
-## 14. Release Validation
-
-从源码构建或贡献代码时可运行：
-
-```bat
-python scripts\ValidateRelease.py --require-release-docs
-```
-
-该检查覆盖版本一致性、Schema、示例 Patch 和 Ruff。GitHub Actions 对 0.9.0 开发线在 Python 3.11–3.14 上运行同类验证；已发布 0.8.0 验证为 3.11–3.12。`--require-release-docs` 还会检查当前版本的 Release Notes 与文档索引链接。
-
-正式 Windows Release 打包：
-
-```bat
-scripts\BuildRelease.cmd -EngineRoot "<UE_5.6>"
-```
-
-输出包含 UE5.6 Win64 Plugin ZIP、Python wheel、`SHA256SUMS.txt` 和 `release-manifest.json`。
-
-## 15. 可安全重建的本地目录
-
-以下目录不是 GitHub 源码的一部分，可以按需重新生成：
-
-```text
-.venv\
-Build\Compiled\
-Build\DirectHost\
-Output\
-.data\
-Backups\
-```
-
-其中 `.data` 和 `Backups` 可能包含你自己的项目索引、Memory 和恢复证据，删除前应确认不再需要。
-
-## 16. 文档指针目录
-
-设计文档不进 SQLite 索引（它们不属于资产、符号或反射数据）。要找"某个参数写在哪份文档里"，用 `docs` 子命令：它只返回**指针**（绝对路径、标题、少量命中标题），正文永远不进响应，需要内容就自己打开那个文件。
-
-```bat
-scripts\ue-agent.cmd docs build
-scripts\ue-agent.cmd docs search 蓝图导出分块
-scripts\ue-agent.cmd docs search 伤害 --asset /Game/Characters/BP_Player.BP_Player --limit 3
-```
-
-- 扫描范围默认是工具自身 `docs\`，加上各级祖先目录的 `Doc\`（递归）与散落文档目录（非递归）。`--root <dir>` 可重复指定，完全替换自动发现。
-- 支持 `.md` `.txt` `.xlsx` `.xlsm` `.docx` `.pptx`；表格取 sheet 名与表头字符串，Word/PPT 取段落。`.pdf` `.ppt` `.doc` `.xmind` 读不了，只计数并在 `unsupportedKindCounts` 里如实报告。
-- 缓存默认写到 `.data\doc_catalog.json`（`--cache` 覆盖）。缓存只是优化：删掉只是重新解析一遍，内容损坏会退化为全量扫描而不是报错；只有 `size` 与 `mtime` 都相同的文件才复用已解析结果。
-- `UEAK_DOC_ROOTS`（`;` 分隔的绝对路径）替换自动发现；`UEAK_DOC_CATALOG_DISABLE=1` 关闭该功能。
-- MCP 的 `ue_get_task_context` 会把命中结果作为可选的 `docPointers` 段返回，同样只有指针；未配置目录时该段不出现。
+> 使用 `--check` 可在不动进程的情况下校验参数并输出当前模式配置 JSON。
+> 若需启用 Perforce 辅助工具或实验性蓝图图修改，请直接通过 `ue-agent-mcp.py` 传入 `--enable-source-control`、`--enable-experimental-graphpatch-edit` 或 `--enable-experimental-graph-layout-apply`（后两者还须在工程 `[UEAgentKit]` INI 中开启）。
+
+---
+
+## 五、`ue-agent` CLI 常用命令速查
+
+| 命令 | 作用 |
+|---|---|
+| `ue-agent doctor --project <uproject>` | 7 项只读环境自检 |
+| `ue-agent index build <export> --database <db>` | 导入只读导出生成 SQLite 索引（加 `--rebuild` 升级老库） |
+| `ue-agent index code <project_root> --database <db>` | 仅刷新 `Source/` C++ 符号索引 |
+| `ue-agent index reflection <reflection_dir> --database <db>` | 导入 `ReflectionExport` 结果 |
+| `ue-agent search assets <query>` / `search symbols <query>` | CLI 查询资产与符号 |
+| `ue-agent asset <asset_path>` / `references` | CLI 查看资产明细与静态引用边 |
+| `ue-agent memory status\|search\|get\|list\|confirm\|resolve\|validate\|export` | 查询、确认、修订校验与审计导出 Project Memory |
+| `ue-agent memory alias set\|list\|delete` | 管理项目业务别名（例如 `盔甲 -> Genmech`） |
+| `ue-agent memory maintain [--index-database <db>] [--archive-task-days 30] [--dry-run]` | 归档陈旧任务记录、按需校对修订并输出记忆健康指标 |
+| `ue-agent knowledge-view [--database <db>] [--memory-database <mdb>]` | 启动本地只读 Knowledge Web UI（仅监听 `127.0.0.1`） |
+| `ue-agent source-control status <paths...>` | 只读查看 Perforce 状态（最多 16 条精确路径） |
+
+---
+
+## 六、常见故障排查
+
+| 现象 | 原因与处理 |
+|---|---|
+| **`Live Editor Bridge unavailable`** | 先用目标工程启动 UE 5.6 Editor 并确认 `UEAgentKit` 插件已启用；运行 `ue-agent doctor` 检查握手端口与工程路径是否一致。 |
+| **`--mode dev` 加 `--enable-project-memory` 启动报缺索引** | `--mode dev` 本身不需要索引，但开启 Project Memory 需要固定索引中的 `projectKey`；请先导出并运行 `ue-agent index build`。 |
+| **`ue_patch` 返回 `revision-export-required`** | `--mode dev` 未传 `--revision-export` 时，Bridge 原生写工具可用，`ue_patch` 会拒绝；日常改值优先用 `ue_set_property` / `ue_asset_property` / `ue_datatable`。 |
+| **需要独立子进程验证（`verification_mode="immediate"`）报受阻** | 检查服务端是否传了 `--enable-subprocess-workflow` 且目标工程 `Config/DefaultEngine.ini` 包含 `[UEAgentKit]` `SubprocessWorkflow=True`；日常开发保持默认 `resident` 即可。 |
+| **出现编码 / CRLF 格式报错** | 本仓库所有受跟踪文本文件采用 UTF-8 无 BOM + CRLF，提交前检查 `git diff --check`。 |

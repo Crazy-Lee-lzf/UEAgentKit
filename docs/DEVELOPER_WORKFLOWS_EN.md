@@ -1,81 +1,85 @@
-# UE Agent Kit: Developer Workflows
+# Developer Daily Workflows
 
-[中文](DEVELOPER_WORKFLOWS.md)
+> **TL;DR**
+> 1. **Standard mutation loop**: inspect context (`ue_get_task_context` / `ue_get_asset`) -> Plan (`ue_set_property` / `ue_datatable` / `ue_asset_property`) -> live atomic Apply -> compile/validate -> explicit `ue_save_asset`.
+> 2. **Coordinated multi-asset edits**: group receipts under `ue_change_set` with `save_checkpoint` / `verify_checkpoint`, backed by per-call Undo and full-batch rollback.
+> 3. **C++, PIE & Perforce boundaries**: static index links C++ symbols to Blueprint consumers, PIE stays strictly read-only diagnostics, and P4 submit/revert/binary resolve stay human-owned.
 
-**Call `ue_get_capabilities` first.** The current version is 0.9.0. The live and experimental tools below require registration on the deployed server.
+[中文工作流](DEVELOPER_WORKFLOWS.md) · [MCP Tool Catalog](TOOL_CATALOG.md) · [Agent Quickstart](AGENT_QUICKSTART_EN.md)
 
-## Find Blueprint and C++ code
+---
 
-1. Locate assets or symbols with `ue_search`; inspect them with `ue_get_asset` and `ue_find_references`.
-2. For C++ symbols, use `ue_search(scope="symbols", profile="code")` and optionally `kind="function"`; use returned stable Symbol IDs to find static call sites.
-3. To read the current Blueprint graph, use `ue_get_blueprint_graph_context(asset_path=...)` when you have the exact asset path, or `ue_get_focused_blueprint_graph_context()` when a graph is focused. Never guess a node when the graph identity is unknown.
-
-An offline index is a saved snapshot; Live Editor describes in-memory state. C++ `calls` are **static call-site evidence**, not proof of runtime dispatch. See [C++ queries](CODE_KNOWLEDGE.md).
-
-## Read-only PIE Server/Client inspection
-
-The MCP server must be pinned to the project with Live Editor enabled and PIE running. Both indexed Live and **indexless pure-Live** startup are supported; actual availability depends on `ue_get_capabilities`.
+## 1. Blueprint Variable / Component / Pin Default Edits
 
 ```text
-ue_pie(action="state")
-ue_pie(action="worlds", max_contexts=16)
-ue_pie(
-    action="list_actors",
-    world_context_id="<contextId from the World list>",   # or pie_instance_id=<integer>
-    offset=0, limit=50,
-    name_contains="", class_contains="", tag_contains=""
-)
-ue_pie(
-    action="inspect_actor",
-    pie_instance_id=<integer from the World list>,
-    actor_path="<exact Actor path in that PIE World>"
-)
+  ue_get_asset / ue_inspect_asset_live      (read state + LiveOverlay + memoryHints)
+       │
+  ue_set_property(action="blueprint_default" | "component_property" | "pin_default")
+       │                                    (produces policy-checked plan + confirmation)
+  ue_asset_property(action="apply", plan_id=..., confirmation=...)
+       │                                    (atomic FScopedTransaction, never auto-saved)
+  ue_compile_blueprint + ue_validate_asset  (compile + asset validation)
+       │
+  ue_save_asset(asset_path=..., mode="Preview" -> "Commit")
+                                            (backup point + resident verify + Overlay/Memory refresh)
 ```
 
-`ue_pie(action="list_actors")` lists Actor summaries (path/name/class/transform/NetRole/owner/tags) inside exactly one PIE World, ordered by object path and paginated; the name/class/tag filters are case-insensitive substrings and Server and Client worlds are never merged. `totalCount`/`truncated` say whether the page is the whole set; keep the same `worldContextId` and filters to reproduce the next page.
+- Undo or discard any un-saved live transaction via `ue_asset_property(action="undo" | "discard")` (or `Ctrl+Z` inside Unreal Editor).
+- When editing several properties across Blueprints, prefer `ue_live_write(action="plan_batch")` + `apply_batch` for single-batch rollback guarantees.
 
-Pass **only one** of `actor_path`, `actor_guid`, `actor_name`, and `actor_label`. Choose the exact Server/Client `pieInstanceId` returned by the World list; do not guess. `world_path` can further constrain identity. The result includes Actor class, Transform, NetRole and bounded Component information, not runtime pin values or complete GAS state.
+---
 
-For runtime values, use read-only `ue_pie(action="scalars")`: specify an exact PIE instance and Actor identity, optionally one Component, and 1–8 scalar property names. Resolved properties can identify their reflected declaring class. Inherited C++ ownership has native acceptance; Blueprint-declared provenance and PIE client scalar values are not equally covered. Report `pie-not-running`, `pie-instance-stale`, and `pie-actor-ambiguous` accurately and re-enumerate after restarts.
+## 2. DataTable Row & Cell Mutations
 
-## Runtime properties and object navigation (PIE)
+Use `ue_datatable` for all five DataTable operations, then apply via `ue_asset_property` / `ue_live_write` and save with `ue_save_asset`:
 
-```text
-ue_pie(action="worlds")                           # get the exact pieInstanceId first
-ue_pie(action="list_properties", pie_instance_id=<int>, actor_path="<actor path>", name_contains="")
-ue_pie(
-    action="read_properties",
-    pie_instance_id=<int>, actor_path="<actor path>",
-    property_names=["Health", "Inventory", "OwnerState"], offset=0, limit=50
-)
-# the objectRef.path returned above can be the next hop target
-ue_pie(action="read_properties", pie_instance_id=<int>, object_path="<objectRef.path>", property_names=["bIsActive"])
-```
+| Task | `ue_datatable` `action` | Key Parameters |
+|---|---|---|
+| Edit one cell | `set_cell` | `asset_path`, `row_name`, `column_name`, `value` |
+| Edit multiple columns in one row | `set_row_fields` | `asset_path`, `row_name`, `fields` |
+| Add a row | `add_row` | `asset_path`, `row_name`, `fields` |
+| Remove a row | `remove_row` | `asset_path`, `row_name` |
+| Rename a row | `rename_row` | `asset_path`, `row_name`, `new_row_name` |
 
-`ue_pie(action="list_properties")` only lists names and kinds; `ue_pie(action="read_properties")` reads values. `BlueprintVisible` / `Edit` is not a read gate, and unsupported types return `unsupported-type` with a reason instead of a value - never treat that as zero or empty.
+> `LiveAssetOverlay` serves live unsaved `DataTable` edits immediately through `ue_get_asset` and `ue_inspect_asset_live`.
 
-Containers page with `offset` / `limit` and report `totalCount` / `hasMore`. Object references return `objectRef` (path/class/world) and are never expanded automatically; use `objectRef.path` as `object_path` for the next hop. A reference whose `worldKey` differs is refused.
+---
 
-## Niagara module stacks
+## 3. DataAssets (`/Game/..._C`), Material Instances & Niagara
 
-```text
-ue_get_niagara_module_stack(system_path="/Game/Dev/NS_DevStack.NS_DevStack", include_inputs=True)
-ue_set_niagara_module_input(
-    system_path="/Game/Dev/NS_DevStack.NS_DevStack", emitter_name="Emitter A",
-    module_name="Spawn Rate", input_name="SpawnRate", value=25.0, expected_value_mode="Local"
-)
-```
+- **Material Instance parameters**: `ue_set_property(action="material_parameter")` (`scalar` / `vector` / `texture` / `staticSwitch`) -> `ue_asset_property(action="apply")` -> `ue_save_asset`.
+- **DataAssets & Blueprint DataAsset subclasses (`/Game/..._C`)**:
+  - Scalars: `ue_asset_property(action="set")`
+  - Object/Class/Soft references: `ue_asset_property(action="set_reference")` (checked against `allowedReferenceRoots` / `allowedReferenceClasses`, including `/Game/..._C`)
+  - Struct / Array / Set / Map: `ue_asset_property(action="set_structured")`
+- **Niagara modules**: inspect via `ue_get_niagara_module_stack`, modify inputs with `ue_set_niagara_module_input` (R1 transaction), and explicitly save via `ue_save_asset`.
 
-Modules come back in engine order by execution stage - do not sort them. The `source` of an Input decides whether it can be written: only `Local` is editable. `ue_set_niagara_module_input` is one transaction per edit (Undo/Redo works), `saved=false` means an explicit Save is still required, Linked/Dynamic sources are refused with their `linkedTarget`, and the shared Module Script asset is always read-only.
+---
 
-## Blueprint and configuration changes
+## 4. C++ Code Knowledge & Impact Analysis
 
-**Stable writes**: confirm the workflow gates (`--enable-write-tools` + `--enable-subprocess-workflow` + project `SubprocessWorkflow=True` + Write Policy), then Plan → Dry Run → explicit user approval → Apply → explicit Save → independent Verify. Check supported DataTable, DataAsset and Material Instance fields against the runtime Schema. P4 Submit remains a human action.
+1. Refresh code symbols after C++ edits: `scripts\RunCodeKnowledge.cmd -ProjectPath "<PROJECT_ROOT>\ProjectName.uproject"` (pass `-CodeOnly` for source-only refresh).
+2. Before altering base C++ headers or Blueprint interfaces, call `ue_analyze_change_impact` to traverse reverse references (`inherits`, `include`, `implements`) and gather recommended validation targets.
+3. Anchor durable architectural decisions to `Source/...` paths in Project Memory so source changes highlight outdated records.
 
-**Experimental atomic Blueprint patch**: off by default and **outside the stable Write Policy allowlist**. Only isolated test projects may enable MCP `--enable-experimental-graphpatch-edit` and project `[UEAgentKit] ExperimentalGraphPatchEdit=True`, using the exact confirmations returned by Preview. The seven operations are `createNode` / `connect` / `disconnect` / `setPinDefault` / `createVariable` / `rewirePin` / `removeNode`; one Apply is one transaction with rollback on failure, and Save is separate. It requires a clean package, stopped PIE, and exact graph identity; it provides no arbitrary graph CRUD, auto-compilation, or Save All.
+---
 
-**Action Registry node creation**: call `ue_search_node_actions` for an `actionId`, then use it in `createNode`. It can create `K2Node_CallFunction` (engine, project, or Blueprint-defined functions) and `K2Node_DynamicCast`. It requires `--enable-experimental-node-spawn` and project `ExperimentalNodeSpawn=True`. CustomEvent, event binding, Timeline, MathExpression, and `Select` / `PromotableOperator` themselves cannot be created this way.
+## 5. Read-Only PIE Diagnostics
 
-**User and Agent editing the same graph**: position batches / edit sessions accept a dirty package and check per-node expected coordinates; the structural patch still requires a clean package. Rollback restores only nodes the Agent wrote last and the user has not changed.
+While PIE runs in Unreal Editor, `ue_pie` exposes read-only runtime telemetry (never starting/stopping PIE or mutating runtime state):
 
-See [Agent Quick Start](AGENT_QUICKSTART_EN.md) and [Blueprint experimental usage](BLUEPRINT_AGENT_E2E_USAGE_EN.md).
+| Step | `ue_pie` `action` | Purpose |
+|---|---|---|
+| World topology | `state` / `worlds` | Distinguish Server and Client PIE world contexts |
+| Actor discovery | `list_actors` / `inspect_actor` | Transform, NetRole, and owned component tree |
+| Scalar telemetry | `scalars` / `list_properties` / `read_properties` | Read bounded scalar fields with reflected declaring class provenance |
+
+Pair with `ue_get_output_log` to capture errors and log persistent findings via `ue_memory_write`.
+
+---
+
+## 6. Perforce (P4) Collaboration Boundaries
+
+With `--enable-source-control`, responsibilities stay strictly split:
+- **Agent-assisted**: read-only `ue_source_control_status` / `changelists` / `resolve_status` (R0); `ue_source_control_prepare_write` / `prepare_changelist` / bounded text `resolve_text` (R3).
+- **Human-only forever**: `p4 submit`, `p4 revert`, `p4 delete`, and binary `.uasset`/`.umap` conflict resolution.
