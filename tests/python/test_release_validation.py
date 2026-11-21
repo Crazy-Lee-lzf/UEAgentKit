@@ -96,7 +96,7 @@ class ReleaseValidationTests(unittest.TestCase):
             item["Name"] for item in descriptor.get("Plugins", [])
             if item.get("Enabled") is True
         }
-        self.assertTrue({"IKRig", "Niagara", "DataValidation"}.issubset(enabled))
+        self.assertTrue({"Niagara", "DataValidation"}.issubset(enabled))
 
     def test_release_builder_requires_clean_tree_and_emits_hashed_artifacts(self) -> None:
         script = (ROOT / "scripts" / "BuildRelease.ps1").read_text(encoding="utf-8")

@@ -10,17 +10,14 @@
   ],
   "allowedReferenceRoots": [],
   "allowedOperations": [
-    "setAnimationScaleFix"
+    "setVariableDefault"
   ],
   "allowedAssetClasses": [
-    "/Script/Engine.AnimSequence"
+    "/Script/Engine.Blueprint"
   ],
   "allowedAssetProperties": [],
   "allowedMaterialParameters": [],
   "allowedDataTableFields": [],
-  "retargetCapabilities": [
-    "retarget.inspect"
-  ],
   "requireRevision": true,
   "rejectDirtyPackages": true,
   "maxAssetsPerPatch": 1,

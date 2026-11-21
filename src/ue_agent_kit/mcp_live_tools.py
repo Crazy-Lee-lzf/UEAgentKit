@@ -603,29 +603,16 @@ def register_live_read_tools(
             return response
 
     # Pure-live mode exposes only the bounded read set above: graph-layout
-    # preview and the retarget readers are deliberately not registered.
+    # preview is deliberately not registered.
     if pure_live:
         return
 
+    _ = (index_service, audit_report_root, tool_annotations_type)
     from .mcp_graph_layout_preview import register_graph_layout_preview_tool
 
     register_graph_layout_preview_tool(
         server=server,
         live_editor_service=live_editor_service,
         read_annotations=read_annotations,
-        error_response=error_response,
-    )
-
-    # Retarget read-only tools keep the live-read group order matching the
-    # Tool Registry while living in their own module.
-    from .mcp_retarget_tools import register_retarget_tools
-
-    register_retarget_tools(
-        server=server,
-        live_editor_service=live_editor_service,
-        index_service=index_service,
-        report_root=audit_report_root,
-        read_annotations=read_annotations,
-        tool_annotations_type=tool_annotations_type,
         error_response=error_response,
     )

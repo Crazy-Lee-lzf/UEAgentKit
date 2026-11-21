@@ -7,7 +7,6 @@ from pathlib import Path
 from typing import Any
 
 from . import patches as _patches_compat
-from .retarget_workflow import RetargetWorkflowMixin
 from .workflow_common import (
     ApplyRecord,
     AuthorizedSaveRollbackDryRunRecord,
@@ -159,7 +158,6 @@ class PatchWorkflowService(
     WorkflowVerifyMixin,
     WorkflowBatchMixin,
     WorkflowCommonBase,
-    RetargetWorkflowMixin,
 ):
     """High-level, fixed-path MCP workflow compatibility facade."""
 

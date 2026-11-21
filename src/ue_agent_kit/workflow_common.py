@@ -388,15 +388,6 @@ def _live_write_exported_value(canonical: dict[str, Any], record: LiveApplyRecor
     if record.operation in {"setVariableDefault", "setComponentProperty", "setPinDefault"}:
         return _live_write_blueprint_exported_value(canonical, record)
     target = record.target or {}
-    if record.operation == "setAnimationScaleFix":
-        return details.get("scaleFixState")
-    if record.operation == "setAdditiveBasePoseFix":
-        return {
-            "refSequencePath": details.get("basePoseSequencePath"),
-            "refFrameIndex": details.get("basePoseFrameIndex"),
-            "additiveAnimType": details.get("additiveType"),
-            "additiveBasePoseType": details.get("basePoseType"),
-        }
     spec = LIVE_WRITE_OPERATION_REGISTRY.get(record.operation)
     if spec is None:
         return None
@@ -434,41 +425,12 @@ def _live_write_exported_value(canonical: dict[str, Any], record: LiveApplyRecor
 
 
 def _live_write_expected_exported_value(record: LiveApplyRecord) -> Any:
-    if record.operation != "setAnimationScaleFix" or not isinstance(record.after_value, dict):
-        return record.after_value
-    persisted_fields = (
-        "rootBone",
-        "forceRootLock",
-        "enableRootMotion",
-        "useNormalizedRootMotionScale",
-        "rootMotionRootLock",
-        "additive",
-        "rootTrackExists",
-        "rootTrackKeyCount",
-        "rootTrackFirstScale",
-        "rootTrackMiddleScale",
-        "rootTrackLastScale",
-    )
-    return {
-        field: record.after_value[field]
-        for field in persisted_fields
-        if field in record.after_value
-    }
+    return record.after_value
 
 
 def _live_write_runtime_verification(record: LiveApplyRecord) -> dict[str, Any] | None:
-    if record.operation != "setAnimationScaleFix" or not isinstance(record.after_value, dict):
-        return None
-    runtime_fields = (
-        "referenceLocalScale",
-        "finalEvaluationStatus",
-        "finalRootScale",
-    )
-    return {
-        field: record.after_value[field]
-        for field in runtime_fields
-        if field in record.after_value
-    }
+    _ = record
+    return None
 
 
 def _live_write_exported_matches(expected: Any, exported: Any) -> bool:

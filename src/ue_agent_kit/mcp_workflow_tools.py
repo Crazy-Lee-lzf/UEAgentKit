@@ -6,7 +6,6 @@ from typing import Any, Literal
 
 from .agent_workflow import MATERIAL_PARAMETER_OPERATIONS, PatchWorkflowService, WorkflowError
 from .mcp_consolidated_tools import (
-    register_animation_scale_fix_tool,
     register_asset_property_tool,
     register_blueprint_edit_tool,
     register_datatable_tool,
@@ -14,7 +13,6 @@ from .mcp_consolidated_tools import (
     register_patch_tool,
     register_set_property_tool,
 )
-from .animation_scale_fix_batch import AnimationScaleFixBatchService
 from .batch_recovery import BatchRecoveryService
 from .bounded_batch import BoundedBatchService
 from .checkpoint_sets import CheckpointSetService
@@ -142,7 +140,6 @@ def register_workflow_tools(
         openWorldHint=False,
     )
 
-    animation_scale_fix_batch_service = AnimationScaleFixBatchService(workflow_service)
     bounded_batch_service = BoundedBatchService(workflow_service)
     checkpoint_set_service = CheckpointSetService(workflow_service, bounded_batch_service)
     batch_recovery_service = BatchRecoveryService(workflow_service, bounded_batch_service, checkpoint_set_service)
@@ -289,293 +286,6 @@ def register_workflow_tools(
             )
         except (WorkflowError, FileNotFoundError, OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
             return error_response("ue_set_asset_property", exc, read_only=False)
-
-    # A0/P1: one tool replaces the nine animation-scale-fix tools.
-    register_animation_scale_fix_tool(
-        server=server,
-        handlers=handlers,
-        annotations=destructive_annotations,
-        error_response=error_response,
-    )
-
-    @server.tool(annotations=planning_annotations)
-    def ue_plan_animation_scale_fix(
-        asset_path: str,
-        root_bone: str,
-        expected_final_scale: float,
-        force_root_lock: bool | None = None,
-        enable_root_motion: bool | None = None,
-        use_normalized_root_motion_scale: bool | None = None,
-        root_motion_root_lock: Literal["RefPose", "AnimFirstFrame", "Zero"] | None = None,
-        root_track_scale_mode: Literal["Keep", "ReferenceLocal", "Uniform"] = "Keep",
-        uniform_scale: float | None = None,
-        final_scale_tolerance: float | None = None,
-        description: str = "",
-    ) -> dict[str, Any]:
-        """Create a Live-only plan that repairs one AnimSequence Root Scale path and verifies final evaluated scale."""
-        value: dict[str, Any] = {
-            "rootTrackScaleMode": root_track_scale_mode,
-            "expectedFinalScale": expected_final_scale,
-        }
-        optional_values = {
-            "forceRootLock": force_root_lock,
-            "enableRootMotion": enable_root_motion,
-            "useNormalizedRootMotionScale": use_normalized_root_motion_scale,
-            "rootMotionRootLock": root_motion_root_lock,
-            "uniformScale": uniform_scale,
-            "finalScaleTolerance": final_scale_tolerance,
-        }
-        value.update({key: item for key, item in optional_values.items() if item is not None})
-        try:
-            return _run_high_level_change(
-                tool_name="ue_plan_animation_scale_fix",
-                mode="Plan",
-                asset_path=asset_path,
-                operation="setAnimationScaleFix",
-                target={"rootBone": root_bone},
-                value=value,
-                description=description,
-            )
-        except (WorkflowError, FileNotFoundError, OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
-            return error_response("ue_plan_animation_scale_fix", exc, read_only=False)
-
-    @server.tool(annotations=planning_annotations)
-    def ue_plan_additive_base_pose_fix_apply(
-        asset_path: str,
-        ref_sequence_path: str,
-        ref_frame_index: int,
-        additive_anim_type: Literal["None", "LocalSpaceBase", "RotationOffsetMeshSpace"] | None = None,
-        additive_base_pose_type: Literal[
-            "None", "ReferencePose", "AnimationScaled", "AnimationFrame", "LocalAnimationFrame"
-        ] | None = None,
-        expected_combined_root_scale: float | None = None,
-        combined_scale_tolerance: float | None = None,
-        root_bone: str | None = None,
-        description: str = "",
-    ) -> dict[str, Any]:
-        """Plan a policy-authorized Additive Base Pose fix that replaces RefPoseSeq and RefFrameIndex and verifies the combined Root Scale."""
-        value: dict[str, Any] = {
-            "refSequencePath": ref_sequence_path,
-            "refFrameIndex": ref_frame_index,
-        }
-        optional_values = {
-            "additiveAnimType": additive_anim_type,
-            "additiveBasePoseType": additive_base_pose_type,
-            "expectedCombinedRootScale": expected_combined_root_scale,
-            "combinedScaleTolerance": combined_scale_tolerance,
-            "rootBone": root_bone,
-        }
-        value.update({key: item for key, item in optional_values.items() if item is not None})
-        try:
-            return _run_high_level_change(
-                tool_name="ue_plan_additive_base_pose_fix_apply",
-                mode="Plan",
-                asset_path=asset_path,
-                operation="setAdditiveBasePoseFix",
-                target={},
-                value=value,
-                description=description,
-            )
-        except (WorkflowError, FileNotFoundError, OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
-            return error_response("ue_plan_additive_base_pose_fix_apply", exc, read_only=False)
-
-    @server.tool(annotations=planning_annotations)
-    def ue_plan_animation_scale_fix_batch(
-        audit_task_id: str,
-        audit_report_id: str,
-        asset_paths: list[str],
-        expected_final_scale_overrides: dict[str, float] | None = None,
-        final_scale_tolerance: float | None = None,
-        description: str = "",
-    ) -> dict[str, Any]:
-        """Create an immutable multi-asset scale-fix Plan from one fixed WorkRoot Audit Report without touching Editor memory."""
-        try:
-            response = animation_scale_fix_batch_service.plan(
-                audit_task_id=audit_task_id,
-                audit_report_id=audit_report_id,
-                asset_paths=asset_paths,
-                expected_final_scale_overrides=expected_final_scale_overrides,
-                final_scale_tolerance=final_scale_tolerance,
-                description=description,
-            )
-            return {
-                **response,
-                "tool": "ue_plan_animation_scale_fix_batch",
-                "readOnly": False,
-                "nextStep": "Review the immutable Batch Plan, then call ue_apply_animation_scale_fix_batch_live with exact confirmation when ready.",
-            }
-        except (WorkflowError, FileNotFoundError, OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
-            return error_response("ue_plan_animation_scale_fix_batch", exc, read_only=False)
-
-    @server.tool(annotations=read_annotations)
-    def ue_get_animation_scale_fix_batch(batch_plan_id: str) -> dict[str, Any]:
-        """Return one immutable animation scale-fix Batch Plan created in the current MCP session."""
-        try:
-            response = animation_scale_fix_batch_service.get(batch_plan_id=batch_plan_id)
-            return {
-                **response,
-                "tool": "ue_get_animation_scale_fix_batch",
-                "readOnly": True,
-                "nextStep": "Inspect execution state. Start or continue bounded Live Apply, or Undo already applied items when needed.",
-            }
-        except (WorkflowError, FileNotFoundError, OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
-            return error_response("ue_get_animation_scale_fix_batch", exc, read_only=True)
-
-    @server.tool(annotations=destructive_annotations)
-    def ue_apply_animation_scale_fix_batch_live(
-        batch_plan_id: str,
-        confirmation: str = "",
-        batch_apply_receipt: str = "",
-        max_assets: int = 1,
-    ) -> dict[str, Any]:
-        """Start or continue bounded Live Apply for an immutable animation scale-fix Batch Plan."""
-        try:
-            response = animation_scale_fix_batch_service.apply_live(
-                batch_plan_id=batch_plan_id,
-                confirmation=confirmation,
-                batch_apply_receipt=batch_apply_receipt,
-                max_assets=max_assets,
-            )
-            return {
-                **response,
-                "tool": "ue_apply_animation_scale_fix_batch_live",
-                "readOnly": False,
-                "nextStep": "Use ue_get_animation_scale_fix_batch to inspect state. Continue with batchApplyReceipt or Undo applied items if needed.",
-            }
-        except (WorkflowError, FileNotFoundError, OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
-            return error_response("ue_apply_animation_scale_fix_batch_live", exc, read_only=False)
-
-    @server.tool(annotations=destructive_annotations)
-    def ue_save_animation_scale_fix_batch(
-        batch_plan_id: str,
-        confirmation: str = "",
-        batch_save_receipt: str = "",
-        max_assets: int = 1,
-    ) -> dict[str, Any]:
-        """Start or continue bounded authorized Save for changed items in an animation scale-fix Batch."""
-        try:
-            response = animation_scale_fix_batch_service.save(
-                batch_plan_id=batch_plan_id,
-                confirmation=confirmation,
-                batch_save_receipt=batch_save_receipt,
-                max_assets=max_assets,
-            )
-            return {
-                **response,
-                "tool": "ue_save_animation_scale_fix_batch",
-                "readOnly": False,
-                "nextStep": "Continue with batchSaveReceipt until state is saved, then call ue_verify_animation_scale_fix_batch.",
-            }
-        except (WorkflowError, FileNotFoundError, OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
-            return error_response("ue_save_animation_scale_fix_batch", exc, read_only=False)
-
-    @server.tool(annotations=planning_annotations)
-    def ue_verify_animation_scale_fix_batch(
-        batch_plan_id: str,
-        batch_verify_receipt: str = "",
-        max_assets: int = 1,
-    ) -> dict[str, Any]:
-        """Start or continue bounded independent persisted-value verification for a saved scale-fix Batch."""
-        try:
-            response = animation_scale_fix_batch_service.verify(
-                batch_plan_id=batch_plan_id,
-                batch_verify_receipt=batch_verify_receipt,
-                max_assets=max_assets,
-            )
-            return {
-                **response,
-                "tool": "ue_verify_animation_scale_fix_batch",
-                "readOnly": False,
-                "nextStep": "Continue with batchVerifyReceipt until state is verified; Index Refresh remains a separate explicit step.",
-            }
-        except (WorkflowError, FileNotFoundError, OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
-            return error_response("ue_verify_animation_scale_fix_batch", exc, read_only=False)
-
-    @server.tool(annotations=planning_annotations)
-    def ue_refresh_animation_scale_fix_batch_index(
-        batch_plan_id: str,
-        mode: Literal["Preview", "Apply"] = "Preview",
-        confirmation: str = "",
-        batch_index_refresh_receipt: str = "",
-        max_assets: int = 1,
-    ) -> dict[str, Any]:
-        """Prepare or atomically activate one paired snapshot generation for a verified scale-fix Batch."""
-        try:
-            response = animation_scale_fix_batch_service.refresh_index(
-                batch_plan_id=batch_plan_id,
-                mode=mode,
-                confirmation=confirmation,
-                batch_index_refresh_receipt=batch_index_refresh_receipt,
-                max_assets=max_assets,
-            )
-            return {
-                **response,
-                "tool": "ue_refresh_animation_scale_fix_batch_index",
-                "readOnly": False,
-                "nextStep": (
-                    "Continue Preview with batchIndexRefreshReceipt until state is index_refresh_ready; then Apply with confirmation "
-                    "'REFRESH BATCH <batchPlanId>'."
-                    if mode == "Preview"
-                    else "Restart the MCP server after a successful Apply so the new paired snapshot becomes the frozen session snapshot."
-                ),
-            }
-        except (WorkflowError, FileNotFoundError, OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
-            return error_response("ue_refresh_animation_scale_fix_batch_index", exc, read_only=False)
-
-    @server.tool(annotations=destructive_annotations)
-    def ue_rollback_animation_scale_fix_batch(
-        batch_plan_id: str,
-        mode: str = "DryRun",
-        confirmation: str = "",
-        batch_rollback_receipt: str = "",
-        max_assets: int = 1,
-    ) -> dict[str, Any]:
-        """Dry-run or commit bounded reverse-order rollback for persisted animation scale-fix Batch items."""
-        try:
-            response = animation_scale_fix_batch_service.rollback(
-                batch_plan_id=batch_plan_id,
-                mode=mode,
-                confirmation=confirmation,
-                batch_rollback_receipt=batch_rollback_receipt,
-                max_assets=max_assets,
-            )
-            return {
-                **response,
-                "tool": "ue_rollback_animation_scale_fix_batch",
-                "readOnly": False,
-                "nextStep": (
-                    "Continue DryRun with batchRollbackReceipt until state is rollback_ready; then close the target Editor "
-                    "and Commit with confirmation 'ROLLBACK BATCH <batchPlanId>'."
-                    if mode == "DryRun"
-                    else "Continue Commit with batchRollbackReceipt until state is rolled_back."
-                ),
-            }
-        except (WorkflowError, FileNotFoundError, OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
-            return error_response("ue_rollback_animation_scale_fix_batch", exc, read_only=False)
-
-    @server.tool(annotations=destructive_annotations)
-    def ue_undo_animation_scale_fix_batch(
-        batch_plan_id: str,
-        confirmation: str = "",
-        batch_undo_receipt: str = "",
-        max_assets: int = 1,
-    ) -> dict[str, Any]:
-        """Start or continue bounded reverse-order Undo for a Live-applied animation scale-fix Batch Plan."""
-        try:
-            response = animation_scale_fix_batch_service.undo_live(
-                batch_plan_id=batch_plan_id,
-                confirmation=confirmation,
-                batch_undo_receipt=batch_undo_receipt,
-                max_assets=max_assets,
-            )
-            return {
-                **response,
-                "tool": "ue_undo_animation_scale_fix_batch",
-                "readOnly": False,
-                "nextStep": "Use ue_get_animation_scale_fix_batch to inspect Undo progress. Continue with batchUndoReceipt until state is undone.",
-            }
-        except (WorkflowError, FileNotFoundError, OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
-            return error_response("ue_undo_animation_scale_fix_batch", exc, read_only=False)
 
     @server.tool(annotations=destructive_annotations)
     def ue_apply_asset_property_live(plan_id: str, confirmation: str, change_set_id: str = "") -> dict[str, Any]:
@@ -885,15 +595,6 @@ def register_workflow_tools(
             return workflow_service.apply_patch(plan_id, dry_run_receipt, confirmation, change_set_id=change_set_id)
         except (WorkflowError, FileNotFoundError, OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
             return error_response("ue_apply_patch", exc, read_only=False)
-
-    from .mcp_retarget_tools import register_retarget_workflow_tools
-
-    register_retarget_workflow_tools(
-        server=server,
-        workflow_service=workflow_service,
-        tool_annotations_type=tool_annotations_type,
-        error_response=error_response,
-    )
 
     @server.tool(annotations=planning_annotations)
     def ue_verify_asset(apply_receipt: str, change_set_id: str = "") -> dict[str, Any]:

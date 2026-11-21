@@ -506,7 +506,7 @@ class PieMcpWrapperTests(unittest.TestCase):
         server = _FakeMcpServer()
         with mock.patch(
             "ue_agent_kit.mcp_graph_layout_preview.register_graph_layout_preview_tool"
-        ), mock.patch("ue_agent_kit.mcp_retarget_tools.register_retarget_tools"):
+        ):
             register_live_read_tools(
                 server=server,
                 live_editor_service=service,  # type: ignore[arg-type]

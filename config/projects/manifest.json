@@ -12,9 +12,7 @@
 
         "read": "example-read.json",
 
-        "test-write": "example-write.json",
-
-        "animation-write": "example-animation-write.json"
+        "test-write": "example-write.json"
 
       }
 

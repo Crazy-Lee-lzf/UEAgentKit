@@ -138,32 +138,6 @@ OPERATION_REGISTRY: dict[str, OperationSpec] = {
         live_write_verification="property",
         live_write_verification_target="propertyPath",
     ),
-    "setAnimationScaleFix": OperationSpec(
-        name="setAnimationScaleFix",
-        risk="high",
-        target_fields=("rootBone",),
-        target_validators={"rootBone": _is_nonempty_text},
-        expected_change="animation-scale-fix",
-        asset_type="NonBlueprint",
-        live_write_value_kind="animation-scale-fix",
-        live_write_verification="animation-scale-fix",
-        live_write_verification_target="rootBone",
-        dry_run_supported=False,
-        commit_supported=False,
-    ),
-    "setAdditiveBasePoseFix": OperationSpec(
-        name="setAdditiveBasePoseFix",
-        risk="high",
-        target_fields=(),
-        target_validators={},
-        expected_change="additive-base-pose-fix",
-        asset_type="NonBlueprint",
-        live_write_value_kind="additive-base-pose-fix",
-        live_write_verification="additive-base-pose-fix",
-        live_write_verification_target="",
-        dry_run_supported=False,
-        commit_supported=False,
-    ),
     "setMaterialInstanceScalarParameter": OperationSpec(
         name="setMaterialInstanceScalarParameter",
         risk="medium",
@@ -295,22 +269,9 @@ POLICY_FIELDS = {
     "maxAssetsPerPatch",
     "maxOperationsPerAsset",
     "maxValueBytes",
-    "retargetCapabilities",
 }
 PATCH_FIELDS = {"schemaVersion", "patchId", "projectName", "description", "assets"}
 
-# Optional policy field consumed by the Live Editor retarget tools (mcp_retarget_tools).
-# It is kept in POLICY_FIELDS so a project-level policy can declare both write
-# operations and retarget capabilities without tripping the unknown-field check.
-RETARGET_CAPABILITIES = frozenset(
-    {
-        "retarget.inspect",
-        "retarget.plan",
-        "retarget.configure",
-        "retarget.batch",
-        "retarget.validate",
-    }
-)
 ASSET_FIELDS = {"assetPath", "expectedRevision", "expectedAssetClass", "operations"}
 OPERATION_FIELDS = {"operationId", "operation", "target", "value"}
 
@@ -409,7 +370,6 @@ def _validate_policy(policy: dict[str, Any], errors: list[dict[str, str]]) -> di
         "allowedDataTableFields",
         "allowedReferenceRoots",
         "allowedReferenceClasses",
-        "retargetCapabilities",
     }
     _require_fields(policy, required_fields, path=path, errors=errors)
 
@@ -784,35 +744,6 @@ def _validate_policy(policy: dict[str, Any], errors: list[dict[str, str]]) -> di
                 "policy.allowedReferenceClasses",
             )
 
-    retarget_capabilities_value = policy.get("retargetCapabilities", [])
-    normalized_retarget_capabilities: list[str] = []
-    if not isinstance(retarget_capabilities_value, list):
-        _issue(
-            errors,
-            "policy-retarget-capabilities",
-            "retargetCapabilities must be a unique string array.",
-            "policy.retargetCapabilities",
-        )
-    else:
-        string_items = [item for item in retarget_capabilities_value if isinstance(item, str)]
-        if len(set(string_items)) != len(retarget_capabilities_value):
-            _issue(
-                errors,
-                "policy-retarget-capabilities",
-                "retargetCapabilities must contain unique strings.",
-                "policy.retargetCapabilities",
-            )
-        for index, item in enumerate(retarget_capabilities_value):
-            if not isinstance(item, str) or item not in RETARGET_CAPABILITIES:
-                _issue(
-                    errors,
-                    "policy-retarget-capability-unknown",
-                    f"Unknown retarget capability: {item!r}",
-                    f"policy.retargetCapabilities[{index}]",
-                )
-            else:
-                normalized_retarget_capabilities.append(item)
-
     require_revision = policy.get("requireRevision")
     if not isinstance(require_revision, bool):
         _issue(errors, "policy-type", "requireRevision must be a boolean.", "policy.requireRevision")
@@ -860,7 +791,6 @@ def _validate_policy(policy: dict[str, Any], errors: list[dict[str, str]]) -> di
         "allowedDataTableFields": sorted(set(normalized_data_table_fields)),
         "requireRevision": require_revision is True,
         "rejectDirtyPackages": reject_dirty_packages is True,
-        "retargetCapabilities": sorted(set(normalized_retarget_capabilities)),
         **limits,
     }
 
@@ -1077,137 +1007,6 @@ def _validate_scalar_value(value: Any, max_value_bytes: int) -> bool:
         return False
     encoded = json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     return len(encoded) <= max_value_bytes
-
-
-def _validate_animation_scale_fix_value(value: Any, max_value_bytes: int) -> tuple[bool, str]:
-    if not isinstance(value, dict) or not 1 <= len(value) <= 8:
-        return False, "Animation scale fix value must be one object with 1 to 8 fields."
-    allowed_fields = {
-        "forceRootLock",
-        "enableRootMotion",
-        "useNormalizedRootMotionScale",
-        "rootMotionRootLock",
-        "rootTrackScaleMode",
-        "uniformScale",
-        "expectedFinalScale",
-        "finalScaleTolerance",
-    }
-    unknown_fields = sorted(set(value) - allowed_fields)
-    if unknown_fields:
-        return False, f"Unsupported animation scale fix fields: {', '.join(unknown_fields)}."
-    try:
-        encoded = _canonical_json(value).encode("utf-8")
-    except (TypeError, ValueError):
-        return False, "Animation scale fix value is not valid finite JSON."
-    if len(encoded) > max_value_bytes:
-        return False, "Animation scale fix value exceeds maxValueBytes."
-
-    for field in ("forceRootLock", "enableRootMotion", "useNormalizedRootMotionScale"):
-        if field in value and not isinstance(value[field], bool):
-            return False, f"{field} must be a boolean."
-
-    root_lock = value.get("rootMotionRootLock")
-    if root_lock is not None and root_lock not in {"RefPose", "AnimFirstFrame", "Zero"}:
-        return False, "rootMotionRootLock must be RefPose, AnimFirstFrame, or Zero."
-
-    scale_mode = value.get("rootTrackScaleMode", "Keep")
-    if scale_mode not in {"Keep", "ReferenceLocal", "Uniform"}:
-        return False, "rootTrackScaleMode must be Keep, ReferenceLocal, or Uniform."
-
-    def valid_number(field: str, *, allow_zero: bool = False) -> bool:
-        if field not in value:
-            return True
-        number = value[field]
-        if isinstance(number, bool) or not isinstance(number, (int, float)) or not math.isfinite(float(number)):
-            return False
-        return 0.0 <= float(number) <= 1_000_000.0 if allow_zero else 0.0 < float(number) <= 1_000_000.0
-
-    if not valid_number("uniformScale"):
-        return False, "uniformScale must be a finite number greater than 0 and at most 1000000."
-    if scale_mode == "Uniform" and "uniformScale" not in value:
-        return False, "uniformScale is required when rootTrackScaleMode is Uniform."
-    if not valid_number("expectedFinalScale"):
-        return False, "expectedFinalScale must be a finite number greater than 0 and at most 1000000."
-    if not valid_number("finalScaleTolerance", allow_zero=True):
-        return False, "finalScaleTolerance must be a finite non-negative number at most 1000000."
-
-    setting_fields = {"forceRootLock", "enableRootMotion", "useNormalizedRootMotionScale", "rootMotionRootLock"}
-    if scale_mode == "Keep" and not setting_fields.intersection(value):
-        return False, "Animation scale fix requires a sequence setting or a non-Keep rootTrackScaleMode."
-    return True, ""
-
-
-def _validate_additive_base_pose_fix_value(value: Any, max_value_bytes: int) -> tuple[bool, str]:
-    if not isinstance(value, dict) or not 2 <= len(value) <= 7:
-        return False, "Additive base pose fix value must be one object with 2 to 7 fields."
-    allowed_fields = {
-        "refSequencePath",
-        "refFrameIndex",
-        "additiveAnimType",
-        "additiveBasePoseType",
-        "expectedCombinedRootScale",
-        "combinedScaleTolerance",
-        "rootBone",
-    }
-    unknown_fields = sorted(set(value) - allowed_fields)
-    if unknown_fields:
-        return False, f"Unsupported additive base pose fix fields: {', '.join(unknown_fields)}."
-    if "refSequencePath" not in value:
-        return False, "refSequencePath is required."
-    if "refFrameIndex" not in value:
-        return False, "refFrameIndex is required."
-    try:
-        encoded = _canonical_json(value).encode("utf-8")
-    except (TypeError, ValueError):
-        return False, "Additive base pose fix value is not valid finite JSON."
-    if len(encoded) > max_value_bytes:
-        return False, "Additive base pose fix value exceeds maxValueBytes."
-
-    ref_sequence_path = value["refSequencePath"]
-    valid_ref, _ = _validate_asset_path(ref_sequence_path)
-    if not valid_ref:
-        return False, "refSequencePath must be a valid /Game/Package.Asset object path."
-
-    frame_index = value["refFrameIndex"]
-    if isinstance(frame_index, bool) or not isinstance(frame_index, int) or frame_index < 0:
-        return False, "refFrameIndex must be a non-negative integer."
-
-    additive_anim_type = value.get("additiveAnimType")
-    if additive_anim_type is not None and additive_anim_type not in {
-        "None",
-        "LocalSpaceBase",
-        "RotationOffsetMeshSpace",
-    }:
-        return False, "additiveAnimType must be None, LocalSpaceBase, or RotationOffsetMeshSpace."
-
-    additive_base_pose_type = value.get("additiveBasePoseType")
-    if additive_base_pose_type is not None and additive_base_pose_type not in {
-        "None",
-        "ReferencePose",
-        "AnimationScaled",
-        "AnimationFrame",
-        "LocalAnimationFrame",
-    }:
-        return False, "additiveBasePoseType must be None, ReferencePose, AnimationScaled, AnimationFrame, or LocalAnimationFrame."
-
-    def valid_number(field: str, *, allow_zero: bool = False) -> bool:
-        if field not in value:
-            return True
-        number = value[field]
-        if isinstance(number, bool) or not isinstance(number, (int, float)) or not math.isfinite(float(number)):
-            return False
-        return 0.0 <= float(number) <= 1_000_000.0 if allow_zero else 0.0 < float(number) <= 1_000_000.0
-
-    if not valid_number("expectedCombinedRootScale"):
-        return False, "expectedCombinedRootScale must be a finite number greater than 0 and at most 1000000."
-    if not valid_number("combinedScaleTolerance", allow_zero=True):
-        return False, "combinedScaleTolerance must be a finite non-negative number at most 1000000."
-
-    root_bone = value.get("rootBone")
-    if root_bone is not None and not _is_nonempty_text(root_bone, max_length=256):
-        return False, "rootBone must be a non-empty bone name."
-
-    return True, ""
 
 
 def _validate_vector_value(value: Any, max_value_bytes: int) -> bool:
@@ -1466,8 +1265,6 @@ def _transaction_target_keys(
         ]
     if operation_name == "setBlueprintDescription":
         return ["blueprint-description"]
-    if operation_name == "setAdditiveBasePoseFix":
-        return ["additive-base-pose-fix"]
     if operation_name in {
         "setAssetProperty",
         "setAssetReferenceProperty",
@@ -2088,39 +1885,6 @@ def validate_patch(
                         f"Structured value type {value.get('valueType')} does not match property type {property_details.get('structuredType')}.",
                         f"{operation_pointer}.value.valueType",
                     )
-            elif operation_name == "setAnimationScaleFix":
-                valid_scale_fix, scale_fix_error = _validate_animation_scale_fix_value(
-                    value,
-                    policy["maxValueBytes"],
-                )
-                if not valid_scale_fix:
-                    _issue(
-                        errors,
-                        "operation-value-type",
-                        scale_fix_error,
-                        f"{operation_pointer}.value",
-                    )
-            elif operation_name == "setAdditiveBasePoseFix":
-                valid_fix, fix_error = _validate_additive_base_pose_fix_value(
-                    value,
-                    policy["maxValueBytes"],
-                )
-                if not valid_fix:
-                    _issue(
-                        errors,
-                        "operation-value-type",
-                        fix_error,
-                        f"{operation_pointer}.value",
-                    )
-                else:
-                    _, ref_package = _validate_asset_path(value["refSequencePath"])
-                    if not _path_is_allowed(ref_package, policy["allowedReferenceRoots"]):
-                        _issue(
-                            errors,
-                            "reference-not-allowed",
-                            f"Referenced asset is outside allowedReferenceRoots: {value['refSequencePath']}",
-                            f"{operation_pointer}.value.refSequencePath",
-                        )
             elif operation_name == "setMaterialInstanceTextureParameter":
                 valid_reference, reference_package = _validate_asset_path(value)
                 if not valid_reference:

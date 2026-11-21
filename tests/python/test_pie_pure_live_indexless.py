@@ -160,8 +160,6 @@ class PureLiveServerTests(unittest.TestCase):
             "ue_preview_blueprint_graph_layout",
             "ue_get_editor_context",
             "ue_start_batch_task",
-            "ue_analyze_animation_retarget",
-            "ue_diagnose_animation_scale",
             "ue_open_asset",
             "ue_focus_asset",
             "ue_compile_blueprint",

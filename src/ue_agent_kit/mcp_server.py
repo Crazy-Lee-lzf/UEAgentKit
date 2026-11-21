@@ -18,16 +18,6 @@ from .agent_api import (
     IndexQueryService,
     IndexSnapshotError,
 )
-from .animation_scale_fix_batch import (
-    MAX_BATCH_SCALE_FIX_ASSETS,
-    MAX_BATCH_SCALE_FIX_PLANS,
-    MAX_BATCH_LIVE_STEP,
-    MAX_BATCH_SAVE_STEP,
-    MAX_BATCH_VERIFY_STEP,
-    MAX_BATCH_INDEX_REFRESH_STEP,
-    MAX_BATCH_ROLLBACK_STEP,
-    SUPPORTED_BATCH_CLASSIFICATIONS,
-)
 from .agent_workflow import (
     PatchWorkflowConfig,
     PatchWorkflowService,
@@ -845,82 +835,6 @@ def _capabilities_response(
                 "durationMsReported": True,
                 "suggestedNextActions": True,
             },
-            "animationScaleAudit": {
-                "available": live_editor_enabled,
-                "startTool": "ue_start_animation_scale_audit" if live_editor_enabled else "",
-                "statusTool": "ue_get_animation_scale_audit" if live_editor_enabled else "",
-                "cancelTool": "ue_cancel_animation_scale_audit" if live_editor_enabled else "",
-                "reportTool": "ue_export_animation_scale_audit_report" if live_editor_enabled else "",
-                "sourceTool": "ue_diagnose_animation_scale" if live_editor_enabled else "",
-                "readOnlyAssets": True,
-                "reportFormat": "json",
-                "reportWorkRootBound": True,
-                "reportArbitraryPathArguments": False,
-                "explicitLoadIfNeeded": True,
-                "candidateSources": ["explicit-list", "immutable-index-path-prefix"],
-                "indexCandidateClass": "/Script/Engine.AnimSequence",
-                "detailClassificationFilters": [
-                    "normal",
-                    "scale-too-small",
-                    "scale-too-large",
-                    "root-lock-candidate",
-                    "root-track-candidate",
-                    "root-motion-review",
-                    "additive-requires-base-pose",
-                    "unsupported-composite",
-                    "load-failed",
-                ],
-                "detailSortOrders": ["processed-order", "asset-path", "classification"],
-                "maxAssets": 1000,
-                "maxBatchSize": 8,
-                "maxPageSize": 50,
-                "pollAdvancesOneBatch": True,
-                "savesPackages": False,
-            },
-            "retargetPostprocess": {
-                "available": bool(live_editor_enabled and write_tools_enabled),
-                "startTool": "ue_animation_retarget"
-                if live_editor_enabled and write_tools_enabled
-                else "",
-                "statusTool": "ue_animation_retarget"
-                if live_editor_enabled and write_tools_enabled
-                else "",
-                "planTool": "ue_animation_retarget"
-                if live_editor_enabled and write_tools_enabled
-                else "",
-                "reopenTool": "ue_animation_retarget"
-                if live_editor_enabled and write_tools_enabled
-                else "",
-                "actions": {
-                    "start": "start_postprocess",
-                    "status": "get_postprocess",
-                    "plan": "plan_postprocess",
-                    "reopen": "reopen_postprocess",
-                    "refreshIndex": "refresh_postprocess_index",
-                }
-                if live_editor_enabled and write_tools_enabled
-                else {},
-                "source": "exact-completed-retarget-batch-outputs",
-                "acceptedRetargetStates": ["completed", "saved"],
-                "animSequenceAuditTool": "ue_diagnose_animation_scale",
-                "assetWrites": False,
-                "workRootPlanOnly": True,
-                "autoApplyAllowed": False,
-                "requiresUserReview": True,
-                "scaleFixCandidateClassifications": ["root-lock-candidate", "root-track-candidate"],
-                "referenceOutputTypes": ["BlendSpace", "AimOffset", "AnimMontage"],
-                "referenceAssetMutationImplemented": False,
-                "requiresRetargetOutputIndexRefreshBeforeP2Plan": True,
-                "indexRefreshTool": "ue_animation_retarget"
-                if live_editor_enabled and write_tools_enabled
-                else "",
-                "indexRefreshModes": ["Preview", "Apply"],
-                "indexRefreshRequiresSavedAndVerified": True,
-                "indexRefreshEligibleClassifications": ["root-lock-candidate", "root-track-candidate"],
-                "indexRefreshAtomicPairedGeneration": True,
-                "indexRefreshApplyRequiresRestart": True,
-                "p2Workflow": "animation-scale-fix-batch",
-            },
             "batchTasks": {
                 "available": live_editor_enabled,
                 "startTool": "ue_start_batch_task" if live_editor_enabled else "",
@@ -1011,62 +925,6 @@ def _capabilities_response(
             "vectorDatabase": False,
             "arbitraryDatabaseArguments": False,
             "arbitraryProjectArguments": False,
-        },
-        "animationScaleFixBatch": {
-            "available": write_tools_enabled,
-            "planningOnly": False,
-            "planTool": "ue_animation_scale_fix" if write_tools_enabled else "",
-            "getTool": "ue_animation_scale_fix" if write_tools_enabled else "",
-            "applyTool": "ue_animation_scale_fix" if write_tools_enabled else "",
-            "saveTool": "ue_animation_scale_fix" if write_tools_enabled else "",
-            "verifyTool": "ue_animation_scale_fix" if write_tools_enabled else "",
-            "indexRefreshTool": "ue_animation_scale_fix" if write_tools_enabled else "",
-            "rollbackTool": "ue_animation_scale_fix" if write_tools_enabled else "",
-            "undoTool": "ue_animation_scale_fix" if write_tools_enabled else "",
-            "actions": {
-                "plan": "plan_batch",
-                "get": "get",
-                "apply": "apply",
-                "save": "save",
-                "verify": "verify",
-                "refreshIndex": "refresh_index",
-                "rollback": "rollback",
-                "undo": "undo",
-            }
-            if write_tools_enabled
-            else {},
-            "sourceReportTool": "ue_export_animation_scale_audit_report",
-            "maxAssets": MAX_BATCH_SCALE_FIX_ASSETS,
-            "maxSessionPlans": MAX_BATCH_SCALE_FIX_PLANS,
-            "maxLiveStep": MAX_BATCH_LIVE_STEP,
-            "maxSaveStep": MAX_BATCH_SAVE_STEP,
-            "maxVerifyStep": MAX_BATCH_VERIFY_STEP,
-            "maxIndexRefreshStep": MAX_BATCH_INDEX_REFRESH_STEP,
-            "maxRollbackStep": MAX_BATCH_ROLLBACK_STEP,
-            "supportedClassifications": sorted(SUPPORTED_BATCH_CLASSIFICATIONS),
-            "expectedFinalScaleDefault": "audit-root-skeleton-reference-component-scale",
-            "explicitFinalScaleOverrides": True,
-            "duplicateAssetsRejected": True,
-            "unsupportedSelectedClassificationRejected": True,
-            "childPlansUseSingleAssetPolicyAndRevisionValidation": True,
-            "liveApplyAvailable": bool(write_tools_enabled and live_editor_enabled and commit_enabled),
-            "saveAvailable": bool(write_tools_enabled and live_editor_enabled and commit_enabled),
-            "verifyAvailable": bool(write_tools_enabled and live_editor_enabled and commit_enabled),
-            "indexRefreshAvailable": bool(write_tools_enabled and live_editor_enabled and commit_enabled),
-            "undoAvailable": bool(write_tools_enabled and live_editor_enabled and commit_enabled),
-            "liveApplyConfirmation": "LIVE APPLY BATCH <batchPlanId>",
-            "saveConfirmation": "SAVE BATCH <batchPlanId>",
-            "indexRefreshConfirmation": "REFRESH BATCH <batchPlanId>",
-            "undoConfirmation": "UNDO BATCH <batchPlanId>",
-            "persistedRollbackAvailable": bool(write_tools_enabled and commit_enabled),
-            "rollbackConfirmation": "ROLLBACK BATCH <batchPlanId>",
-            "rollbackDryRunWritesDisk": False,
-            "rollbackCommitRequiresEditorClosed": True,
-            "indexRefreshPreviewMaxAssets": MAX_BATCH_INDEX_REFRESH_STEP,
-            "indexRefreshAtomicPairedGeneration": True,
-            "indexRefreshApplyRequiresRestart": True,
-            "getAdvancesWrites": False,
-            "changeSetBound": True,
         },
         "highLevelChanges": {
             "available": write_tools_enabled,
@@ -1939,23 +1797,7 @@ def create_mcp_server(
             workflow_config = None
         else:
             workflow_service = PatchWorkflowService(index_service, workflow_config)
-    if live_editor_service is not None:
-        if audit_report_root is None:
-            audit_report_root = (
-                getattr(workflow_service.config, "work_root", TOOL_ROOT / "Output" / "McpWorkflow")
-                if workflow_service is not None
-                else TOOL_ROOT / "Output" / "McpWorkflow"
-            )
-        audit_report_root = audit_report_root.expanduser().resolve()
-        output_root = (TOOL_ROOT / "Output").resolve()
-        try:
-            audit_report_root.relative_to(output_root)
-        except ValueError as exc:
-            raise ValueError("Animation audit report root must be inside the UE Agent Kit Output directory") from exc
-        if audit_report_root == output_root:
-            raise ValueError("Animation audit report root must be a child of the UE Agent Kit Output directory")
-    else:
-        audit_report_root = None
+    _ = audit_report_root
     if (
         workflow_service is not None
         and live_editor_service is not None
@@ -2283,7 +2125,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help=(
             "Project-level Policy profile to resolve from --project when --policy "
-            "is omitted (e.g. 'animation-write'). Ignored when --policy is explicit."
+            "is omitted (e.g. 'test-write'). Ignored when --policy is explicit."
         ),
     )
     parser.add_argument("--revision-export", type=Path)

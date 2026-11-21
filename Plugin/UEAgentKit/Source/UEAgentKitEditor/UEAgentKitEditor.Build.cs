@@ -28,8 +28,6 @@ public class UEAgentKitEditor : ModuleRules
 				"EditorFramework",
 				"EditorWidgets",
 				"GraphEditor",
-				"IKRig",
-				"IKRigEditor",
 				"InputCore",
 				"Json",
 				"JsonUtilities",

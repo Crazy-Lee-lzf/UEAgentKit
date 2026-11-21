@@ -28,15 +28,15 @@
 
   "allowedOperations": [
 
-    "setAnimationScaleFix",
+    "setVariableDefault",
 
-    "setAdditiveBasePoseFix"
+    "setBlueprintDescription"
 
   ],
 
   "allowedAssetClasses": [
 
-    "/Script/Engine.AnimSequence"
+    "/Script/Engine.Blueprint"
 
   ],
 
@@ -45,20 +45,6 @@
   "allowedMaterialParameters": [],
 
   "allowedDataTableFields": [],
-
-  "retargetCapabilities": [
-
-    "retarget.inspect",
-
-    "retarget.plan",
-
-    "retarget.configure",
-
-    "retarget.batch",
-
-    "retarget.validate"
-
-  ],
 
   "requireRevision": true,
 

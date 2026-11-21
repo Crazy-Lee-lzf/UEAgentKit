@@ -76,17 +76,6 @@ EXPECTED_ALL_TOOLS = [
     "ue_get_focused_blueprint_graph_context",
     "ue_get_blueprint_graph_context",
     "ue_preview_blueprint_graph_layout",
-    "ue_analyze_animation_retarget",
-    "ue_diagnose_animation_scale",
-    "ue_diagnose_additive_animation",
-    "ue_evaluate_animation_with_base_pose",
-    "ue_plan_additive_base_pose_fix",
-    "ue_diagnose_character_ground_contact",
-    "ue_inspect_skeletal_secondary_motion",
-    "ue_start_animation_scale_audit",
-    "ue_get_animation_scale_audit",
-    "ue_cancel_animation_scale_audit",
-    "ue_export_animation_scale_audit_report",
     "ue_search_node_actions",
     "ue_open_asset",
     "ue_focus_asset",
@@ -108,17 +97,6 @@ EXPECTED_ALL_TOOLS = [
     "ue_set_pin_default",
     "ue_asset_property",
     "ue_set_asset_property",
-    "ue_animation_scale_fix",
-    "ue_plan_animation_scale_fix",
-    "ue_plan_additive_base_pose_fix_apply",
-    "ue_plan_animation_scale_fix_batch",
-    "ue_get_animation_scale_fix_batch",
-    "ue_apply_animation_scale_fix_batch_live",
-    "ue_save_animation_scale_fix_batch",
-    "ue_verify_animation_scale_fix_batch",
-    "ue_refresh_animation_scale_fix_batch_index",
-    "ue_rollback_animation_scale_fix_batch",
-    "ue_undo_animation_scale_fix_batch",
     "ue_apply_asset_property_live",
     "ue_undo_asset_property_live",
     "ue_discard_asset_property_live",
@@ -141,21 +119,6 @@ EXPECTED_ALL_TOOLS = [
     "ue_recover_live_write_batch",
     "ue_dry_run_patch",
     "ue_apply_patch",
-    "ue_animation_retarget",
-    "ue_plan_animation_retarget",
-    "ue_apply_animation_retarget_setup",
-    "ue_start_animation_retarget_batch",
-    "ue_get_animation_retarget_batch",
-    "ue_start_animation_retarget_postprocess",
-    "ue_get_animation_retarget_postprocess",
-    "ue_plan_animation_retarget_postprocess",
-    "ue_reopen_animation_retarget_postprocess",
-    "ue_refresh_animation_retarget_postprocess_index",
-    "ue_cancel_animation_retarget_batch",
-    "ue_save_animation_retarget_batch",
-    "ue_validate_animation_retarget",
-    "ue_verify_animation_retarget_batch",
-    "ue_rollback_animation_retarget_batch",
     "ue_verify_asset",
     "ue_verify_live_write",
     "ue_verify_live_write_fast",
@@ -183,8 +146,8 @@ class ToolRegistryTests(unittest.TestCase):
         )
         self.assertEqual(len(tool_names_for_mode()), 15)
         self.assertEqual(len(tool_names_for_mode()), 15)
-        self.assertEqual(len(tool_names_for_mode(live_editor_enabled=True)), 63)
-        self.assertEqual(len(tool_names_for_mode(workflow_enabled=True)), 85)
+        self.assertEqual(len(tool_names_for_mode(live_editor_enabled=True)), 52)
+        self.assertEqual(len(tool_names_for_mode(workflow_enabled=True)), 59)
         self.assertEqual(
             tool_names_for_mode(memory_enabled=True),
             QUERY_TOOL_NAMES + EXPECTED_MEMORY_TOOLS,
@@ -192,11 +155,11 @@ class ToolRegistryTests(unittest.TestCase):
         self.assertEqual(len(tool_names_for_mode(memory_enabled=True)), 29)
         self.assertEqual(
             len(tool_names_for_mode(live_editor_enabled=True, memory_enabled=True)),
-            77,
+            66,
         )
         self.assertEqual(
             len(tool_names_for_mode(workflow_enabled=True, memory_enabled=True)),
-            99,
+            73,
         )
         self.assertEqual(
             len(
@@ -206,7 +169,7 @@ class ToolRegistryTests(unittest.TestCase):
                     memory_enabled=True,
                 )
             ),
-            147,
+            110,
         )
 
     def test_mcp_registration_and_editor_readers_remain_split(self) -> None:
@@ -272,10 +235,6 @@ class ToolRegistryTests(unittest.TestCase):
                 for name in LIVE_EDITOR_TOOL_NAMES
                 if name
                 not in {
-                    "ue_start_animation_scale_audit",
-                    "ue_get_animation_scale_audit",
-                    "ue_cancel_animation_scale_audit",
-                    "ue_export_animation_scale_audit_report",
                     "ue_preview_blueprint_graph_layout",
                     # Read-only Action Registry search: it calls native.invoke
                     # directly, so it has no 1:1 bridge method of its own.
@@ -341,10 +300,6 @@ class ToolRegistryTests(unittest.TestCase):
                 for name in LIVE_EDITOR_TOOL_NAMES
                 if name
                 not in {
-                    "ue_start_animation_scale_audit",
-                    "ue_get_animation_scale_audit",
-                    "ue_cancel_animation_scale_audit",
-                    "ue_export_animation_scale_audit_report",
                     "ue_get_editor_context",
                     "ue_start_batch_task",
                     "ue_get_batch_task",

@@ -134,20 +134,10 @@ class RepoProjectPoliciesTests(unittest.TestCase):
         assert resolved is not None
         self.assertEqual(resolved.name, "example-read.json")
 
-    def test_real_manifest_resolves_example_project_animation_write_profile(self) -> None:
-        resolved = resolve_project_policy(
-            Path("E:/Projects/ExampleProject/ExampleProject.uproject"),
-            profile="animation-write",
-        )
-        self.assertIsNotNone(resolved)
-        assert resolved is not None
-        self.assertEqual(resolved.name, "example-animation-write.json")
-
     def test_real_project_policies_pass_validate_policy(self) -> None:
         for filename in (
             "example-read.json",
             "example-write.json",
-            "example-animation-write.json",
         ):
             with self.subTest(filename=filename):
                 errors: list[dict[str, str]] = []

@@ -2035,42 +2035,6 @@ class McpServerTests(unittest.TestCase):
         self.assertTrue(context_contract["stageTimingsReported"])
         self.assertTrue(context_contract["durationMsReported"])
         self.assertTrue(context_contract["suggestedNextActions"])
-        audit_contract = capabilities["liveEditor"]["animationScaleAudit"]
-        self.assertTrue(audit_contract["available"])
-        self.assertEqual(audit_contract["startTool"], "ue_start_animation_scale_audit")
-        self.assertEqual(audit_contract["statusTool"], "ue_get_animation_scale_audit")
-        self.assertEqual(audit_contract["cancelTool"], "ue_cancel_animation_scale_audit")
-        self.assertEqual(audit_contract["reportTool"], "ue_export_animation_scale_audit_report")
-        self.assertEqual(audit_contract["sourceTool"], "ue_diagnose_animation_scale")
-        self.assertTrue(audit_contract["readOnlyAssets"])
-        self.assertEqual(audit_contract["reportFormat"], "json")
-        self.assertTrue(audit_contract["reportWorkRootBound"])
-        self.assertFalse(audit_contract["reportArbitraryPathArguments"])
-        self.assertTrue(audit_contract["explicitLoadIfNeeded"])
-        self.assertEqual(audit_contract["candidateSources"], ["explicit-list", "immutable-index-path-prefix"])
-        self.assertEqual(audit_contract["indexCandidateClass"], "/Script/Engine.AnimSequence")
-        self.assertEqual(
-            audit_contract["detailClassificationFilters"],
-            [
-                "normal",
-                "scale-too-small",
-                "scale-too-large",
-                "root-lock-candidate",
-                "root-track-candidate",
-                "root-motion-review",
-                "additive-requires-base-pose",
-                "unsupported-composite",
-                "load-failed",
-            ],
-        )
-        self.assertEqual(
-            audit_contract["detailSortOrders"],
-            ["processed-order", "asset-path", "classification"],
-        )
-        self.assertEqual(audit_contract["maxAssets"], 1000)
-        self.assertEqual(audit_contract["maxBatchSize"], 8)
-        self.assertEqual(audit_contract["maxPageSize"], 50)
-        self.assertFalse(audit_contract["savesPackages"])
         batch_contract = capabilities["liveEditor"]["batchTasks"]
         self.assertTrue(batch_contract["available"])
         self.assertEqual(batch_contract["startTool"], "ue_start_batch_task")
@@ -2389,7 +2353,7 @@ class McpServerTests(unittest.TestCase):
             [tool.name for tool in tools],
             consolidated_tool_names_for_mode(workflow_enabled=True, memory_enabled=True),
         )
-        self.assertEqual(len(tools), 27)
+        self.assertEqual(len(tools), 24)
 
         _, capabilities = asyncio.run(server.call_tool("ue_get_capabilities", {}))
         memory_contract = capabilities["projectMemory"]
@@ -2473,7 +2437,7 @@ class McpServerTests(unittest.TestCase):
             live_editor_enabled=True, workflow_enabled=True
         )
         self.assertEqual([tool.name for tool in tools], expected_names)
-        self.assertEqual(len(tools), 66)
+        self.assertEqual(len(tools), 52)
         for tool in tools:
             definition = TOOL_DEFINITIONS_BY_NAME[tool.name]
             self.assertEqual(bool(tool.annotations.readOnlyHint), definition.read_only, tool.name)
@@ -2481,18 +2445,6 @@ class McpServerTests(unittest.TestCase):
             self.assertEqual(bool(tool.annotations.idempotentHint), definition.idempotent, tool.name)
 
         _, capabilities = asyncio.run(server.call_tool("ue_get_capabilities", {}))
-        postprocess = capabilities["liveEditor"]["retargetPostprocess"]
-        self.assertTrue(postprocess["available"])
-        self.assertEqual(postprocess["startTool"], "ue_animation_retarget")
-        self.assertEqual(postprocess["actions"]["start"], "start_postprocess")
-        self.assertEqual(postprocess["actions"]["plan"], "plan_postprocess")
-        self.assertFalse(postprocess["assetWrites"])
-        self.assertFalse(postprocess["autoApplyAllowed"])
-        self.assertTrue(postprocess["requiresUserReview"])
-        self.assertTrue(postprocess["requiresRetargetOutputIndexRefreshBeforeP2Plan"])
-        self.assertFalse(postprocess["referenceAssetMutationImplemented"])
-        self.assertEqual(postprocess["indexRefreshTool"], "ue_animation_retarget")
-        self.assertEqual(postprocess["actions"]["refreshIndex"], "refresh_postprocess_index")
         change_sets = capabilities["liveEditor"]["liveWriteChangeSets"]
         self.assertTrue(change_sets["available"])
         self.assertEqual(change_sets["createTool"], "ue_change_set")
@@ -2622,43 +2574,11 @@ class McpServerTests(unittest.TestCase):
             trust_contract["indexRefreshTiming"],
             "after-scoped-trust-verdict",
         )
-        batch_contract = capabilities["animationScaleFixBatch"]
-        self.assertTrue(batch_contract["available"])
-        self.assertFalse(batch_contract["planningOnly"])
-        self.assertEqual(batch_contract["planTool"], "ue_animation_scale_fix")
-        self.assertEqual(batch_contract["actions"]["plan"], "plan_batch")
-        self.assertEqual(batch_contract["actions"]["apply"], "apply")
-        self.assertEqual(batch_contract["actions"]["undo"], "undo")
-        self.assertEqual(batch_contract["maxAssets"], 100)
-        self.assertEqual(batch_contract["maxSessionPlans"], 50)
-        self.assertEqual(batch_contract["maxLiveStep"], 8)
-        self.assertEqual(batch_contract["maxSaveStep"], 2)
-        self.assertEqual(batch_contract["maxVerifyStep"], 2)
-        self.assertEqual(batch_contract["maxIndexRefreshStep"], 2)
-        self.assertEqual(batch_contract["maxRollbackStep"], 2)
-        self.assertEqual(batch_contract["supportedClassifications"], ["root-lock-candidate", "root-track-candidate"])
-        self.assertEqual(batch_contract["expectedFinalScaleDefault"], "audit-root-skeleton-reference-component-scale")
-        self.assertTrue(batch_contract["childPlansUseSingleAssetPolicyAndRevisionValidation"])
-        self.assertFalse(batch_contract["liveApplyAvailable"])
-        self.assertFalse(batch_contract["saveAvailable"])
-        self.assertFalse(batch_contract["verifyAvailable"])
-        self.assertFalse(batch_contract["indexRefreshAvailable"])
-        self.assertFalse(batch_contract["undoAvailable"])
-        self.assertTrue(batch_contract["persistedRollbackAvailable"])
-        self.assertEqual(batch_contract["indexRefreshConfirmation"], "REFRESH BATCH <batchPlanId>")
-        self.assertEqual(batch_contract["rollbackConfirmation"], "ROLLBACK BATCH <batchPlanId>")
-        self.assertFalse(batch_contract["rollbackDryRunWritesDisk"])
-        self.assertTrue(batch_contract["rollbackCommitRequiresEditorClosed"])
-        self.assertEqual(batch_contract["indexRefreshPreviewMaxAssets"], 2)
-        self.assertTrue(batch_contract["indexRefreshAtomicPairedGeneration"])
-        self.assertTrue(batch_contract["indexRefreshApplyRequiresRestart"])
-        self.assertFalse(batch_contract["getAdvancesWrites"])
-        self.assertTrue(batch_contract["changeSetBound"])
 
         self.assertTrue(capabilities["highLevelChanges"]["available"])
         self.assertEqual(capabilities["highLevelChanges"]["defaultMode"], "Plan")
         self.assertFalse(capabilities["highLevelChanges"]["commitSupportedDirectly"])
-        self.assertEqual(len(capabilities["highLevelChanges"]["tools"]), 5)
+        self.assertEqual(len(capabilities["highLevelChanges"]["tools"]), 3)
         self.assertIn("ue_datatable", capabilities["highLevelChanges"]["tools"])
         self.assertIn("ue_asset_property", capabilities["highLevelChanges"]["tools"])
         self.assertNotIn("ue_set_datatable_cell", capabilities["highLevelChanges"]["tools"])

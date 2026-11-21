@@ -16,7 +16,6 @@
     "setAssetProperty",
     "setAssetReferenceProperty",
     "setAssetStructuredProperty",
-    "setAnimationScaleFix",
     "setMaterialInstanceScalarParameter",
     "setMaterialInstanceVectorParameter",
     "setMaterialInstanceTextureParameter",
