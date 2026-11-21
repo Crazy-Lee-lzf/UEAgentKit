@@ -9,7 +9,7 @@ import time
 import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from enum import StrEnum
 from pathlib import Path
 from typing import Any, Iterator, Mapping, Sequence
@@ -2493,3 +2493,196 @@ def get_memory_hints_for_paths(
         except Exception:
             pass
     return selected
+
+
+def _parse_iso_utc(value: str) -> datetime | None:
+    text = str(value or "").strip()
+    if not text:
+        return None
+    try:
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def maintain_project_memory(
+    connection: sqlite3.Connection,
+    *,
+    project_key: str,
+    archive_task_days: int = 30,
+    dry_run: bool = False,
+    now_utc: str = "",
+) -> dict[str, Any]:
+    """Archive old ``taskRecord``/``runtimeEvidence`` rows (no physical DELETE) and compute health summary."""
+    normalized_project = _require_text(project_key, "project_key")
+    if isinstance(archive_task_days, bool) or not isinstance(archive_task_days, int) or archive_task_days < 0:
+        raise ValueError("archive_task_days must be a non-negative integer.")
+    if not isinstance(dry_run, bool):
+        raise ValueError("dry_run must be boolean.")
+
+    if now_utc:
+        now_dt = _parse_iso_utc(_normalize_utc(now_utc, "now_utc"))
+        assert now_dt is not None
+    else:
+        now_dt = datetime.now(timezone.utc)
+    now_iso = now_dt.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    cutoff_dt = now_dt - timedelta(days=archive_task_days)
+
+    ephemeral_rows = connection.execute(
+        """
+        SELECT record_id, updated_at_utc, created_at_utc
+        FROM memory_records
+        WHERE project_key = ?
+          AND record_type IN ('taskRecord', 'runtimeEvidence')
+          AND COALESCE(archived_at_utc, '') = ''
+        ORDER BY created_at_utc ASC, record_id ASC
+        """,
+        (normalized_project,),
+    ).fetchall()
+
+    archive_candidate_ids: list[str] = []
+    for row in ephemeral_rows:
+        rid = str(row[0])
+        ts_dt = _parse_iso_utc(str(row[2] or "")) or _parse_iso_utc(str(row[1] or ""))
+        if ts_dt is None:
+            continue
+        if (archive_task_days == 0 and ts_dt <= cutoff_dt) or (archive_task_days > 0 and ts_dt < cutoff_dt):
+            archive_candidate_ids.append(rid)
+
+    if not dry_run and archive_candidate_ids:
+        placeholders = ",".join("?" for _ in archive_candidate_ids)
+        with connection:
+            connection.execute(
+                f"""
+                UPDATE memory_records
+                SET archived_at_utc = ?
+                WHERE project_key = ?
+                  AND record_id IN ({placeholders})
+                """,
+                [now_iso, normalized_project, *archive_candidate_ids],
+            )
+
+    counts_by_status = {
+        str(row[0]): int(row[1])
+        for row in connection.execute(
+            """
+            SELECT status, COUNT(*)
+            FROM memory_records
+            WHERE project_key = ?
+            GROUP BY status
+            ORDER BY status
+            """,
+            (normalized_project,),
+        ).fetchall()
+    }
+    conflicted_ids = [
+        str(row[0])
+        for row in connection.execute(
+            """
+            SELECT record_id
+            FROM memory_records
+            WHERE project_key = ?
+              AND status = 'conflicted'
+              AND COALESCE(archived_at_utc, '') = ''
+            ORDER BY updated_at_utc DESC, record_id ASC
+            """,
+            (normalized_project,),
+        ).fetchall()
+    ]
+    stale_ids = [
+        str(row[0])
+        for row in connection.execute(
+            """
+            SELECT record_id
+            FROM memory_records
+            WHERE project_key = ?
+              AND status = 'stale'
+              AND COALESCE(archived_at_utc, '') = ''
+            ORDER BY updated_at_utc DESC, record_id ASC
+            """,
+            (normalized_project,),
+        ).fetchall()
+    ]
+    orphan_fact_count = int(
+        connection.execute(
+            """
+            SELECT COUNT(*)
+            FROM memory_records AS r
+            WHERE r.project_key = ?
+              AND r.record_type = 'projectFact'
+              AND r.status IN ('valid', 'unverified', 'conflicted')
+              AND COALESCE(r.archived_at_utc, '') = ''
+              AND COALESCE(r.node_id, '') = ''
+              AND NOT EXISTS (
+                  SELECT 1 FROM memory_scopes AS s
+                  WHERE s.record_id = r.record_id AND s.scope_type <> 'project'
+              )
+              AND NOT EXISTS (
+                  SELECT 1 FROM memory_revisions AS v
+                  WHERE v.record_id = r.record_id
+              )
+            """,
+            (normalized_project,),
+        ).fetchone()[0]
+    )
+    long_record_count = int(
+        connection.execute(
+            """
+            SELECT COUNT(*)
+            FROM memory_records
+            WHERE project_key = ?
+              AND status IN ('valid', 'unverified', 'conflicted')
+              AND COALESCE(archived_at_utc, '') = ''
+              AND length(body) > ?
+            """,
+            (normalized_project, WRITE_BODY_LENGTH_WARNING_THRESHOLD),
+        ).fetchone()[0]
+    )
+    zero_hit_record_count = int(
+        connection.execute(
+            """
+            SELECT COUNT(*)
+            FROM memory_records
+            WHERE project_key = ?
+              AND status IN ('valid', 'unverified', 'conflicted')
+              AND COALESCE(archived_at_utc, '') = ''
+              AND COALESCE(hit_count, 0) = 0
+            """,
+            (normalized_project,),
+        ).fetchone()[0]
+    )
+    alias_count = int(
+        connection.execute(
+            "SELECT COUNT(*) FROM memory_aliases WHERE project_key = ?",
+            (normalized_project,),
+        ).fetchone()[0]
+    )
+    archived_count = int(
+        connection.execute(
+            """
+            SELECT COUNT(*)
+            FROM memory_records
+            WHERE project_key = ?
+              AND COALESCE(archived_at_utc, '') <> ''
+            """,
+            (normalized_project,),
+        ).fetchone()[0]
+    )
+    return {
+        "projectKey": normalized_project,
+        "dryRun": dry_run,
+        "archiveTaskDays": archive_task_days,
+        "countsByStatus": counts_by_status,
+        "conflictedIds": conflicted_ids,
+        "staleIds": stale_ids,
+        "orphanFactCount": orphan_fact_count,
+        "longRecordCount": long_record_count,
+        "zeroHitRecordCount": zero_hit_record_count,
+        "aliasCount": alias_count,
+        "archivedCount": archived_count,
+        "newlyArchivedIds": archive_candidate_ids,
+        "newlyArchivedCount": len(archive_candidate_ids),
+    }

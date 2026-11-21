@@ -566,6 +566,82 @@ class ProjectMemoryCliTests(unittest.TestCase):
         self.assertEqual(del_payload["tool"], "ue_memory_alias_delete")
         self.assertTrue(del_payload["deleted"])
 
+    def test_cli_maintain_archives_old_ephemeral_records_and_reports_health_summary(self) -> None:
+        self.service.upsert_alias(
+            alias="盔甲",
+            canonical="Genmech",
+            scope_roots=("/Game/Characters/Genmech",),
+        )
+        # Add an orphan projectFact (no node_id, no non-project scope, no revision_set) with body > 1500 chars.
+        orphan_long = self.service.add_record(
+            MemoryRecordDraft(
+                project_key=PROJECT,
+                record_type=MemoryRecordType.PROJECT_FACT,
+                subject_key="fact:orphan-long",
+                title="Orphan long fact",
+                body="L" * 1550,
+                source_kind=MemorySourceKind.USER_CONFIRMED,
+            )
+        )
+        self.assertTrue(orphan_long.record_id)
+        # Age self.task so it is older than 30 days.
+        with open_database(self.memory_path, readonly=False, migrate=False) as connection:
+            connection.execute(
+                "UPDATE memory_records SET created_at_utc = '2025-01-01T00:00:00.000Z', "
+                "updated_at_utc = '2025-01-01T00:00:00.000Z' WHERE record_id = ?",
+                (self.task.record_id,),
+            )
+            connection.commit()
+
+        # 1. Dry-run reports newlyArchivedIds without mutating archived_at_utc.
+        dry_payload, dry_code = run(
+            self.parse(
+                "memory",
+                "maintain",
+                "--archive-task-days",
+                "30",
+                "--dry-run",
+                *self.memory_arguments(),
+            )
+        )
+        self.assertEqual(dry_code, 0)
+        self.assertEqual(dry_payload["tool"], "ue_memory_maintain")
+        self.assertTrue(dry_payload["dryRun"])
+        self.assertIn(self.task.record_id, dry_payload["newlyArchivedIds"])
+        self.assertEqual(dry_payload["archivedCount"], 0)
+        self.assertEqual(
+            self.service.get_record(self.task.record_id, record_hit=False).archived_at_utc,
+            "",
+        )
+
+        # 2. Real maintain run sets archived_at_utc (never physical DELETE) and reports health summary.
+        self.build_index("rev-mismatch")
+        real_payload, real_code = run(
+            self.parse(
+                "memory",
+                "maintain",
+                "--archive-task-days",
+                "30",
+                "--index-database",
+                str(self.index_path),
+                *self.memory_arguments(),
+            )
+        )
+        self.assertEqual(real_code, 0)
+        self.assertFalse(real_payload["dryRun"])
+        self.assertEqual(real_payload["archivedCount"], 1)
+        self.assertIn(self.task.record_id, real_payload["newlyArchivedIds"])
+        self.assertEqual(real_payload["aliasCount"], 1)
+        self.assertGreaterEqual(real_payload["orphanFactCount"], 1)
+        self.assertGreaterEqual(real_payload["longRecordCount"], 1)
+        self.assertGreaterEqual(real_payload["zeroHitRecordCount"], 1)
+        self.assertIn("countsByStatus", real_payload)
+        self.assertIn("conflictedIds", real_payload)
+        self.assertIn("staleIds", real_payload)
+        self.assertIn("indexValidation", real_payload)
+        archived_task = self.service.get_record(self.task.record_id, record_hit=False)
+        self.assertTrue(archived_task.archived_at_utc)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -401,6 +401,40 @@ class ReadModelTests(KnowledgeViewServerFixture):
         asset = payload["assetDatabase"]  # type: ignore[index]
         self.assertTrue(asset["present"])
         self.assertEqual(2, asset["assetCount"])
+        self.assertIn("archivedCount", memory)
+        self.assertIn("zeroHitCount", memory)
+        self.assertIn("aliasCount", memory)
+        self.assertIn("aliases", memory)
+
+    def test_aliases_and_health_counters_are_exposed_read_only(self) -> None:
+        with open_project_memory_database(self.memory_path) as connection:
+            from ue_agent_kit.project_memory import upsert_memory_alias
+
+            upsert_memory_alias(
+                connection,
+                project_key=PROJECT,
+                alias="盔甲",
+                canonical="Genmech",
+                scope_roots=("/Game/Characters/Genmech",),
+                notes="Genmech armor",
+            )
+            connection.execute(
+                "UPDATE memory_records SET archived_at_utc = '2026-11-21T00:00:00Z' WHERE record_id = ?",
+                (self.record_ids["valid"],),
+            )
+            connection.commit()
+
+        status, status_payload = self.get("/api/status")
+        self.assertEqual(200, status)
+        self.assertEqual(1, status_payload["archivedCount"])  # type: ignore[index]
+        self.assertEqual(1, status_payload["aliasCount"])  # type: ignore[index]
+        self.assertGreaterEqual(status_payload["zeroHitCount"], 1)  # type: ignore[index]
+        self.assertEqual("Genmech", status_payload["aliases"][0]["canonical"])  # type: ignore[index]
+
+        alias_status, alias_payload = self.get("/api/aliases?q=" + quote("盔甲"))
+        self.assertEqual(200, alias_status)
+        self.assertEqual(1, alias_payload["aliasCount"])  # type: ignore[index]
+        self.assertEqual("Genmech", alias_payload["aliases"][0]["canonical"])  # type: ignore[index]
 
     def test_tree_lazy_navigation(self) -> None:
         status, payload = self.get("/api/tree?limit=200")

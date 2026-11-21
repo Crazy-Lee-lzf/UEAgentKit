@@ -445,6 +445,29 @@ def build_parser() -> argparse.ArgumentParser:
     alias_delete.add_argument("alias_pos", nargs="?", default="", metavar="alias")
     alias_delete.add_argument("--alias", dest="alias_opt", default="")
 
+    memory_maintain = memory_subparsers.add_parser(
+        "maintain",
+        help="Run lightweight Project Memory maintenance (optional index validation, old taskRecord archival, health summary).",
+    )
+    _add_memory_arguments(memory_maintain)
+    memory_maintain.add_argument(
+        "--index-database",
+        type=Path,
+        default=None,
+        help="Optional immutable index database used to validate record Revisions.",
+    )
+    memory_maintain.add_argument(
+        "--archive-task-days",
+        type=int,
+        default=30,
+        help="Archive taskRecord and runtimeEvidence entries older than this many days (default: 30).",
+    )
+    memory_maintain.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Report candidates and health summary without modifying the database.",
+    )
+
     patch_parser = subparsers.add_parser("patch", help="Inspect or validate declarative Blueprint patches.")
     patch_subparsers = patch_parser.add_subparsers(dest="patch_command", required=True)
 
@@ -857,6 +880,17 @@ def run(args: argparse.Namespace) -> tuple[Any, int]:
                     "deleted": deleted,
                 }, 0
             raise RuntimeError("Unsupported Project Memory alias command.")
+        if args.memory_command == "maintain":
+            summary = memory_service.maintain(
+                index_database_path=args.index_database,
+                archive_task_days=args.archive_task_days,
+                dry_run=bool(args.dry_run),
+            )
+            return {
+                "schemaVersion": "1.0",
+                "tool": "ue_memory_maintain",
+                **summary,
+            }, 0
         raise RuntimeError("Unsupported Project Memory command.")
 
     if args.command == "patch" and args.patch_command == "operations":

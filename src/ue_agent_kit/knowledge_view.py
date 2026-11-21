@@ -46,6 +46,7 @@ from .project_memory import (
     MemoryStatus,
     _fts_match_query,
     get_memory_record,
+    list_memory_aliases,
     open_project_memory_database,
 )
 
@@ -290,6 +291,51 @@ class KnowledgeViewReadService:
                         (self.project_key,),
                     ).fetchone()[0]
                 )
+                archived_count = int(
+                    connection.execute(
+                        "SELECT COUNT(*) FROM memory_records WHERE COALESCE(archived_at_utc, '') <> ''"
+                    ).fetchone()[0]
+                )
+                zero_hit_count = int(
+                    connection.execute(
+                        "SELECT COUNT(*) FROM memory_records "
+                        "WHERE COALESCE(hit_count, 0) = 0 AND COALESCE(archived_at_utc, '') = ''"
+                    ).fetchone()[0]
+                )
+                if self.project_key:
+                    alias_items = [
+                        item.to_payload()
+                        for item in list_memory_aliases(connection, project_key=self.project_key)
+                    ]
+                else:
+                    alias_rows = connection.execute(
+                        "SELECT alias_id, project_key, alias, alias_lower, canonical, "
+                        "scope_roots_json, notes, created_at_utc, updated_at_utc "
+                        "FROM memory_aliases ORDER BY alias_lower ASC, alias_id ASC"
+                    ).fetchall()
+                    alias_items = [
+                        {
+                            "aliasId": str(row[0]),
+                            "projectKey": str(row[1]),
+                            "alias": str(row[2]),
+                            "aliasLower": str(row[3]),
+                            "canonical": str(row[4]),
+                            "scopeRoots": json.loads(str(row[5] or "[]")),
+                            "notes": str(row[6] or ""),
+                            "createdAtUtc": str(row[7]),
+                            "updatedAtUtc": str(row[8]),
+                        }
+                        for row in alias_rows
+                    ]
+                alias_count = len(alias_items)
+                payload["memoryDatabase"]["archivedCount"] = archived_count
+                payload["memoryDatabase"]["zeroHitCount"] = zero_hit_count
+                payload["memoryDatabase"]["aliasCount"] = alias_count
+                payload["memoryDatabase"]["aliases"] = alias_items
+                payload["archivedCount"] = archived_count
+                payload["zeroHitCount"] = zero_hit_count
+                payload["aliasCount"] = alias_count
+                payload["aliases"] = alias_items
         else:
             payload["memoryDatabase"]["error"] = "memoryDatabaseMissing"
         asset_path = self.config.database
@@ -476,7 +522,10 @@ class KnowledgeViewReadService:
             rows = connection.execute(
                 f"""
                 SELECT r.record_id, r.title, r.subject_key, r.record_type, r.source_kind,
-                       r.status, r.observed_at_utc, r.updated_at_utc, r.body
+                       r.status, r.observed_at_utc, r.updated_at_utc, r.body,
+                       COALESCE(r.hit_count, 0) AS hit_count,
+                       COALESCE(r.last_used_at_utc, '') AS last_used_at_utc,
+                       COALESCE(r.archived_at_utc, '') AS archived_at_utc
                 FROM memory_records AS r {joins}
                 WHERE {where}
                 ORDER BY r.updated_at_utc DESC, r.record_id DESC
@@ -500,6 +549,9 @@ class KnowledgeViewReadService:
                         "updatedAtUtc": str(row["updated_at_utc"]),
                         "bodyPreview": preview,
                         "bodyTruncated": len(body) > len(preview),
+                        "hitCount": int(row["hit_count"]),
+                        "lastUsedAtUtc": str(row["last_used_at_utc"]),
+                        "archivedAtUtc": str(row["archived_at_utc"]),
                     }
                 )
             return {
@@ -648,6 +700,28 @@ class KnowledgeViewReadService:
                 "schemaVersion": KNOWLEDGE_VIEW_SCHEMA_VERSION,
                 "query": query,
                 "itemCount": len(items),
+                "items": items,
+            }
+
+    def aliases(self, *, query: str = "") -> dict[str, Any]:
+        with self._memory_connection() as connection:
+            if self.project_key:
+                items = [
+                    item.to_payload()
+                    for item in list_memory_aliases(
+                        connection,
+                        project_key=self.project_key,
+                        query=query,
+                    )
+                ]
+            else:
+                items = []
+            return {
+                "schemaVersion": KNOWLEDGE_VIEW_SCHEMA_VERSION,
+                "projectKey": self.project_key,
+                "aliasCount": len(items),
+                "itemCount": len(items),
+                "aliases": items,
                 "items": items,
             }
 
@@ -1315,6 +1389,7 @@ _QUERY_PARAMS: dict[str, frozenset[str]] = {
     ),
     "/api/work": frozenset({"status", "limit", "offset"}),
     "/api/search": frozenset({"q", "limit"}),
+    "/api/aliases": frozenset({"q", "query"}),
     # V2 visualization routes (frozen V2 plan section 4)
     "/api/graph": frozenset({"root", "depth", "direction", "limit", "stress"}),
     "/api/impact": frozenset({"limit", "offset", "kind"}),
@@ -1394,6 +1469,9 @@ class KnowledgeViewHandler(BaseHTTPRequestHandler):
                 _send_json(self, 200, self.service.work_detail(work_item_id))
             elif path == "/api/search":
                 self._handle_search(query)
+            elif path == "/api/aliases":
+                q = _single_query_value(query, "query") or _single_query_value(query, "q")
+                _send_json(self, 200, self.service.aliases(query=q))
             elif path == "/api/graph":
                 self._handle_graph(query)
             elif path == "/api/coverage":

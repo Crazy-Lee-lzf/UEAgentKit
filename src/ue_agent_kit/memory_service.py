@@ -67,6 +67,7 @@ from .project_memory import (
     invalidate_memory_revisions,
     list_memory_aliases,
     list_memory_records,
+    maintain_project_memory,
     mark_memory_record_superseded,
     match_memory_aliases,
     open_project_memory_database,
@@ -738,6 +739,36 @@ class ProjectMemoryService:
                 paths=paths,
                 max_hints=max_hints,
             )
+
+    def maintain(
+        self,
+        *,
+        index_database_path: Path | None = None,
+        archive_task_days: int = 30,
+        dry_run: bool = False,
+        now_utc: str = "",
+    ) -> dict[str, Any]:
+        validation_payload: dict[str, Any] | None = None
+        if index_database_path is not None and not dry_run:
+            validation = self.validate_against_index(index_database_path)
+            validation_payload = {
+                "indexedAssetCount": validation.indexed_asset_count,
+                "unrevisionedAssetCount": validation.unrevisioned_asset_count,
+                "checkedRecordIds": list(validation.invalidation.checked_record_ids),
+                "staleRecordIds": list(validation.invalidation.stale_record_ids),
+                "reasons": validation.invalidation.reasons,
+            }
+        with open_project_memory_database(self.database_path) as connection:
+            summary = maintain_project_memory(
+                connection,
+                project_key=self.project_key,
+                archive_task_days=archive_task_days,
+                dry_run=dry_run,
+                now_utc=now_utc,
+            )
+        if validation_payload is not None:
+            summary["indexValidation"] = validation_payload
+        return summary
 
     def validate_against_index(self, index_database_path: Path) -> ProjectMemoryIndexValidation:
         resolved_index = index_database_path.expanduser().resolve()
