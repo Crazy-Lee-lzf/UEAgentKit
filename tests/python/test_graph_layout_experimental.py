@@ -216,9 +216,23 @@ class ExperimentalGraphLayoutRequestTests(unittest.TestCase):
             build_apply_request(forged)
         self.assertEqual(raised.exception.code, "graph-layout-experimental-preview-mismatch")
 
-    def test_experimental_tools_are_not_in_the_public_registry(self) -> None:
-        self.assertNotIn(APPLY_TOOL_NAME, TOOL_DEFINITIONS_BY_NAME)
-        self.assertNotIn(SAVE_TOOL_NAME, TOOL_DEFINITIONS_BY_NAME)
+    def test_experimental_tools_are_registered_with_experimental_metadata_and_default_off(self) -> None:
+        from ue_agent_kit.tool_registry import tool_names_for_mode
+
+        for name, tier in ((APPLY_TOOL_NAME, "R2"), (SAVE_TOOL_NAME, "R3")):
+            self.assertIn(name, TOOL_DEFINITIONS_BY_NAME)
+            definition = TOOL_DEFINITIONS_BY_NAME[name]
+            self.assertTrue(definition.experimental)
+            self.assertEqual(definition.risk_tier, tier)
+            self.assertNotIn(name, tool_names_for_mode(live_editor_enabled=True, workflow_enabled=True))
+            self.assertIn(
+                name,
+                tool_names_for_mode(
+                    live_editor_enabled=True,
+                    workflow_enabled=True,
+                    experimental_graph_layout_apply=True,
+                ),
+            )
 
     def test_capabilities_require_the_running_editor_to_advertise_opt_in(self) -> None:
         from ue_agent_kit.mcp_server import _capabilities_response

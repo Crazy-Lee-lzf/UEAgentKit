@@ -17,6 +17,8 @@ class ToolDefinition:
     high_level_change: bool = False
     risk_tier: RiskTier = "R0"
     requires_workflow: bool = False
+    experimental: bool = False
+    experimental_gate: str = ""
 
     @property
     def read_only(self) -> bool:
@@ -147,6 +149,54 @@ TOOL_REGISTRY: tuple[ToolDefinition, ...] = (
     ToolDefinition("ue_start_batch_task", "realtime", "planning", "editor.batchTask.start", risk_tier="R0"),
     ToolDefinition("ue_get_batch_task", "realtime", "read", "editor.batchTask.status", risk_tier="R0"),
     ToolDefinition("ue_cancel_batch_task", "realtime", "planning", "editor.batchTask.cancel", risk_tier="R0"),
+    ToolDefinition(
+        "ue_apply_blueprint_graph_layout_experimental",
+        "live-action",
+        "destructive",
+        risk_tier="R2",
+        experimental=True,
+        experimental_gate="graph_layout_apply",
+    ),
+    ToolDefinition(
+        "ue_save_blueprint_graph_layout_experimental",
+        "live-action",
+        "destructive",
+        risk_tier="R3",
+        experimental=True,
+        experimental_gate="graph_layout_apply",
+    ),
+    ToolDefinition(
+        "ue_focus_blueprint_graph",
+        "live-action",
+        "planning",
+        risk_tier="R0",
+        experimental=True,
+        experimental_gate="graphpatch_edit",
+    ),
+    ToolDefinition(
+        "ue_preview_blueprint_patch_experimental",
+        "live-read",
+        "read",
+        risk_tier="R0",
+        experimental=True,
+        experimental_gate="graphpatch_edit",
+    ),
+    ToolDefinition(
+        "ue_apply_blueprint_patch_experimental",
+        "live-action",
+        "destructive",
+        risk_tier="R2",
+        experimental=True,
+        experimental_gate="graphpatch_edit",
+    ),
+    ToolDefinition(
+        "ue_save_blueprint_patch_experimental",
+        "live-action",
+        "planning",
+        risk_tier="R3",
+        experimental=True,
+        experimental_gate="graphpatch_edit",
+    ),
     ToolDefinition("ue_set_property", "live-action", "planning", high_level_change=True, risk_tier="R1", requires_workflow=True),
     ToolDefinition("ue_set_blueprint_default", "live-action", "planning", high_level_change=True, risk_tier="R1", requires_workflow=True),
     ToolDefinition("ue_set_component_property", "live-action", "planning", high_level_change=True, risk_tier="R1", requires_workflow=True),
@@ -296,6 +346,7 @@ LIVE_EDITOR_TOOL_NAMES = [
     for definition in TOOL_REGISTRY
     if definition.group in {"live-read", "live-action", "realtime"}
     and not definition.requires_workflow
+    and not definition.experimental
     and definition.name not in replaced_tool_names()
 ]
 WORKFLOW_TOOL_NAMES = [definition.name for definition in TOOL_REGISTRY if definition.requires_workflow]
@@ -311,8 +362,27 @@ LIVE_EDITOR_METHODS = {
     definition.name: definition.live_method
     for definition in TOOL_REGISTRY
     if definition.group in {"live-read", "live-action", "realtime"}
+    and not definition.experimental
     and definition.live_method
 }
+
+
+def _experimental_gate_enabled(
+    definition: ToolDefinition,
+    *,
+    live_editor_enabled: bool,
+    experimental_graph_layout_apply: bool,
+    experimental_graphpatch_edit: bool,
+) -> bool:
+    if not definition.experimental:
+        return True
+    if not live_editor_enabled:
+        return False
+    if definition.experimental_gate == "graph_layout_apply":
+        return experimental_graph_layout_apply
+    if definition.experimental_gate == "graphpatch_edit":
+        return experimental_graphpatch_edit
+    return False
 
 
 def tool_definitions_for_mode(
@@ -321,6 +391,8 @@ def tool_definitions_for_mode(
     workflow_enabled: bool,
     memory_enabled: bool = False,
     source_control_enabled: bool = False,
+    experimental_graph_layout_apply: bool = False,
+    experimental_graphpatch_edit: bool = False,
 ) -> list[ToolDefinition]:
     enabled_groups: set[ToolGroup] = {"query"}
     if memory_enabled:
@@ -334,7 +406,13 @@ def tool_definitions_for_mode(
     return [
         definition
         for definition in TOOL_REGISTRY
-        if (
+        if _experimental_gate_enabled(
+            definition,
+            live_editor_enabled=live_editor_enabled,
+            experimental_graph_layout_apply=experimental_graph_layout_apply,
+            experimental_graphpatch_edit=experimental_graphpatch_edit,
+        )
+        and (
             (definition.group in enabled_groups and not definition.requires_workflow)
             or (workflow_enabled and definition.requires_workflow)
         )
@@ -466,6 +544,8 @@ def tool_names_for_profile(
     workflow_enabled: bool = False,
     memory_enabled: bool = False,
     source_control_enabled: bool = False,
+    experimental_graph_layout_apply: bool = False,
+    experimental_graphpatch_edit: bool = False,
 ) -> list[str]:
     """Mode-filtered tool names, further narrowed by one profile."""
 
@@ -477,6 +557,8 @@ def tool_names_for_profile(
             workflow_enabled=workflow_enabled,
             memory_enabled=memory_enabled,
             source_control_enabled=source_control_enabled,
+            experimental_graph_layout_apply=experimental_graph_layout_apply,
+            experimental_graphpatch_edit=experimental_graphpatch_edit,
         )
         if (tool_group_for_name(name) or "query") in allowed
     ]
@@ -488,6 +570,8 @@ def tool_names_for_mode(
     workflow_enabled: bool = False,
     memory_enabled: bool = False,
     source_control_enabled: bool = False,
+    experimental_graph_layout_apply: bool = False,
+    experimental_graphpatch_edit: bool = False,
 ) -> list[str]:
     return [
         definition.name
@@ -496,6 +580,8 @@ def tool_names_for_mode(
             workflow_enabled=workflow_enabled,
             memory_enabled=memory_enabled,
             source_control_enabled=source_control_enabled,
+            experimental_graph_layout_apply=experimental_graph_layout_apply,
+            experimental_graphpatch_edit=experimental_graphpatch_edit,
         )
     ]
 
@@ -506,6 +592,8 @@ def consolidated_tool_names_for_mode(
     workflow_enabled: bool = False,
     memory_enabled: bool = False,
     source_control_enabled: bool = False,
+    experimental_graph_layout_apply: bool = False,
+    experimental_graphpatch_edit: bool = False,
 ) -> list[str]:
     """Registered names for one mode with every replaced per-verb name removed.
 
@@ -521,6 +609,8 @@ def consolidated_tool_names_for_mode(
             workflow_enabled=workflow_enabled,
             memory_enabled=memory_enabled,
             source_control_enabled=source_control_enabled,
+            experimental_graph_layout_apply=experimental_graph_layout_apply,
+            experimental_graphpatch_edit=experimental_graphpatch_edit,
         )
         if name not in replaced
     ]
@@ -533,6 +623,8 @@ def effective_tool_names_for_profile(
     workflow_enabled: bool = False,
     memory_enabled: bool = False,
     source_control_enabled: bool = False,
+    experimental_graph_layout_apply: bool = False,
+    experimental_graphpatch_edit: bool = False,
 ) -> list[str]:
     """What a client actually receives: profile minus replaced names plus consolidated tools."""
 
@@ -542,6 +634,8 @@ def effective_tool_names_for_profile(
         workflow_enabled=workflow_enabled,
         memory_enabled=memory_enabled,
         source_control_enabled=source_control_enabled,
+        experimental_graph_layout_apply=experimental_graph_layout_apply,
+        experimental_graphpatch_edit=experimental_graphpatch_edit,
     )
 
 
@@ -552,6 +646,8 @@ def effective_tool_names_for_selection(
     workflow_enabled: bool = False,
     memory_enabled: bool = False,
     source_control_enabled: bool = False,
+    experimental_graph_layout_apply: bool = False,
+    experimental_graphpatch_edit: bool = False,
 ) -> list[str]:
     """What a client receives for a resolved group selection (``None`` keeps everything)."""
 
@@ -561,10 +657,24 @@ def effective_tool_names_for_selection(
         workflow_enabled=workflow_enabled,
         memory_enabled=memory_enabled,
         source_control_enabled=source_control_enabled,
+        experimental_graph_layout_apply=experimental_graph_layout_apply,
+        experimental_graphpatch_edit=experimental_graphpatch_edit,
     ):
         if tool_group_is_allowed(selection, name):
             names.append(name)
     return names
+
+
+def _tool_descriptor(definition: ToolDefinition) -> dict[str, object]:
+    descriptor: dict[str, object] = {
+        "name": definition.name,
+        "readOnly": definition.read_only,
+        "destructive": definition.destructive,
+        "riskTier": definition.risk_tier,
+    }
+    if definition.experimental:
+        descriptor["experimental"] = True
+    return descriptor
 
 
 def tool_descriptors_for_mode(
@@ -573,22 +683,21 @@ def tool_descriptors_for_mode(
     workflow_enabled: bool,
     memory_enabled: bool = False,
     source_control_enabled: bool = False,
+    experimental_graph_layout_apply: bool = False,
+    experimental_graphpatch_edit: bool = False,
 ) -> list[dict[str, object]]:
     """Descriptors for what a client can actually call: replaced names excluded."""
 
     replaced = replaced_tool_names()
     return [
-        {
-            "name": definition.name,
-            "readOnly": definition.read_only,
-            "destructive": definition.destructive,
-            "riskTier": definition.risk_tier,
-        }
+        _tool_descriptor(definition)
         for definition in tool_definitions_for_mode(
             live_editor_enabled=live_editor_enabled,
             workflow_enabled=workflow_enabled,
             memory_enabled=memory_enabled,
             source_control_enabled=source_control_enabled,
+            experimental_graph_layout_apply=experimental_graph_layout_apply,
+            experimental_graphpatch_edit=experimental_graphpatch_edit,
         )
         if definition.name not in replaced
     ]

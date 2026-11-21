@@ -413,65 +413,18 @@ def _capabilities_response(
             "transport": "stdio",
             "mode": _server_mode(write_tools_enabled, commit_enabled, memory_enabled),
         },
-        "tools": (
-            [
-                descriptor
-                for descriptor in tool_descriptors_for_mode(
-                    live_editor_enabled=live_editor_enabled,
-                    workflow_enabled=write_tools_enabled,
-                    memory_enabled=memory_enabled,
-                    source_control_enabled=source_control_enabled,
-                )
-                if tool_group_is_allowed(tool_selection, str(descriptor["name"]))
-            ]
-            + (
-                [
-                    {
-                        "name": EXPERIMENTAL_APPLY_TOOL_NAME,
-                        "readOnly": False,
-                        "destructive": True,
-                        "riskTier": "R2",
-                        "experimental": True,
-                    },
-                    {
-                        "name": EXPERIMENTAL_SAVE_TOOL_NAME,
-                        "readOnly": False,
-                        "destructive": True,
-                        "riskTier": "R3",
-                        "experimental": True,
-                    },
-                ]
-                if live_editor_enabled and experimental_graph_layout_apply
-                else []
+        "tools": [
+            descriptor
+            for descriptor in tool_descriptors_for_mode(
+                live_editor_enabled=live_editor_enabled,
+                workflow_enabled=write_tools_enabled,
+                memory_enabled=memory_enabled,
+                source_control_enabled=source_control_enabled,
+                experimental_graph_layout_apply=experimental_graph_layout_apply,
+                experimental_graphpatch_edit=experimental_graphpatch_edit,
             )
-            + (
-                [
-                    {
-                        "name": EXPERIMENTAL_PATCH_PREVIEW_TOOL_NAME,
-                        "readOnly": True,
-                        "destructive": False,
-                        "riskTier": "R0",
-                        "experimental": True,
-                    },
-                    {
-                        "name": EXPERIMENTAL_PATCH_APPLY_TOOL_NAME,
-                        "readOnly": False,
-                        "destructive": True,
-                        "riskTier": "R2",
-                        "experimental": True,
-                    },
-                    {
-                        "name": EXPERIMENTAL_PATCH_SAVE_TOOL_NAME,
-                        "readOnly": False,
-                        "destructive": False,
-                        "riskTier": "R3",
-                        "experimental": True,
-                    },
-                ]
-                if live_editor_enabled and experimental_graphpatch_edit
-                else []
-            )
-        ),
+            if tool_group_is_allowed(tool_selection, str(descriptor["name"]))
+        ],
         "operations": {
             "available": write_tools_enabled,
             "items": get_operation_registry() if write_tools_enabled else [],
@@ -2212,6 +2165,15 @@ def _apply_mode_preset(args: argparse.Namespace) -> dict[str, Any] | None:
     if mode is None:
         if allow_roots:
             raise ValueError("--allow-root requires --mode dev (when --policy is omitted).")
+        if (
+            not profile_explicit
+            and getattr(args, "tool_groups", None) is None
+            and (
+                getattr(args, "enable_experimental_graphpatch_edit", False)
+                or getattr(args, "enable_experimental_graph_layout_apply", False)
+            )
+        ):
+            args.tool_profile = "live-write"
         return None
     if mode == "read":
         if allow_roots:

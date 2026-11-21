@@ -70,9 +70,11 @@ class ToolProfileRegistryTests(unittest.TestCase):
         self.assertNotIn("ue_memory_get", names)
 
     def test_unknown_tool_names_stay_visible(self) -> None:
-        # Tools registered outside the registry (experimental surfaces) must not
-        # disappear because a profile cannot classify them.
-        self.assertTrue(tool_profile_allows("core", "ue_focus_blueprint_graph"))
+        # Unknown tool names (legacy helpers not classified in the registry)
+        # stay visible, whereas registered experimental tools respect profiles.
+        self.assertTrue(tool_profile_allows("core", "ue_unknown_legacy_helper"))
+        self.assertFalse(tool_profile_allows("core", "ue_focus_blueprint_graph"))
+        self.assertTrue(tool_profile_allows("live-write", "ue_focus_blueprint_graph"))
 
 
 class ProfileFilteredServerTests(unittest.TestCase):

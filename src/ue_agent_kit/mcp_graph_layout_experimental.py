@@ -1,9 +1,10 @@
 """The conditional, explicitly opted-in graph-layout apply/save MCP surface.
 
 These tools are registered only when the MCP operator passes
-``--enable-experimental-graph-layout-apply``.  They are never in
-``TOOL_REGISTRY`` and never available by default.  The running Editor still has
-to opt in at project level and advertise the matching bridge capability.
+``--enable-experimental-graph-layout-apply``.  They are registered in
+``TOOL_REGISTRY`` with ``experimental=True`` and remain unavailable by default.
+The running Editor still has to opt in at project level and advertise the
+matching bridge capability.
 """
 
 from __future__ import annotations

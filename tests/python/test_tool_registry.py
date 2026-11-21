@@ -310,6 +310,7 @@ class ToolRegistryTests(unittest.TestCase):
                 for definition in TOOL_REGISTRY
                 if definition.group in {"live-read", "live-action"}
                 and not definition.requires_workflow
+                and not definition.experimental
                 and definition.name not in replaced_tool_names()
                 and definition.name not in {
                     "ue_preview_blueprint_graph_layout",
@@ -642,6 +643,56 @@ class ToolRegistryTests(unittest.TestCase):
         self.assertEqual(by_name["ue_blueprint_edit"]["riskTier"], "R3")
         self.assertEqual(by_name["ue_source_control_prepare_write"]["riskTier"], "R3")
         self.assertEqual(TOOL_DEFINITIONS_BY_NAME["ue_save_authorized_asset"].risk_tier, "R3")
+
+    def test_experimental_blueprint_tools_registered_in_single_source_of_truth(self) -> None:
+        from ue_agent_kit.tool_registry import tool_names_for_mode
+
+        expected = {
+            "ue_apply_blueprint_graph_layout_experimental": ("R2", True, False),
+            "ue_save_blueprint_graph_layout_experimental": ("R3", True, False),
+            "ue_focus_blueprint_graph": ("R0", False, True),
+            "ue_preview_blueprint_patch_experimental": ("R0", False, True),
+            "ue_apply_blueprint_patch_experimental": ("R2", False, True),
+            "ue_save_blueprint_patch_experimental": ("R3", False, True),
+        }
+        default_names = set(tool_names_for_mode(live_editor_enabled=True, workflow_enabled=True))
+        both_names = set(
+            tool_names_for_mode(
+                live_editor_enabled=True,
+                workflow_enabled=True,
+                experimental_graph_layout_apply=True,
+                experimental_graphpatch_edit=True,
+            )
+        )
+        descriptors = tool_descriptors_for_mode(
+            live_editor_enabled=True,
+            workflow_enabled=True,
+            experimental_graph_layout_apply=True,
+            experimental_graphpatch_edit=True,
+        )
+        by_name = {item["name"]: item for item in descriptors}
+        for name, (tier, is_layout, is_patch) in expected.items():
+            definition = TOOL_DEFINITIONS_BY_NAME[name]
+            self.assertTrue(definition.experimental)
+            self.assertEqual(definition.risk_tier, tier)
+            self.assertNotIn(name, default_names)
+            self.assertIn(name, both_names)
+            self.assertTrue(by_name[name]["experimental"])
+            self.assertEqual(by_name[name]["riskTier"], tier)
+            layout_only = set(
+                tool_names_for_mode(
+                    live_editor_enabled=True,
+                    experimental_graph_layout_apply=True,
+                )
+            )
+            patch_only = set(
+                tool_names_for_mode(
+                    live_editor_enabled=True,
+                    experimental_graphpatch_edit=True,
+                )
+            )
+            self.assertEqual(name in layout_only, is_layout)
+            self.assertEqual(name in patch_only, is_patch)
 
 
 if __name__ == "__main__":

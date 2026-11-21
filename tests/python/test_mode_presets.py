@@ -123,6 +123,71 @@ class ModePresetTests(unittest.TestCase):
         )
         self.assertEqual(code, 0)
 
+    def test_capabilities_and_list_tools_match_registry_with_experimental_and_dev_mode(self) -> None:
+        import asyncio
+        from types import SimpleNamespace
+        from ue_agent_kit.patches import synthesize_dev_policy
+        from ue_agent_kit.tool_registry import TOOL_DEFINITIONS_BY_NAME
+        from ue_agent_kit.workflow_common import PatchWorkflowConfig
+
+        class _LiveStub:
+            def __init__(self, project_path: Path) -> None:
+                self.config = SimpleNamespace(project_path=project_path)
+
+            def status(self) -> dict[str, object]:
+                return {
+                    "state": "available",
+                    "pieState": "stopped",
+                    "capabilities": [
+                        "editor.previewBlueprintPatchExperimental",
+                        "editor.applyBlueprintPatchExperimental",
+                        "editor.saveBlueprintPatchExperimental",
+                        "editor.applyBlueprintGraphLayoutExperimental",
+                        "editor.saveBlueprintGraphLayoutExperimental",
+                    ],
+                }
+
+        work_root = TOOL_ROOT / "Output" / "_tmp_4c_test"
+        backup_root = TOOL_ROOT / "Backups" / "_tmp_4c_test"
+        try:
+            config = PatchWorkflowConfig(
+                tool_root=TOOL_ROOT,
+                engine_root=None,
+                project_path=self.uproject,
+                policy_path=None,
+                revision_export=None,
+                work_root=work_root,
+                backup_root=backup_root,
+                commit_enabled=True,
+                subprocess_enabled=False,
+                inline_policy=synthesize_dev_policy("ModeGame", commit_enabled=True),
+                require_engine_binaries=False,
+            )
+            for profile, exp_layout, exp_patch in (
+                ("live-write", False, True),
+                ("full", True, True),
+                ("live", False, False),
+            ):
+                with self.subTest(profile=profile, exp_layout=exp_layout, exp_patch=exp_patch):
+                    server = mcp_server.create_mcp_server(
+                        self.db_path,
+                        workflow_config=config,
+                        live_editor_service=_LiveStub(self.uproject),  # type: ignore[arg-type]
+                        tool_profile=profile,
+                        experimental_graph_layout_apply=exp_layout,
+                        experimental_graphpatch_edit=exp_patch,
+                    )
+                    listed = [tool.name for tool in asyncio.run(server.list_tools())]
+                    self.assertTrue(all(name in TOOL_DEFINITIONS_BY_NAME for name in listed))
+                    _, capabilities = asyncio.run(server.call_tool("ue_get_capabilities", {}))
+                    advertised = [entry["name"] for entry in capabilities["tools"]]
+                    self.assertEqual(listed, advertised)
+        finally:
+            import shutil
+
+            shutil.rmtree(work_root, ignore_errors=True)
+            shutil.rmtree(backup_root, ignore_errors=True)
+
 
 if __name__ == "__main__":
     unittest.main()
