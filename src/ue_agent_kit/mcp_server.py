@@ -255,7 +255,7 @@ def _server_instructions(
         else "Persistent Project Memory is not configured. "
     )
     memory_workflow_text = (
-        'After ue_patch(action="verify") succeeds or ue_patch(action="rollback") completes a verified Commit, call '
+        'After ue_live_write(action="verify") completes independent persisted verification, call '
         "ue_memory_write with memoryTaskEvidence.arguments unchanged; never invent or edit "
         "its Patch, Backup Manifest, Validation Evidence, or Revision references. "
         if memory_enabled and write_tools_enabled
@@ -270,10 +270,10 @@ def _server_instructions(
             + ("This server cannot execute shell commands or write assets.")
         )
     commit_text = (
-        "Explicit Commit and rollback Commit are enabled, but each requires a successful prior Dry Run, "
-        "a one-time session receipt, and an exact confirmation phrase."
+        "Live Editor authorized save is enabled, requiring Preview, a one-time session receipt, "
+        "an exact confirmation phrase, and independent reload verification."
         if commit_enabled
-        else "Planning, Dry Run, and independent verification are enabled; Commit and rollback Commit are disabled."
+        else "Planning and live in-memory editing are enabled; authorized package save is disabled."
     )
     return (
         "Fixed-project UE Agent Kit workflow. "
@@ -281,8 +281,9 @@ def _server_instructions(
         + live_text
         + memory_text
         + "Prefer ue_set_property, ue_asset_property, and ue_datatable for common Blueprint, asset, Material Instance, and DataTable changes. "
-        "They create a strict Plan by default and may run Plan plus Dry Run, but never Commit. Use ue_patch(action=\"apply\") only "
-        "with the returned planId and one-time Dry Run receipt. When a request contains multiple W4 operations "
+        "They create a strict Plan and apply into live Unreal Editor memory via ue_asset_property(action=\"apply\") "
+        "(or ue_live_write(action=\"apply_batch\")) before explicit authorized save via ue_blueprint_edit(action=\"save\"). "
+        "When a request contains multiple W4 operations "
         "(setAssetProperty, setVariableDefault, setComponentProperty, setPinDefault), prefer the read-only "
         "ue_live_write(action=\"plan_batch\") planner. The low-level ue_patch(action=\"plan\") remains available for "
         "registered Operations not covered by a high-level Tool. Tool arguments cannot choose filesystem paths, policies, projects, "
@@ -361,7 +362,7 @@ def _capabilities_response(
         memory_enabled
         and write_tools_enabled
         and tool_group_is_allowed(tool_selection, "ue_memory_write")
-        and tool_group_is_allowed(tool_selection, "ue_patch")
+        and tool_group_is_allowed(tool_selection, "ue_live_write")
     )
     experimental_registered = bool(live_editor_enabled and experimental_graph_layout_apply)
     observed_capabilities = (
@@ -913,7 +914,7 @@ def _capabilities_response(
             "revisionAware": True,
             "workflowEvidenceHandoff": memory_handoff,
             "workflowEvidenceSourceTools": (
-                ['ue_patch(action="verify")', 'ue_patch(action="rollback")']
+                ['ue_live_write(action="verify")']
                 if memory_handoff
                 else []
             ),
@@ -929,7 +930,7 @@ def _capabilities_response(
         "highLevelChanges": {
             "available": write_tools_enabled,
             "tools": HIGH_LEVEL_WRITE_TOOL_NAMES if write_tools_enabled else [],
-            "modes": ["Plan", "DryRun"],
+            "modes": ["Plan"],
             "defaultMode": "Plan",
             "commitSupportedDirectly": False,
             "commitUsesApplyReceiptWorkflow": True,

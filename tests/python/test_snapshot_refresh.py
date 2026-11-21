@@ -201,7 +201,7 @@ class SnapshotRefreshTests(unittest.TestCase):
         self.work_root = self.tool_root / "Output" / "McpWorkflow"
         self.backup_root = self.tool_root / "Backups" / "McpWorkflow"
         self.database = self.tool_root / ".data" / "ue_agent_kit.sqlite3"
-        for script in ("RunPatch.ps1", "RunRollback.ps1", "RunAssetCatalog.ps1"):
+        for script in ("RunAssetCatalog.ps1",):
             script_path = self.tool_root / "scripts" / script
             script_path.parent.mkdir(parents=True, exist_ok=True)
             script_path.write_text("# fixture\n", encoding="utf-8")

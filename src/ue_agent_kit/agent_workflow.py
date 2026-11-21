@@ -8,13 +8,11 @@ from typing import Any
 
 from . import patches as _patches_compat
 from .workflow_common import (
-    ApplyRecord,
     AuthorizedSaveRollbackDryRunRecord,
     CHECKPOINT_RECORD_SCHEMA_VERSION,
     CRASH_EXIT_CODES,
     CRASH_MARKERS,
     DEVELOPMENT_LINE,
-    DryRunRecord,
     HIGH_LEVEL_CHANGE_MODES,
     LIVE_WRITE_JOURNAL_SCHEMA_VERSION,
     LiveApplyRecord,
@@ -28,7 +26,6 @@ from .workflow_common import (
     PlanRecord,
     ProcessResult,
     ProcessRunner,
-    RollbackDryRunRecord,
     SaveAuthorizationRecord,
     WORKFLOW_SCHEMA_VERSION,
     WorkflowCommonBase,
@@ -52,12 +49,10 @@ from .workflow_common import (
     _parse_ue_struct_literal,
     _read_json,
     _report_id,
-    _rollback_memory_task_evidence,
     _safe_report,
     _safe_tail,
     _sha256_bytes,
     _validation_error,
-    _verified_memory_task_evidence,
     live_write_stable_target_key,
 )
 from .workflow_plan import WorkflowPlanMixin
@@ -94,13 +89,11 @@ def _write_json_atomic(path: Path, value: Any) -> None:
 validate_patch = _patches_compat.validate_patch
 
 __all__ = [
-    'ApplyRecord',
     'AuthorizedSaveRollbackDryRunRecord',
     'CHECKPOINT_RECORD_SCHEMA_VERSION',
     'CRASH_EXIT_CODES',
     'CRASH_MARKERS',
     'DEVELOPMENT_LINE',
-    'DryRunRecord',
     'HIGH_LEVEL_CHANGE_MODES',
     'LIVE_WRITE_JOURNAL_SCHEMA_VERSION',
     'LiveApplyRecord',
@@ -114,7 +107,6 @@ __all__ = [
     'PlanRecord',
     'ProcessResult',
     'ProcessRunner',
-    'RollbackDryRunRecord',
     'SaveAuthorizationRecord',
     'WORKFLOW_SCHEMA_VERSION',
     'WorkflowCommonBase',
@@ -139,15 +131,12 @@ __all__ = [
     '_parse_ue_struct_literal',
     '_read_json',
     '_report_id',
-    '_rollback_memory_task_evidence',
     '_safe_report',
     '_safe_tail',
     '_sha256_bytes',
     '_validation_error',
-    '_verified_memory_task_evidence',
     '_write_json_atomic',
     'live_write_stable_target_key',
-    'validate_patch',
     'validate_patch',
 ]
 

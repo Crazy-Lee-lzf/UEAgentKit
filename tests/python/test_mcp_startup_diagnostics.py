@@ -77,7 +77,7 @@ class WorkflowConfigDiagnosticsTests(unittest.TestCase):
         self.root = Path(self.temporary.name)
         self.tool_root = self.root / "tool"
         (self.tool_root / "scripts").mkdir(parents=True)
-        for name in ("RunPatch.ps1", "RunRollback.ps1", "RunAssetCatalog.ps1"):
+        for name in ("RunAssetCatalog.ps1",):
             (self.tool_root / "scripts" / name).write_text("# fixture\n", encoding="utf-8")
         (self.tool_root / "Output").mkdir()
         (self.tool_root / "Backups").mkdir()
@@ -118,10 +118,10 @@ class WorkflowConfigDiagnosticsTests(unittest.TestCase):
         self.assertIn("-Output directory", message)
 
     def test_missing_tool_script_names_the_file(self) -> None:
-        (self.tool_root / "scripts" / "RunPatch.ps1").unlink()
+        (self.tool_root / "scripts" / "RunAssetCatalog.ps1").unlink()
         with self.assertRaises(WorkflowError) as raised:
             PatchWorkflowService(object(), self.config())  # type: ignore[arg-type]
-        self.assertIn("RunPatch.ps1", str(raised.exception))
+        self.assertIn("RunAssetCatalog.ps1", str(raised.exception))
 
     def test_valid_configuration_still_builds_the_service(self) -> None:
         export_root = self.root / "Output" / "AssetCatalog"

@@ -58,7 +58,6 @@ def validate_version_sources(expected_version: str | None = None, *, require_rel
         "src/ue_agent_kit/__init__.py": f'__version__ = "{version}"',
         "src/ue_agent_kit/backups.py": f'TOOL_VERSION = "{version}"',
         "src/ue_agent_kit/fixtures.py": f'FIXTURE_TOOL_VERSION = "{version}"',
-        "scripts/RunScalarPatchRegression.ps1": f'toolVersion = "{version}"',
         "Plugin/UEAgentKit/Source/UEAgentKitEditor/Private/AssetCatalogExportCommandlet.cpp": (
             f'ExporterVersion = TEXT("{version}")'
         ),
@@ -95,8 +94,6 @@ def validate_version_sources(expected_version: str | None = None, *, require_rel
     )
 
     field_sources = {
-        "Plugin/UEAgentKit/Source/UEAgentKitEditor/Private/AssetPatchCommandlet.cpp": "executorVersion",
-        "Plugin/UEAgentKit/Source/UEAgentKitEditor/Private/BlueprintPatchCommandlet.cpp": "executorVersion",
         "Plugin/UEAgentKit/Source/UEAgentKitEditor/Private/BlueprintContextExportCommandlet.cpp": "exporterVersion",
     }
     for relative, field_name in field_sources.items():

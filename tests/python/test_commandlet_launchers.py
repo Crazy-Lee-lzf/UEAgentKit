@@ -15,7 +15,6 @@ SCRIPTS = TOOL_ROOT / "scripts"
 # The commandlet launchers the MCP write chain spawns.  Each one starts its own
 # UnrealEditor-Cmd, so each one needs the port argument.
 COMMANDLET_SCRIPTS = (
-    "RunPatch.ps1",
     "RunAssetCatalog.ps1",
     "RunExport.ps1",
     "RunReflectionExport.ps1",

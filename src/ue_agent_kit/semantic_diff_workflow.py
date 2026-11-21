@@ -873,7 +873,8 @@ def _artifact_canonical(service: Any, member: Any, stage: str) -> dict[str, Any]
 
 
 def _apply_report(service: Any, member: Any) -> dict[str, Any] | None:
-    apply_record = service._applies.get(member.receipt)
+    applies = getattr(service, "_applies", None)
+    apply_record = applies.get(member.receipt) if isinstance(applies, dict) else None
     if apply_record is not None and isinstance(apply_record.report, dict):
         return apply_record.report
     if not _safe_id(member.plan_id, "plan_"):

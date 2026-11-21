@@ -489,7 +489,7 @@ def register_datatable_tool(
         mode: str = "Plan",
         description: str = "",
     ) -> dict[str, Any]:
-        """One policy-gated DataTable row edit: set_cell, set_row_fields, add_row, remove_row, rename_row (Plan or DryRun)."""
+        """One policy-gated DataTable row edit: set_cell, set_row_fields, add_row, remove_row, rename_row (Plan)."""
 
         try:
             resolved = _resolve_action(
@@ -900,7 +900,7 @@ def register_asset_property_tool(
         transaction_id: str | None = None,
         editor_session_id: str | None = None,
     ) -> dict[str, Any]:
-        """One asset-property entry point: set, set_reference, set_structured (Plan/DryRun), apply, undo, discard.
+        """One asset-property entry point: set, set_reference, set_structured (Plan), apply, undo, discard.
 
         set_reference takes `null` or `{referenceType, path}` where the path must
         already resolve to an existing object or class; the write never creates
@@ -1068,26 +1068,12 @@ PATCH_ACTIONS: dict[str, tuple[str, tuple[str, ...]]] = {
         "ue_plan_patch",
         ("asset_path", "operation", "target", "value", "description"),
     ),
-    "dry_run": ("ue_dry_run_patch", ("plan_id",)),
-    "apply": (
-        "ue_apply_patch",
-        ("plan_id", "dry_run_receipt", "confirmation", "change_set_id"),
-    ),
-    "verify": ("ue_verify_asset", ("apply_receipt", "change_set_id")),
-    "rollback": (
-        "ue_rollback_patch",
-        ("apply_receipt", "mode", "rollback_dry_run_receipt", "confirmation"),
-    ),
     "state": ("ue_get_asset_state", ("asset_path",)),
     "refresh_index": ("ue_refresh_asset_index", ("asset_path", "mode")),
 }
 
 PATCH_REQUIRED: dict[str, tuple[str, ...]] = {
     "plan": ("asset_path", "operation"),
-    "dry_run": ("plan_id",),
-    "apply": ("plan_id", "dry_run_receipt", "confirmation"),
-    "verify": ("apply_receipt",),
-    "rollback": ("apply_receipt",),
     "state": ("asset_path",),
     "refresh_index": ("asset_path",),
 }
@@ -1114,10 +1100,10 @@ def register_patch_tool(
     annotations: Any,
     error_response: Any,
 ) -> None:
-    """Register ``ue_patch`` in front of plan/dry_run/apply/verify/rollback plus state helpers.
+    """Register ``ue_patch`` in front of plan plus asset-state and index-refresh helpers.
 
-    The caller passes the destructive annotations: apply, rollback and index
-    refresh can change disk state.
+    The caller passes the destructive annotations: index refresh can switch the
+    active snapshot pointer on disk.
     """
 
     @server.tool(annotations=annotations)
@@ -1128,15 +1114,9 @@ def register_patch_tool(
         target: dict[str, Any] | None = None,
         value: Any = None,
         description: str | None = None,
-        plan_id: str | None = None,
-        dry_run_receipt: str | None = None,
-        confirmation: str | None = None,
-        change_set_id: str | None = None,
-        apply_receipt: str | None = None,
         mode: str | None = None,
-        rollback_dry_run_receipt: str | None = None,
     ) -> dict[str, Any]:
-        """One patch entry point: plan, dry_run, apply, verify, rollback, state, refresh_index."""
+        """One patch entry point: plan, state, refresh_index."""
 
         try:
             handler_name, params = _patch_call(locals(), action)
@@ -1256,7 +1236,7 @@ def register_set_property_tool(
         parameter_name: str | None = None,
         parameter_type: str | None = None,
     ) -> dict[str, Any]:
-        """One property entry point (Plan/DryRun): blueprint_default, component_property, pin_default, material_parameter."""
+        """One property entry point (Plan): blueprint_default, component_property, pin_default, material_parameter."""
 
         try:
             handler_name, params = _dispatch_with_required(

@@ -6,22 +6,15 @@ import uuid
 from pathlib import Path
 from typing import Any, Literal
 from .workflow_common import (
-    ApplyRecord,
-    DryRunRecord,
     HIGH_LEVEL_CHANGE_MODES,
     LiveApplyRecord,
     PlanRecord,
-    RollbackDryRunRecord,
     WORKFLOW_SCHEMA_VERSION,
     WorkflowError,
     _json_bytes,
     _read_json,
-    _report_id,
-    _rollback_memory_task_evidence,
-    _safe_report,
     _sha256_bytes,
     _validation_error,
-    _verified_memory_task_evidence,
 )
 from .change_sets import (
     ChangeSetError,
@@ -201,7 +194,7 @@ class WorkflowPlanMixin:
                 "risk": OPERATION_REGISTRY[operation].risk,
                 "commitAllowedByPolicy": bool(validation.get("commitAllowedByPolicy")),
                 "commitToolsEnabled": self.config.commit_enabled,
-                "nextStep": 'Call ue_patch(action="dry_run") with this planId.',
+                "nextStep": 'Apply in the live Editor (ue_asset_property(action="apply") or ue_live_write) with this planId.',
             }
             if reference_impact is not None:
                 response["referenceImpact"] = reference_impact
@@ -231,7 +224,7 @@ class WorkflowPlanMixin:
         self,
         *,
         tool_name: str,
-        mode: Literal["Plan", "DryRun"],
+        mode: Literal["Plan"] = "Plan",
         asset_path: str,
         operation: str,
         target: dict[str, Any],
@@ -239,7 +232,7 @@ class WorkflowPlanMixin:
         description: str = "",
     ) -> dict[str, Any]:
         if mode not in HIGH_LEVEL_CHANGE_MODES:
-            raise ValueError("mode must be Plan or DryRun")
+            raise ValueError("mode must be Plan")
         plan = self.plan_patch(
             asset_path=asset_path,
             operation=operation,
@@ -247,491 +240,16 @@ class WorkflowPlanMixin:
             value=value,
             description=description,
         )
-        if mode == "Plan":
-            response = dict(plan)
-            response.update(
-                {
-                    "tool": tool_name,
-                    "mode": "Plan",
-                    "underlyingTool": "ue_plan_patch",
-                    "underlyingOperation": operation,
-                }
-            )
-            return response
-        dry_run = self.dry_run_patch(str(plan["planId"]))
-        response = dict(dry_run)
+        response = dict(plan)
         response.update(
             {
                 "tool": tool_name,
-                "mode": "DryRun",
-                "assetPath": asset_path,
-                "underlyingTools": ["ue_plan_patch", "ue_dry_run_patch"],
+                "mode": "Plan",
+                "underlyingTool": "ue_plan_patch",
                 "underlyingOperation": operation,
-                "risk": plan.get("risk", ""),
-                "commitToolsEnabled": plan.get("commitToolsEnabled", False),
             }
         )
         return response
-
-
-    def dry_run_patch(self, plan_id: str) -> dict[str, Any]:
-        with self._lock:
-            record = self._plans.get(plan_id)
-            if record is None:
-                raise WorkflowError("plan-not-found", "The requested planId is not active in this MCP server session.")
-            if record.consumed:
-                raise WorkflowError("plan-consumed", "The requested plan has already been committed.")
-            validation = self._validate_plan_file(record)
-            directory = self._plan_directory(plan_id) / "dry-run"
-            report_path = directory / "report.json"
-            validation_report = directory / "validation.json"
-            result = self._run_script(
-                "RunPatch.ps1",
-                [
-                    "-EngineRoot", str(self.config.engine_root),
-                    "-ProjectPath", str(self.config.project_path),
-                    "-Patch", str(record.patch_path),
-                    "-Policy", str(self.config.policy_path),
-                    "-RevisionExport", str(self.config.revision_export),
-                    "-Mode", "DryRun",
-                    "-Report", str(report_path),
-                    "-ValidationReport", str(validation_report),
-                    "-BackupDir", str(self.config.backup_root),
-                ],
-                stage="patch-dry-run",
-                report_path=report_path,
-            )
-            if result.exit_code != 0:
-                self._raise_process_failure(
-                    stage="patch-dry-run",
-                    result=result,
-                    report_path=report_path,
-                    fallback_code="dry-run-failed",
-                    fallback_message="The Unreal Dry Run failed.",
-                )
-            report = _read_json(report_path, stage="patch-dry-run")
-            gates = {
-                "modeDryRun": report.get("mode") == "DryRun",
-                "notSaved": report.get("saved") is False,
-                "rolledBack": report.get("rolledBack") is True,
-                "rollbackValueMatch": report.get("rollbackValueMatch") is True,
-                "diskUnchanged": report.get("diskUnchanged") is True,
-                "revisionUnchanged": report.get("beforeRevision") == report.get("afterRevision"),
-            }
-            if not all(gates.values()):
-                raise WorkflowError("dry-run-gate-failed", "The Dry Run report did not satisfy every safety gate.", details=gates)
-            receipt = "dry_" + secrets.token_urlsafe(24)
-            self._dry_runs[receipt] = DryRunRecord(receipt, plan_id, record.digest, report_path, report)
-            self._prune_records()
-            return {
-                "schemaVersion": WORKFLOW_SCHEMA_VERSION,
-                "tool": "ue_dry_run_patch",
-                "ok": True,
-                "planId": plan_id,
-                "patchDigest": record.digest,
-                "dryRunReceipt": receipt,
-                "reportId": _report_id("patch-dry-run", report_path),
-                "gates": gates,
-                "report": _safe_report(report, configured_paths=self.configured_paths),
-                "validationSummary": validation.get("summary", {}),
-                "nextStep": f'To commit, call ue_patch(action="apply") with confirmation \'COMMIT {plan_id}\'.',
-            }
-
-
-    def apply_patch(
-        self,
-        plan_id: str,
-        dry_run_receipt: str,
-        confirmation: str,
-        change_set_id: str = "",
-    ) -> dict[str, Any]:
-        with self._lock:
-            if not self.config.commit_enabled:
-                raise WorkflowError("commit-disabled", "Commit tools were not enabled when this MCP server started.")
-            record = self._plans.get(plan_id)
-            dry_run = self._dry_runs.get(dry_run_receipt)
-            if record is None or dry_run is None:
-                raise WorkflowError("receipt-not-found", "The plan or Dry Run receipt is not active in this MCP server session.")
-            if confirmation != f"COMMIT {plan_id}":
-                raise WorkflowError("commit-confirmation-required", "Commit confirmation did not exactly match the required planId phrase.")
-            if dry_run.consumed or dry_run.plan_id != plan_id or dry_run.plan_digest != record.digest:
-                raise WorkflowError("receipt-invalid", "The Dry Run receipt is used, stale, or belongs to another plan.")
-            if change_set_id:
-                change_set = self._resolve_change_set(change_set_id)
-                self._reconcile_change_set(change_set, persist=True)
-                if change_set.status in {"undone", "discarded", "verified", "no-op", "failed", "unknown"}:
-                    raise WorkflowError(
-                        "change-set-closed",
-                        f"The Change Set is in {change_set.status} state and cannot accept this patch.",
-                    )
-            validation = self._validate_plan_file(record)
-            if not validation.get("commitAllowedByPolicy"):
-                raise WorkflowError("commit-not-allowed", "The fixed Policy does not enable Commit.")
-            directory = self._plan_directory(plan_id) / "commit"
-            report_path = directory / "report.json"
-            validation_report = directory / "validation.json"
-            manifest_path = self.config.backup_root / f"{plan_id}.manifest.json"
-            if manifest_path.exists():
-                raise WorkflowError("manifest-exists", "The fixed manifest output already exists for this plan.")
-            result = self._run_script(
-                "RunPatch.ps1",
-                [
-                    "-EngineRoot", str(self.config.engine_root),
-                    "-ProjectPath", str(self.config.project_path),
-                    "-Patch", str(record.patch_path),
-                    "-Policy", str(self.config.policy_path),
-                    "-RevisionExport", str(self.config.revision_export),
-                    "-Mode", "Commit",
-                    "-Report", str(report_path),
-                    "-ValidationReport", str(validation_report),
-                    "-BackupDir", str(self.config.backup_root),
-                    "-Manifest", str(manifest_path),
-                ],
-                stage="patch-commit",
-                report_path=report_path,
-            )
-            if result.exit_code != 0:
-                self._raise_process_failure(
-                    stage="patch-commit",
-                    result=result,
-                    report_path=report_path,
-                    fallback_code="commit-failed",
-                    fallback_message="The Unreal Commit failed.",
-                )
-            report = _read_json(report_path, stage="patch-commit")
-            if report.get("mode") != "Commit" or report.get("saved") is not True:
-                raise WorkflowError("commit-report-invalid", "The Commit report did not confirm a saved asset.")
-            if not manifest_path.is_file():
-                raise WorkflowError("manifest-missing", "Commit succeeded but the fixed Backup Manifest was not created.")
-            before_revision = str(report.get("beforeRevision", ""))
-            after_revision = str(report.get("afterRevision", ""))
-            if not before_revision.startswith("sha256:") or not after_revision.startswith("sha256:") or before_revision == after_revision:
-                raise WorkflowError("commit-revision-invalid", "The Commit report did not contain a valid Revision transition.")
-            receipt = "apply_" + secrets.token_urlsafe(24)
-            committed_asset_path = str(report.get("assetPath", ""))
-            self._applies[receipt] = ApplyRecord(
-                receipt,
-                plan_id,
-                record.digest,
-                committed_asset_path,
-                before_revision,
-                after_revision,
-                manifest_path,
-                report_path,
-                report,
-            )
-            freshness = self.freshness.mark_commit(
-                committed_asset_path,
-                before_revision,
-                after_revision,
-            )
-            dry_run.consumed = True
-            record.consumed = True
-            change_set_updated = (
-                self._bind_committed_apply(change_set_id, self._applies[receipt], record)
-                if change_set_id
-                else False
-            )
-            self._prune_records()
-            response = {
-                "schemaVersion": WORKFLOW_SCHEMA_VERSION,
-                "tool": "ue_apply_patch",
-                "ok": True,
-                "planId": plan_id,
-                "patchDigest": record.digest,
-                "applyReceipt": receipt,
-                "assetPath": report.get("assetPath", ""),
-                "beforeRevision": before_revision,
-                "afterRevision": after_revision,
-                "manifestId": manifest_path.name,
-                "reportId": _report_id("patch-commit", report_path),
-                "indexFreshness": freshness,
-                "report": _safe_report(report, configured_paths=self.configured_paths),
-                "nextStep": 'Call ue_patch(action="verify") with this applyReceipt. The fixed index remains stale until refreshed or rolled back.',
-                "nextActions": [
-                    {
-                        "tool": "ue_patch",
-                        "arguments": {
-                            "action": "verify",
-                            "apply_receipt": receipt,
-                            **({"change_set_id": change_set_id} if change_set_id else {}),
-                        },
-                        "reason": "Independently reload and verify the exact persisted revision.",
-                    }
-                ],
-            }
-            if change_set_id:
-                response["changeSetId"] = change_set_id
-                response["changeSetUpdated"] = change_set_updated
-            return response
-
-
-    def verify_asset(self, apply_receipt: str, change_set_id: str = "") -> dict[str, Any]:
-        with self._lock:
-            self._assert_session_current()
-            apply = self._applies.get(apply_receipt)
-            if apply is None:
-                raise WorkflowError("apply-receipt-not-found", "The applyReceipt is not active in this MCP server session.")
-            if change_set_id:
-                self._assert_change_set_member(change_set_id, apply_receipt)
-            output = self._safe_work_path("verify", apply_receipt)
-            if output.exists():
-                shutil.rmtree(output)
-            output.mkdir(parents=True, exist_ok=False)
-            asset_package = apply.asset_path.split(".", 1)[0]
-            asset_class = str(apply.report.get("assetClass", ""))
-            if asset_class == "/Script/Engine.Blueprint":
-                verify_script = "RunExport.ps1"
-                verify_arguments = [
-                    "-EngineRoot",
-                    str(self.config.engine_root),
-                    "-ProjectPath",
-                    str(self.config.project_path),
-                    "-Asset",
-                    asset_package,
-                    "-Output",
-                    str(output),
-                    "-Profile",
-                    "full",
-                    "-Format",
-                    "json",
-                    "-IncludeUnchangedDefaults",
-                ]
-            else:
-                verify_script = "RunAssetCatalog.ps1"
-                verify_arguments = [
-                    "-EngineRoot",
-                    str(self.config.engine_root),
-                    "-ProjectPath",
-                    str(self.config.project_path),
-                    "-Asset",
-                    asset_package,
-                    "-Output",
-                    str(output),
-                ]
-            result = self._run_script(
-                verify_script,
-                verify_arguments,
-                stage="verify-export",
-                report_path=output / "manifest.json",
-            )
-            if result.exit_code != 0:
-                self._raise_process_failure(
-                    stage="verify-export",
-                    result=result,
-                    report_path=output / "manifest.json",
-                    fallback_code="verify-export-failed",
-                    fallback_message="The independent Unreal verification export failed.",
-                )
-            canonical_files = list((output / "canonical").rglob("*.json"))
-            if len(canonical_files) != 1:
-                raise WorkflowError("verify-export-invalid", "Independent verification did not produce exactly one Canonical asset.")
-            canonical = _read_json(canonical_files[0], stage="verify-canonical")
-            revision = canonical.get("revision", {})
-            actual_revision = revision.get("value", "") if isinstance(revision, dict) else ""
-            verified = canonical.get("assetPath") == apply.asset_path and actual_revision == apply.after_revision
-            if not verified:
-                raise WorkflowError(
-                    "verify-revision-mismatch",
-                    "Independent Unreal reload did not match the committed asset and Revision.",
-                    details={"expectedRevision": apply.after_revision, "actualRevision": actual_revision},
-                )
-            apply.verified = True
-            change_set_updated = (
-                self._update_change_set_operation(change_set_id, apply_receipt, "verified")
-                if change_set_id
-                else False
-            )
-            freshness = self.freshness.inspect_asset(apply.asset_path)
-            verification_report_id = _report_id("verify-export", output / "manifest.json")
-            memory_task_evidence = _verified_memory_task_evidence(
-                apply,
-                validation_report_id=verification_report_id,
-                actual_revision=actual_revision,
-            )
-            response = {
-                "schemaVersion": WORKFLOW_SCHEMA_VERSION,
-                "tool": "ue_verify_asset",
-                "ok": True,
-                "applyReceipt": apply_receipt,
-                "assetPath": apply.asset_path,
-                "expectedRevision": apply.after_revision,
-                "actualRevision": actual_revision,
-                "verified": True,
-                "assetClass": canonical.get("assetClass", ""),
-                "packageDirty": revision.get("packageDirty", False) if isinstance(revision, dict) else False,
-                "reportId": verification_report_id,
-                "memoryTaskEvidence": memory_task_evidence,
-                "indexFreshness": freshness,
-                "nextStep": (
-                    "Call ue_analyze_semantic_diff at stage=verified, build the Verification Plan, close every "
-                    "Required assertion, and evaluate the scoped Trust verdict before refreshing the frozen index."
-                    if change_set_id
-                    else "The persisted revision is independently verified. Bind future writes to a Change Set "
-                    "to continue through Semantic Diff and scoped Trust evaluation."
-                ),
-                "nextActions": (
-                    [
-                        {
-                            "tool": "ue_analyze_semantic_diff",
-                            "arguments": {"change_set_id": change_set_id, "stage": "verified"},
-                            "reason": "Compare the independently verified semantics before planning Trust obligations.",
-                        }
-                    ]
-                    if change_set_id
-                    else []
-                ),
-            }
-            if change_set_id:
-                response["changeSetId"] = change_set_id
-                response["changeSetUpdated"] = change_set_updated
-            return response
-
-
-    def rollback_patch(
-        self,
-        apply_receipt: str,
-        *,
-        mode: Literal["DryRun", "Commit"] = "DryRun",
-        rollback_dry_run_receipt: str = "",
-        confirmation: str = "",
-    ) -> dict[str, Any]:
-        with self._lock:
-            self._assert_policy_unchanged()
-            apply = self._applies.get(apply_receipt)
-            if apply is None:
-                raise WorkflowError("apply-receipt-not-found", "The applyReceipt is not active in this MCP server session.")
-            if apply.rolled_back:
-                raise WorkflowError("already-rolled-back", "This applyReceipt has already been rolled back.")
-            if mode == "DryRun":
-                directory = self._safe_work_path("rollback", apply_receipt, "dry-run")
-                report_path = directory / "report.json"
-                result = self._run_script(
-                    "RunRollback.ps1",
-                    [
-                        "-EngineRoot", str(self.config.engine_root),
-                        "-ProjectPath", str(self.config.project_path),
-                        "-Manifest", str(apply.manifest_path),
-                        "-Policy", str(self.config.policy_path),
-                        "-BackupRoot", str(self.config.backup_root),
-                        "-Mode", "DryRun",
-                        "-Report", str(report_path),
-                    ],
-                    stage="rollback-dry-run",
-                    report_path=report_path,
-                )
-                if result.exit_code != 0:
-                    self._raise_process_failure(
-                        stage="rollback-dry-run",
-                        result=result,
-                        report_path=report_path,
-                        fallback_code="rollback-dry-run-failed",
-                        fallback_message="Rollback Dry Run failed.",
-                    )
-                report = _read_json(report_path, stage="rollback-dry-run")
-                if report.get("valid") is not True or report.get("wroteDisk") is not False:
-                    raise WorkflowError("rollback-dry-run-invalid", "Rollback Dry Run did not confirm a valid zero-write result.")
-                receipt = "rollback_dry_" + secrets.token_urlsafe(24)
-                self._rollback_dry_runs[receipt] = RollbackDryRunRecord(receipt, apply_receipt, report_path, report)
-                self._prune_records()
-                return {
-                    "schemaVersion": WORKFLOW_SCHEMA_VERSION,
-                    "tool": "ue_rollback_patch",
-                    "ok": True,
-                    "mode": "DryRun",
-                    "applyReceipt": apply_receipt,
-                    "rollbackDryRunReceipt": receipt,
-                    "reportId": _report_id("rollback-dry-run", report_path),
-                    "report": _safe_report(report, configured_paths=self.configured_paths),
-                    "nextStep": f'To restore, call ue_patch(action="rollback") with mode Commit and confirmation \'ROLLBACK {apply_receipt}\'.',
-                }
-
-            if not self.config.commit_enabled:
-                raise WorkflowError("commit-disabled", "Rollback Commit was not enabled when this MCP server started.")
-            dry_run = self._rollback_dry_runs.get(rollback_dry_run_receipt)
-            if dry_run is None or dry_run.apply_receipt != apply_receipt or dry_run.consumed:
-                raise WorkflowError("rollback-receipt-invalid", "A fresh rollback Dry Run receipt is required.")
-            if confirmation != f"ROLLBACK {apply_receipt}":
-                raise WorkflowError("rollback-confirmation-required", "Rollback confirmation did not exactly match the required applyReceipt phrase.")
-            live_editor_safety = self._inspect_rollback_live_state(apply.asset_path)
-            directory = self._safe_work_path("rollback", apply_receipt, "commit")
-            report_path = directory / "report.json"
-            verification_output = directory / "verify"
-            verification_report = directory / "verification.json"
-            script_arguments = [
-                "-EngineRoot", str(self.config.engine_root),
-                "-ProjectPath", str(self.config.project_path),
-                "-Manifest", str(apply.manifest_path),
-                "-Policy", str(self.config.policy_path),
-                "-BackupRoot", str(self.config.backup_root),
-                "-Mode", "Commit",
-                "-Report", str(report_path),
-                "-VerificationOutput", str(verification_output),
-                "-VerificationReport", str(verification_report),
-            ]
-            if live_editor_safety["allowOpenEditor"]:
-                script_arguments.append("-AllowOpenEditorForVerifiedUnloadedAsset")
-            result = self._run_script(
-                "RunRollback.ps1",
-                script_arguments,
-                stage="rollback-commit",
-                report_path=report_path,
-            )
-            if result.exit_code != 0:
-                self._raise_process_failure(
-                    stage="rollback-commit",
-                    result=result,
-                    report_path=report_path,
-                    fallback_code="rollback-commit-failed",
-                    fallback_message="Rollback Commit or independent verification failed.",
-                )
-            report = _read_json(report_path, stage="rollback-commit")
-            verification = _read_json(verification_report, stage="rollback-verification")
-            if report.get("restored") is not True or verification.get("verified") is not True:
-                raise WorkflowError("rollback-report-invalid", "Rollback reports did not confirm restore and independent verification.")
-            restored_revision = str(
-                verification.get(
-                    "actualRevision",
-                    verification.get("restoredRevision", verification.get("expectedRevision", "")),
-                )
-            )
-            if restored_revision != apply.before_revision:
-                raise WorkflowError("rollback-revision-mismatch", "Rollback verification did not match the pre-Commit Revision.")
-            dry_run.consumed = True
-            apply.rolled_back = True
-            freshness = self.freshness.mark_rollback(apply.asset_path, restored_revision)
-            rollback_report_id = _report_id("rollback-commit", report_path)
-            verification_report_id = _report_id(
-                "rollback-verification",
-                verification_report,
-            )
-            memory_task_evidence = _rollback_memory_task_evidence(
-                apply,
-                rollback_report_id=rollback_report_id,
-                verification_report_id=verification_report_id,
-                restored_revision=restored_revision,
-            )
-            return {
-                "schemaVersion": WORKFLOW_SCHEMA_VERSION,
-                "tool": "ue_rollback_patch",
-                "ok": True,
-                "mode": "Commit",
-                "applyReceipt": apply_receipt,
-                "assetPath": apply.asset_path,
-                "restored": True,
-                "expectedRevision": apply.before_revision,
-                "reportId": rollback_report_id,
-                "verificationReportId": verification_report_id,
-                "memoryTaskEvidence": memory_task_evidence,
-                "indexFreshness": freshness,
-                "verification": _safe_report(verification, configured_paths=self.configured_paths),
-                "report": _safe_report(report, configured_paths=self.configured_paths),
-                "liveEditorSafety": live_editor_safety,
-                "nextStep": (
-                    "If Project Memory is enabled, pass memoryTaskEvidence.arguments unchanged to "
-                    "ue_memory_write."
-                ),
-            }
 
 
     def _change_set_journal_root(self) -> Path:
@@ -820,7 +338,6 @@ class WorkflowPlanMixin:
         changed = False
         for operation in record.operations:
             live_record = self._live_applies.get(operation.receipt)
-            apply_record = self._applies.get(operation.receipt)
             desired_status = operation.status
             if operation.status == "superseded" and live_record is not None:
                 if not operation.plan_id:
@@ -870,8 +387,6 @@ class WorkflowPlanMixin:
                     desired_status = "unknown"
             elif operation.status == "applied":
                 desired_status = "unknown"
-            if apply_record is not None:
-                desired_status = "verified" if apply_record.verified else "saved"
             if desired_status != operation.status:
                 operation.status = desired_status
                 operation.updated_at_utc = utc_now_iso()
@@ -956,10 +471,8 @@ class WorkflowPlanMixin:
                     "sameIdRequired": True,
                     "passToApplicableTools": [
                         'ue_asset_property(action="apply")',
-                        'ue_patch(action="apply")',
                         'ue_blueprint_edit(action="save")',
                         'ue_live_write(action="verify")',
-                        'ue_patch(action="verify")',
                         "ue_analyze_semantic_diff",
                         "ue_build_verification_plan",
                         "ue_evaluate_trust_verdict",
@@ -986,12 +499,11 @@ class WorkflowPlanMixin:
 
     def _change_set_operation_payload(self, operation: ChangeSetOperationRecord) -> dict[str, Any]:
         live_record = self._live_applies.get(operation.receipt)
-        apply_record = self._applies.get(operation.receipt)
         return {
             "operationId": operation.receipt,
             "receipt": operation.receipt,
             "liveApplyReceipt": operation.receipt if operation.receipt.startswith("live_") else "",
-            "active": live_record is not None or apply_record is not None,
+            "active": live_record is not None,
             "planId": operation.plan_id,
             "assetPath": operation.asset_path,
             "operation": operation.operation,
@@ -1200,52 +712,6 @@ class WorkflowPlanMixin:
         record.status = derive_change_set_status(record.operations)
         record.updated_at_utc = now
         return receipt, self._persist_change_set(record)
-
-
-    def _bind_committed_apply(
-        self,
-        change_set_id: str,
-        apply_record: ApplyRecord,
-        plan_record: PlanRecord,
-    ) -> bool:
-        record = self._resolve_change_set(change_set_id)
-        record.status = derive_change_set_status(record.operations)
-        if record.status in {"undone", "discarded", "verified", "no-op", "failed", "unknown"}:
-            raise WorkflowError(
-                "change-set-closed",
-                f"The Change Set is in {record.status} state and cannot accept another committed patch.",
-            )
-        if len(record.operations) >= MAX_CHANGE_SET_RECEIPTS:
-            raise WorkflowError(
-                "change-set-full",
-                f"A Change Set is limited to {MAX_CHANGE_SET_RECEIPTS} bound workflow operations.",
-            )
-        if apply_record.receipt in record.receipts:
-            return True
-        assets = plan_record.patch.get("assets", [])
-        patch_operations = assets[0].get("operations", []) if len(assets) == 1 and isinstance(assets[0], dict) else []
-        operation_name = (
-            str(patch_operations[0].get("operation", ""))
-            if len(patch_operations) == 1 and isinstance(patch_operations[0], dict)
-            else "multiOperationTransaction"
-        )
-        now = utc_now_iso()
-        record.operations.append(
-            ChangeSetOperationRecord(
-                receipt=apply_record.receipt,
-                plan_id=apply_record.plan_id,
-                asset_path=apply_record.asset_path,
-                operation=operation_name,
-                transaction_id="",
-                editor_session_id="",
-                status="verified" if apply_record.verified else "saved",
-                created_at_utc=now,
-                updated_at_utc=now,
-            )
-        )
-        record.status = derive_change_set_status(record.operations)
-        record.updated_at_utc = now
-        return self._persist_change_set(record)
 
 
     def _assert_change_set_member(self, change_set_id: str, receipt: str) -> ChangeSetOperationRecord:

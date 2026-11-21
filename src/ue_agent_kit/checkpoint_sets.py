@@ -598,7 +598,7 @@ class CheckpointSetService:
                     next_action = assertion.get("nextAction") or {}
                     tool_name = str(next_action.get("tool", ""))
                     subject = str((next_action.get("arguments") or {}).get("asset_path", ""))
-                    if tool_name in {"ue_analyze_semantic_diff", "ue_verify_asset"}:
+                    if tool_name in {"ue_analyze_semantic_diff", "ue_live_write"}:
                         continue
                     if tool_name not in {"ue_compile_blueprint", "ue_validate_asset"} or subject not in allowed_assets:
                         unsupported_required.append(

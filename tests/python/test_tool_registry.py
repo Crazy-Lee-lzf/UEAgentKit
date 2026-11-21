@@ -117,9 +117,6 @@ EXPECTED_ALL_TOOLS = [
     "ue_save_change_set_checkpoint",
     "ue_verify_change_set_checkpoint",
     "ue_recover_live_write_batch",
-    "ue_dry_run_patch",
-    "ue_apply_patch",
-    "ue_verify_asset",
     "ue_verify_live_write",
     "ue_verify_live_write_fast",
     "ue_verify_live_write_checkpoint",
@@ -131,7 +128,6 @@ EXPECTED_ALL_TOOLS = [
     "ue_move_blueprint_node",
     "ue_move_blueprint_nodes",
     "ue_save_authorized_asset",
-    "ue_rollback_patch",
     "ue_change_set",
     "ue_create_change_set",
     "ue_get_change_set",
@@ -147,7 +143,7 @@ class ToolRegistryTests(unittest.TestCase):
         self.assertEqual(len(tool_names_for_mode()), 15)
         self.assertEqual(len(tool_names_for_mode()), 15)
         self.assertEqual(len(tool_names_for_mode(live_editor_enabled=True)), 52)
-        self.assertEqual(len(tool_names_for_mode(workflow_enabled=True)), 59)
+        self.assertEqual(len(tool_names_for_mode(workflow_enabled=True)), 55)
         self.assertEqual(
             tool_names_for_mode(memory_enabled=True),
             QUERY_TOOL_NAMES + EXPECTED_MEMORY_TOOLS,
@@ -159,7 +155,7 @@ class ToolRegistryTests(unittest.TestCase):
         )
         self.assertEqual(
             len(tool_names_for_mode(workflow_enabled=True, memory_enabled=True)),
-            73,
+            69,
         )
         self.assertEqual(
             len(
@@ -169,7 +165,7 @@ class ToolRegistryTests(unittest.TestCase):
                     memory_enabled=True,
                 )
             ),
-            110,
+            106,
         )
 
     def test_mcp_registration_and_editor_readers_remain_split(self) -> None:
@@ -328,9 +324,9 @@ class ToolRegistryTests(unittest.TestCase):
             [name for name in EXPECTED_ALL_TOOLS if name not in replaced_tool_names()],
         )
         self.assertTrue(TOOL_DEFINITIONS_BY_NAME["ue_get_asset_state"].read_only)
-        self.assertTrue(TOOL_DEFINITIONS_BY_NAME["ue_apply_patch"].destructive)
+        self.assertTrue(TOOL_DEFINITIONS_BY_NAME["ue_patch"].destructive)
         self.assertTrue(TOOL_DEFINITIONS_BY_NAME["ue_apply_asset_property_live"].destructive)
-        self.assertFalse(TOOL_DEFINITIONS_BY_NAME["ue_verify_asset"].read_only)
+        self.assertFalse(TOOL_DEFINITIONS_BY_NAME["ue_verify_live_write"].read_only)
         self.assertFalse(TOOL_DEFINITIONS_BY_NAME["ue_open_asset"].read_only)
         self.assertFalse(TOOL_DEFINITIONS_BY_NAME["ue_validate_folder"].destructive)
         self.assertTrue(TOOL_DEFINITIONS_BY_NAME["ue_save_authorized_asset"].destructive)
@@ -617,7 +613,7 @@ class ToolRegistryTests(unittest.TestCase):
         workflow_module = (ROOT / "src" / "ue_agent_kit" / "mcp_workflow_tools.py").read_text(encoding="utf-8")
         self.assertEqual(
             workflow_module.count('change_set_id: str = ""'),
-            10,
+            8,
         )
         workflow_service_module = (ROOT / "src" / "ue_agent_kit" / "agent_workflow.py").read_text(encoding="utf-8")
         for code in (

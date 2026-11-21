@@ -446,26 +446,29 @@ async def run_s2(args: argparse.Namespace) -> dict[str, Any]:
                         "asset_path": S2_ASSET,
                         "variable_name": "TransactionInt",
                         "value": 42,
-                        "mode": "DryRun",
+                        "mode": "Plan",
                         "description": "R3 S2 Blueprint evidence progression",
                     },
                 )
                 plan_id = str(prepared["planId"])
                 applied = await call(
                     session,
-                    "ue_apply_patch",
+                    "ue_apply_asset_property_live",
                     {
                         "plan_id": plan_id,
-                        "dry_run_receipt": prepared["dryRunReceipt"],
-                        "confirmation": f"COMMIT {plan_id}",
+                        "confirmation": f"LIVE APPLY {plan_id}",
                         "change_set_id": change_set_id,
                     },
                 )
-                apply_receipt = str(applied["applyReceipt"])
+                if applied.get("changed") is not True:
+                    raise RuntimeError(f"S2 Live Apply did not change Blueprint: {applied}")
+                await save_live_asset(session, S2_ASSET, change_set_id)
+                if sha256(args.s2_package_file) == package_hash_before:
+                    raise RuntimeError("S2 save did not change Blueprint package hash")
                 verified = await call(
                     session,
-                    "ue_verify_asset",
-                    {"apply_receipt": apply_receipt, "change_set_id": change_set_id},
+                    "ue_verify_live_write",
+                    {"asset_path": S2_ASSET, "change_set_id": change_set_id},
                 )
                 if verified.get("verified") is not True:
                     raise RuntimeError(f"S2 independent Verify failed: {verified}")

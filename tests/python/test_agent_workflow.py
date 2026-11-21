@@ -262,61 +262,6 @@ class FakeWorkflowRunner:
         self.assert_safe(arguments, cwd, timeout_seconds)
         script, values = self._arguments(arguments)
         self.calls.append((script, values))
-        if script == "RunPatch.ps1":
-            patch = json.loads(Path(values["-Patch"]).read_text(encoding="utf-8"))
-            asset = patch["assets"][0]
-            operation = asset["operations"][0]
-            mode = values["-Mode"]
-            if mode == "DryRun":
-                report = {
-                    "schemaVersion": "1.0",
-                    "executorVersion": "0.5.1",
-                    "mode": "DryRun",
-                    "patchId": patch["patchId"],
-                    "projectName": PROJECT,
-                    "assetPath": ASSET_PATH,
-                    "assetClass": ASSET_CLASS,
-                    "operation": operation["operation"],
-                    "target": operation["target"],
-                    "beforeValue": "False",
-                    "afterValue": "True",
-                    "restoredValue": "False",
-                    "beforeRevision": BEFORE_REVISION,
-                    "afterRevision": BEFORE_REVISION,
-                    "saved": False,
-                    "rolledBack": True,
-                    "rollbackValueMatch": True,
-                    "diskUnchanged": True,
-                    "backupPath": "",
-                }
-            else:
-                self.revision = AFTER_REVISION
-                report = {
-                    "schemaVersion": "1.0",
-                    "executorVersion": "0.5.1",
-                    "mode": "Commit",
-                    "patchId": patch["patchId"],
-                    "projectName": PROJECT,
-                    "assetPath": ASSET_PATH,
-                    "assetClass": ASSET_CLASS,
-                    "operation": operation["operation"],
-                    "target": operation["target"],
-                    "beforeValue": "False",
-                    "afterValue": "True",
-                    "restoredValue": "",
-                    "beforeRevision": BEFORE_REVISION,
-                    "afterRevision": AFTER_REVISION,
-                    "saved": True,
-                    "rolledBack": False,
-                    "rollbackValueMatch": True,
-                    "diskUnchanged": False,
-                    "backupPath": str(cwd / "Backups" / "secret.uasset.bak"),
-                }
-                write_json(Path(values["-Manifest"]), {"schemaVersion": "1.0", "assetPath": ASSET_PATH})
-            write_json(Path(values["-Report"]), report)
-            write_json(Path(values["-ValidationReport"]), {"valid": True})
-            return ProcessResult(0, "", "")
-
         if script == "RunAssetCatalog.ps1":
             output = Path(values["-Output"])
             write_json(output / "manifest.json", {"projectName": PROJECT, "failureCount": 0})
@@ -329,25 +274,6 @@ class FakeWorkflowRunner:
                     "revision": {"available": True, "packageDirty": False, "value": self.revision},
                 },
             )
-            return ProcessResult(0, "", "")
-
-        if script == "RunRollback.ps1":
-            mode = values["-Mode"]
-            if mode == "DryRun":
-                write_json(
-                    Path(values["-Report"]),
-                    {"valid": True, "wroteDisk": False, "restored": False, "assetPath": ASSET_PATH},
-                )
-            else:
-                self.revision = BEFORE_REVISION
-                write_json(
-                    Path(values["-Report"]),
-                    {"valid": True, "wroteDisk": True, "restored": True, "assetPath": ASSET_PATH},
-                )
-                write_json(
-                    Path(values["-VerificationReport"]),
-                    {"verified": True, "actualRevision": BEFORE_REVISION, "assetPath": ASSET_PATH},
-                )
             return ProcessResult(0, "", "")
 
         return ProcessResult(1, "", "unexpected script")
@@ -369,7 +295,7 @@ class AgentWorkflowTests(unittest.TestCase):
         self.revision_export = self.tool_root / "Output" / "Revision"
         self.work_root = self.tool_root / "Output" / "McpWorkflow"
         self.backup_root = self.tool_root / "Backups" / "McpWorkflow"
-        for script in ("RunPatch.ps1", "RunRollback.ps1", "RunAssetCatalog.ps1"):
+        for script in ("RunAssetCatalog.ps1",):
             path = self.tool_root / "scripts" / script
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("# fixture\n", encoding="utf-8")
@@ -1459,8 +1385,7 @@ class AgentWorkflowTests(unittest.TestCase):
             )
         self.assertEqual(disabled.exception.code, "live-editor-write-disabled")
 
-    def test_complete_plan_dry_run_apply_verify_and_rollback_lifecycle(self) -> None:
-        change_set_id = self.service.create_change_set(title="Commandlet semantic evidence")["changeSetId"]
+    def test_plan_patch_succeeds_and_redacts_configured_paths(self) -> None:
         plan = self.service.plan_patch(
             asset_path=ASSET_PATH,
             operation="setAssetProperty",
@@ -1471,184 +1396,7 @@ class AgentWorkflowTests(unittest.TestCase):
         self.assertTrue(plan["ok"])
         self.assertEqual(plan["risk"], "medium")
         self.assertNotIn(str(self.tool_root), json.dumps(plan, ensure_ascii=False))
-
-        dry_run = self.service.dry_run_patch(plan["planId"])
-        self.assertTrue(all(dry_run["gates"].values()))
-        self.assertEqual(self.runner.revision, BEFORE_REVISION)
-
-        with self.assertRaisesRegex(WorkflowError, "confirmation"):
-            self.service.apply_patch(plan["planId"], dry_run["dryRunReceipt"], "COMMIT wrong")
-
-        applied = self.service.apply_patch(
-            plan["planId"],
-            dry_run["dryRunReceipt"],
-            f"COMMIT {plan['planId']}",
-            change_set_id=change_set_id,
-        )
-        self.assertEqual(applied["changeSetId"], change_set_id)
-        self.assertTrue(applied["changeSetUpdated"])
-        saved_change_set = self.service.get_change_set(change_set_id)
-        self.assertEqual(saved_change_set["status"], "saved")
-        self.assertTrue(saved_change_set["operations"][0]["receipt"].startswith("apply_"))
-        self.assertEqual(applied["afterRevision"], AFTER_REVISION)
-        self.assertEqual(applied["nextActions"][0]["tool"], "ue_patch")
-        self.assertEqual(applied["nextActions"][0]["arguments"]["action"], "verify")
-        self.assertEqual(applied["indexFreshness"]["state"], "stale")
-        lifecycle = self.service.status()["indexLifecycle"]
-        self.assertTrue(lifecycle["sessionStale"])
-        self.assertTrue(lifecycle["sqliteIndexStale"])
-        self.assertTrue(lifecycle["revisionExportStale"])
-        with self.assertRaisesRegex(WorkflowError, "differs from"):
-            self.service.plan_patch(
-                asset_path=ASSET_PATH,
-                operation="setAssetProperty",
-                target={"propertyPath": "BoolValue"},
-                value=False,
-            )
-        self.assertNotIn(str(self.tool_root), json.dumps(applied, ensure_ascii=False))
-        with self.assertRaisesRegex(WorkflowError, "used, stale"):
-            self.service.apply_patch(
-                plan["planId"],
-                dry_run["dryRunReceipt"],
-                f"COMMIT {plan['planId']}",
-            )
-
-        verified = self.service.verify_asset(applied["applyReceipt"], change_set_id=change_set_id)
-        self.assertTrue(verified["verified"])
-        self.assertEqual(verified["changeSetId"], change_set_id)
-        self.assertEqual(self.service.get_change_set(change_set_id)["status"], "verified")
-        self.assertEqual(verified["actualRevision"], AFTER_REVISION)
-        self.assertEqual(verified["indexFreshness"]["state"], "stale")
-        evidence = verified["memoryTaskEvidence"]
-        self.assertEqual(evidence["schemaVersion"], "1.0")
-        self.assertEqual(evidence["tool"], "ue_memory_write")
-        self.assertEqual(evidence["arguments"]["action"], "record_task")
-        arguments = evidence["arguments"]
-        self.assertEqual(arguments["task_key"], f"patch:{plan['planId']}")
-        self.assertEqual(arguments["outcome"], "succeeded")
-        self.assertEqual(arguments["patch_ref"], f"patch:{applied['patchDigest']}")
-        self.assertEqual(
-            arguments["backup_manifest_ref"],
-            f"backup-manifest:{applied['manifestId']}",
-        )
-        self.assertEqual(
-            arguments["validation_evidence_ref"],
-            f"validation-evidence:{verified['reportId']}",
-        )
-        self.assertEqual(
-            arguments["revision_set"],
-            [
-                {
-                    "assetPath": ASSET_PATH,
-                    "revision": AFTER_REVISION,
-                    "revisionStable": True,
-                }
-            ],
-        )
-        self.assertEqual(
-            arguments["patch_details"],
-            {
-                "planId": plan["planId"],
-                "patchDigest": applied["patchDigest"],
-                "beforeRevision": BEFORE_REVISION,
-                "afterRevision": AFTER_REVISION,
-            },
-        )
-        self.assertEqual(
-            arguments["backup_manifest_details"],
-            {"manifestId": applied["manifestId"]},
-        )
-        self.assertEqual(
-            arguments["validation_evidence_details"],
-            {
-                "reportId": verified["reportId"],
-                "independentReload": True,
-                "verified": True,
-                "expectedRevision": AFTER_REVISION,
-                "actualRevision": AFTER_REVISION,
-            },
-        )
-        self.assertNotIn("applyReceipt", json.dumps(evidence, ensure_ascii=False))
-        self.assertNotIn(str(self.tool_root), json.dumps(evidence, ensure_ascii=False))
-        self.assertEqual(verified["nextActions"][0], {
-            "tool": "ue_analyze_semantic_diff",
-            "arguments": {"change_set_id": change_set_id, "stage": "verified"},
-            "reason": "Compare the independently verified semantics before planning Trust obligations.",
-        })
-        self.assertIn("before refreshing the frozen index", verified["nextStep"])
-
-        rollback_dry = self.service.rollback_patch(applied["applyReceipt"])
-        self.assertEqual(rollback_dry["mode"], "DryRun")
-        self.assertEqual(self.runner.revision, AFTER_REVISION)
-        with self.assertRaisesRegex(WorkflowError, "confirmation"):
-            self.service.rollback_patch(
-                applied["applyReceipt"],
-                mode="Commit",
-                rollback_dry_run_receipt=rollback_dry["rollbackDryRunReceipt"],
-                confirmation="ROLLBACK wrong",
-            )
-        restored = self.service.rollback_patch(
-            applied["applyReceipt"],
-            mode="Commit",
-            rollback_dry_run_receipt=rollback_dry["rollbackDryRunReceipt"],
-            confirmation=f"ROLLBACK {applied['applyReceipt']}",
-        )
-        self.assertTrue(restored["restored"])
-        self.assertEqual(restored["indexFreshness"]["state"], "fresh")
-        rollback_evidence = restored["memoryTaskEvidence"]
-        self.assertEqual(rollback_evidence["tool"], "ue_memory_write")
-        self.assertEqual(rollback_evidence["arguments"]["action"], "record_task")
-        rollback_arguments = rollback_evidence["arguments"]
-        self.assertEqual(rollback_arguments["task_key"], f"rollback:{plan['planId']}")
-        self.assertEqual(rollback_arguments["outcome"], "rolledBack")
-        self.assertEqual(rollback_arguments["patch_ref"], f"patch:{applied['patchDigest']}")
-        self.assertEqual(
-            rollback_arguments["backup_manifest_ref"],
-            f"backup-manifest:{applied['manifestId']}",
-        )
-        self.assertEqual(
-            rollback_arguments["validation_evidence_ref"],
-            f"validation-evidence:{restored['verificationReportId']}",
-        )
-        self.assertEqual(
-            rollback_arguments["revision_set"],
-            [
-                {
-                    "assetPath": ASSET_PATH,
-                    "revision": BEFORE_REVISION,
-                    "revisionStable": True,
-                }
-            ],
-        )
-        self.assertEqual(
-            rollback_arguments["patch_details"],
-            {
-                "planId": plan["planId"],
-                "patchDigest": applied["patchDigest"],
-                "committedRevision": AFTER_REVISION,
-                "restoredRevision": BEFORE_REVISION,
-            },
-        )
-        self.assertEqual(
-            rollback_arguments["backup_manifest_details"],
-            {"manifestId": applied["manifestId"], "restored": True},
-        )
-        self.assertEqual(
-            rollback_arguments["validation_evidence_details"],
-            {
-                "rollbackReportId": restored["reportId"],
-                "reportId": restored["verificationReportId"],
-                "independentReload": True,
-                "verified": True,
-                "expectedRevision": BEFORE_REVISION,
-                "actualRevision": BEFORE_REVISION,
-            },
-        )
-        self.assertNotIn(applied["applyReceipt"], json.dumps(rollback_evidence, ensure_ascii=False))
-        self.assertNotIn(str(self.tool_root), json.dumps(rollback_evidence, ensure_ascii=False))
-        self.assertIn("memoryTaskEvidence.arguments", restored["nextStep"])
-        self.assertFalse(self.service.status()["indexLifecycle"]["sessionStale"])
-        self.assertEqual(self.runner.revision, BEFORE_REVISION)
+        self.assertIn("live Editor", plan["nextStep"])
 
     def test_rollback_commit_allows_only_bridge_verified_unloaded_clean_target(self) -> None:
         class LiveState:
@@ -1734,89 +1482,9 @@ class AgentWorkflowTests(unittest.TestCase):
             freshness_tracker=FakeFreshnessTracker(),
             live_editor_service=LiveState(loaded=False, dirty=False, state="not-loaded"),
         )
-        plan = service.plan_patch(
-            asset_path=ASSET_PATH,
-            operation="setAssetProperty",
-            target={"propertyPath": "BoolValue"},
-            value=True,
-        )
-        dry_run = service.dry_run_patch(plan["planId"])
-        applied = service.apply_patch(
-            plan["planId"],
-            dry_run["dryRunReceipt"],
-            f"COMMIT {plan['planId']}",
-        )
-        rollback_dry = service.rollback_patch(applied["applyReceipt"])
-        restored = service.rollback_patch(
-            applied["applyReceipt"],
-            mode="Commit",
-            rollback_dry_run_receipt=rollback_dry["rollbackDryRunReceipt"],
-            confirmation=f"ROLLBACK {applied['applyReceipt']}",
-        )
-        self.assertTrue(restored["restored"])
-        self.assertEqual(restored["liveEditorSafety"]["state"], "verified-unloaded-clean")
-        self.assertEqual(
-            runner.calls[-1][1]["-AllowOpenEditorForVerifiedUnloadedAsset"],
-            "true",
-        )
-
-    def test_blueprint_verify_uses_full_export_with_unchanged_defaults(self) -> None:
-        class BlueprintVerifyRunner(FakeWorkflowRunner):
-            def __init__(self) -> None:
-                super().__init__()
-                self.export_arguments: list[str] = []
-
-            def __call__(self, arguments: list[str], cwd: Path, timeout_seconds: int) -> ProcessResult:
-                script, values = self._arguments(arguments)
-                if script != "RunExport.ps1":
-                    return super().__call__(arguments, cwd, timeout_seconds)
-                self.assert_safe(arguments, cwd, timeout_seconds)
-                self.calls.append((script, values))
-                self.export_arguments = list(arguments)
-                output = Path(values["-Output"])
-                write_json(output / "manifest.json", {"projectName": PROJECT, "failureCount": 0})
-                write_json(
-                    output / "canonical" / "asset.json",
-                    {
-                        "projectName": PROJECT,
-                        "assetPath": ASSET_PATH,
-                        "assetClass": "/Script/Engine.Blueprint",
-                        "revision": {"available": True, "packageDirty": False, "value": self.revision},
-                    },
-                )
-                return ProcessResult(0, "", "")
-
-        export_script = self.tool_root / "scripts" / "RunExport.ps1"
-        export_script.write_text("# fixture\n", encoding="utf-8")
-        runner = BlueprintVerifyRunner()
-        service = PatchWorkflowService(
-            FakeIndexService(),
-            self.config,
-            process_runner=runner,
-            freshness_tracker=self.freshness,
-        )
-        plan = service.plan_patch(
-            asset_path=ASSET_PATH,
-            operation="setAssetProperty",
-            target={"propertyPath": "BoolValue"},
-            value=True,
-        )
-        dry_run = service.dry_run_patch(plan["planId"])
-        applied = service.apply_patch(
-            plan["planId"],
-            dry_run["dryRunReceipt"],
-            f"COMMIT {plan['planId']}",
-        )
-        service._applies[applied["applyReceipt"]].report["assetClass"] = "/Script/Engine.Blueprint"
-
-        verified = service.verify_asset(applied["applyReceipt"])
-
-        self.assertTrue(verified["verified"])
-        self.assertEqual(runner.calls[-1][0], "RunExport.ps1")
-        self.assertEqual(runner.calls[-1][1]["-Asset"], ASSET_PATH.split(".", 1)[0])
-        self.assertEqual(runner.calls[-1][1]["-Profile"], "full")
-        self.assertEqual(runner.calls[-1][1]["-Format"], "json")
-        self.assertIn("-IncludeUnchangedDefaults", runner.export_arguments)
+        safety = service._inspect_rollback_live_state(ASSET_PATH)
+        self.assertEqual(safety["state"], "verified-unloaded-clean")
+        self.assertTrue(safety["allowOpenEditor"])
 
     def test_plan_rejects_stale_or_unavailable_index_state(self) -> None:
         self.freshness.state = "stale"
@@ -1944,7 +1612,7 @@ class AgentWorkflowTests(unittest.TestCase):
         tampered["assets"][0]["operations"][0]["value"] = False
         write_json(record.patch_path, tampered)
         with self.assertRaisesRegex(WorkflowError, "changed after"):
-            self.service.dry_run_patch(plan["planId"])
+            self.service._validate_plan_file(record)
 
         record.patch_path.write_text(
             json.dumps(record.patch, ensure_ascii=False, indent=2),
@@ -1955,25 +1623,7 @@ class AgentWorkflowTests(unittest.TestCase):
         policy["maxValueBytes"] = 8192
         write_json(self.policy_path, policy)
         with self.assertRaisesRegex(WorkflowError, "Policy changed"):
-            self.service.dry_run_patch(plan["planId"])
-
-    def test_commit_can_be_disabled_at_server_configuration(self) -> None:
-        config = PatchWorkflowConfig(**{**self.config.__dict__, "commit_enabled": False})
-        service = PatchWorkflowService(
-            FakeIndexService(),
-            config,
-            process_runner=self.runner,
-            freshness_tracker=FakeFreshnessTracker(),
-        )
-        plan = service.plan_patch(
-            asset_path=ASSET_PATH,
-            operation="setAssetProperty",
-            target={"propertyPath": "BoolValue"},
-            value=True,
-        )
-        dry_run = service.dry_run_patch(plan["planId"])
-        with self.assertRaisesRegex(WorkflowError, "not enabled"):
-            service.apply_patch(plan["planId"], dry_run["dryRunReceipt"], f"COMMIT {plan['planId']}")
+            self.service._validate_plan_file(record)
 
     def test_runtime_boundary_rejects_reparse_components(self) -> None:
         with patch("ue_agent_kit.agent_workflow._is_reparse_point", return_value=True):
@@ -2015,7 +1665,7 @@ class AgentWorkflowTests(unittest.TestCase):
                 freshness_tracker=FakeFreshnessTracker(),
             )
 
-    def test_high_level_change_defaults_to_plan_and_can_run_dry_run(self) -> None:
+    def test_high_level_change_defaults_to_plan_and_rejects_non_plan_modes(self) -> None:
         planned = self.service.prepare_high_level_change(
             tool_name="ue_set_asset_property",
             mode="Plan",
@@ -2033,38 +1683,16 @@ class AgentWorkflowTests(unittest.TestCase):
         self.assertEqual(operation["operation"], "setAssetProperty")
         self.assertEqual(operation["target"], {"propertyPath": "BoolValue"})
 
-        dry_run = self.service.prepare_high_level_change(
-            tool_name="ue_set_asset_property",
-            mode="DryRun",
-            asset_path=ASSET_PATH,
-            operation="setAssetProperty",
-            target={"propertyPath": "BoolValue"},
-            value=False,
-        )
-        self.assertEqual(dry_run["tool"], "ue_set_asset_property")
-        self.assertEqual(dry_run["mode"], "DryRun")
-        self.assertEqual(dry_run["underlyingTools"], ["ue_plan_patch", "ue_dry_run_patch"])
-        self.assertTrue(dry_run["dryRunReceipt"].startswith("dry_"))
-        self.assertTrue(dry_run["reportId"].startswith("report_"))
-        another_dry_run = self.service.prepare_high_level_change(
-            tool_name="ue_set_asset_property",
-            mode="DryRun",
-            asset_path=ASSET_PATH,
-            operation="setAssetProperty",
-            target={"propertyPath": "BoolValue"},
-            value=True,
-        )
-        self.assertNotEqual(dry_run["reportId"], another_dry_run["reportId"])
-
-        with self.assertRaisesRegex(ValueError, "Plan or DryRun"):
-            self.service.prepare_high_level_change(
-                tool_name="ue_set_asset_property",
-                mode="Commit",  # type: ignore[arg-type]
-                asset_path=ASSET_PATH,
-                operation="setAssetProperty",
-                target={"propertyPath": "BoolValue"},
-                value=True,
-            )
+        for invalid_mode in ("DryRun", "Commit"):
+            with self.assertRaisesRegex(ValueError, "Plan"):
+                self.service.prepare_high_level_change(
+                    tool_name="ue_set_asset_property",
+                    mode=invalid_mode,  # type: ignore[arg-type]
+                    asset_path=ASSET_PATH,
+                    operation="setAssetProperty",
+                    target={"propertyPath": "BoolValue"},
+                    value=True,
+                )
 
     def test_discard_unconsumed_plans_removes_record_and_work_directory(self) -> None:
         planned = self.service.prepare_high_level_change(
@@ -2088,44 +1716,7 @@ class AgentWorkflowTests(unittest.TestCase):
         self.service.discard_unconsumed_plans([plan_id])
         self.assertNotIn(plan_id, self.service._plans)
 
-    def test_dry_run_rechecks_freshness_after_plan_creation(self) -> None:
-        plan = self.service.plan_patch(
-            asset_path=ASSET_PATH,
-            operation="setAssetProperty",
-            target={"propertyPath": "BoolValue"},
-            value=True,
-        )
-        call_count = len(self.runner.calls)
-        self.freshness.state = "stale"
-        with self.assertRaises(WorkflowError) as stale:
-            self.service.dry_run_patch(plan["planId"])
-        self.assertEqual(stale.exception.code, "index-stale")
-        self.assertEqual(len(self.runner.calls), call_count)
-
-    def test_stored_plan_revision_conflict_has_specific_code(self) -> None:
-        plan = self.service.plan_patch(
-            asset_path=ASSET_PATH,
-            operation="setAssetProperty",
-            target={"propertyPath": "BoolValue"},
-            value=True,
-        )
-        canonical_path = self.revision_export / "canonical" / "asset.json"
-        canonical = json.loads(canonical_path.read_text(encoding="utf-8"))
-        canonical["revision"]["value"] = AFTER_REVISION
-        write_json(canonical_path, canonical)
-        with self.assertRaises(WorkflowError) as conflict:
-            self.service.dry_run_patch(plan["planId"])
-        self.assertEqual(conflict.exception.code, "revision-conflict")
-        self.assertIn("revision-conflict", conflict.exception.details["issueCodes"])
-
     def test_unreal_crash_is_classified_with_sanitized_diagnostics(self) -> None:
-        plan = self.service.plan_patch(
-            asset_path=ASSET_PATH,
-            operation="setAssetProperty",
-            target={"propertyPath": "BoolValue"},
-            value=True,
-        )
-
         def crash_runner(arguments: list[str], cwd: Path, timeout_seconds: int) -> ProcessResult:
             del arguments, cwd, timeout_seconds
             return ProcessResult(
@@ -2136,22 +1727,15 @@ class AgentWorkflowTests(unittest.TestCase):
 
         self.service._runner = crash_runner
         with self.assertRaises(WorkflowError) as crashed:
-            self.service.dry_run_patch(plan["planId"])
+            self.service._export_refresh_candidate(ASSET_PATH, self.work_root / "diag-crash")
         self.assertEqual(crashed.exception.code, "ue-process-crashed")
         details = crashed.exception.details
-        self.assertEqual(details["stage"], "patch-dry-run")
+        self.assertEqual(details["stage"], "snapshot-refresh-export")
         self.assertTrue(details["diagnosticId"].startswith("diag_"))
         self.assertTrue(details["reportId"].startswith("report_"))
         self.assertNotIn(str(self.tool_root), json.dumps(details, ensure_ascii=False))
 
     def test_timeout_and_invalid_report_are_separate_errors(self) -> None:
-        plan = self.service.plan_patch(
-            asset_path=ASSET_PATH,
-            operation="setAssetProperty",
-            target={"propertyPath": "BoolValue"},
-            value=True,
-        )
-
         def timeout_runner(arguments: list[str], cwd: Path, timeout_seconds: int) -> ProcessResult:
             del cwd
             raise subprocess.TimeoutExpired(
@@ -2163,35 +1747,29 @@ class AgentWorkflowTests(unittest.TestCase):
 
         self.service._runner = timeout_runner
         with self.assertRaises(WorkflowError) as timed_out:
-            self.service.dry_run_patch(plan["planId"])
+            self.service._export_refresh_candidate(ASSET_PATH, self.work_root / "diag-timeout")
         self.assertEqual(timed_out.exception.code, "workflow-timeout")
-        self.assertEqual(timed_out.exception.details["stage"], "patch-dry-run")
+        self.assertEqual(timed_out.exception.details["stage"], "snapshot-refresh-export")
 
         def invalid_report_runner(arguments: list[str], cwd: Path, timeout_seconds: int) -> ProcessResult:
             del cwd, timeout_seconds
             _, values = FakeWorkflowRunner._arguments(arguments)
-            report_path = Path(values["-Report"])
+            report_path = Path(values["-Output"]) / "manifest.json"
             report_path.parent.mkdir(parents=True, exist_ok=True)
             report_path.write_text("{invalid", encoding="utf-8")
             return ProcessResult(0, "", "")
 
         self.service._runner = invalid_report_runner
         with self.assertRaises(WorkflowError) as invalid:
-            self.service.dry_run_patch(plan["planId"])
+            self.service._export_refresh_candidate(ASSET_PATH, self.work_root / "diag-invalid")
         self.assertEqual(invalid.exception.code, "workflow-report-invalid")
         self.assertTrue(invalid.exception.details["reportId"].startswith("report_"))
-        self.assertEqual(invalid.exception.details["stage"], "patch-dry-run")
+        self.assertEqual(invalid.exception.details["stage"], "snapshot-refresh-export")
 
     def test_missing_report_has_specific_error_and_report_id(self) -> None:
-        plan = self.service.plan_patch(
-            asset_path=ASSET_PATH,
-            operation="setAssetProperty",
-            target={"propertyPath": "BoolValue"},
-            value=True,
-        )
         self.service._runner = lambda arguments, cwd, timeout_seconds: ProcessResult(0, "", "")
         with self.assertRaises(WorkflowError) as missing:
-            self.service.dry_run_patch(plan["planId"])
+            self.service._export_refresh_candidate(ASSET_PATH, self.work_root / "diag-missing")
         self.assertEqual(missing.exception.code, "workflow-report-missing")
         self.assertTrue(missing.exception.details["reportId"].startswith("report_"))
 
@@ -3122,23 +2700,17 @@ class AgentWorkflowTests(unittest.TestCase):
         def rollback_runner(arguments: list[str], cwd: Path, timeout_seconds: int) -> ProcessResult:
             del cwd, timeout_seconds
             script, values = FakeWorkflowRunner._arguments(arguments)
-            self.assertEqual(script, "RunRollback.ps1")
+            self.assertEqual(script, "RunAssetCatalog.ps1")
             rollback_invocation.update(values)
+            output = Path(values["-Output"])
+            write_json(output / "manifest.json", {"projectName": PROJECT, "failureCount": 0})
             write_json(
-                Path(values["-Report"]),
+                output / "canonical" / "asset.json",
                 {
-                    "valid": True,
-                    "wroteDisk": True,
-                    "restored": True,
+                    "projectName": PROJECT,
                     "assetPath": ASSET_PATH,
-                },
-            )
-            write_json(
-                Path(values["-VerificationReport"]),
-                {
-                    "verified": True,
-                    "actualRevision": fresh_revision,
-                    "assetPath": ASSET_PATH,
+                    "assetClass": ASSET_CLASS,
+                    "revision": {"available": True, "packageDirty": False, "value": fresh_revision},
                 },
             )
             return ProcessResult(0, "", "")
@@ -3154,7 +2726,7 @@ class AgentWorkflowTests(unittest.TestCase):
         )
         self.assertTrue(committed["restored"])
         self.assertEqual(committed["restoredRevision"], fresh_revision)
-        verification_output = Path(rollback_invocation["-VerificationOutput"])
+        verification_output = Path(rollback_invocation["-Output"])
         self.assertEqual(verification_output.parent.parent.name, "rollback-verify")
         real_sample_canonical = (
             verification_output

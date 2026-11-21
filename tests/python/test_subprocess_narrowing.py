@@ -62,7 +62,7 @@ def _layout(root: Path) -> dict[str, Path]:
     (tool_root / "scripts").mkdir(parents=True)
     (tool_root / "Output").mkdir()
     (tool_root / "Backups").mkdir()
-    for script in ("RunPatch.ps1", "RunRollback.ps1", "RunAssetCatalog.ps1"):
+    for script in ("RunAssetCatalog.ps1",):
         (tool_root / "scripts" / script).write_text("", encoding="utf-8")
     binaries = engine_root / "Engine" / "Binaries" / "Win64"
     binaries.mkdir(parents=True)
@@ -146,7 +146,7 @@ class SubprocessWorkflowGateTests(unittest.TestCase):
             process_runner=runner,
         )
         with self.assertRaises(WorkflowError) as raised:
-            service._run_script("RunPatch.ps1", [], stage="plan", report_path=self.root / "r.json")
+            service._run_script("RunAssetCatalog.ps1", [], stage="plan", report_path=self.root / "r.json")
         self.assertEqual(raised.exception.code, DISABLED_CODE)
         self.assertIn("--enable-subprocess-workflow", str(raised.exception))
         self.assertEqual(runner.calls, [])
@@ -165,7 +165,7 @@ class SubprocessWorkflowGateTests(unittest.TestCase):
             process_runner=runner,
         )
         result = service._run_script(
-            "RunPatch.ps1",
+            "RunAssetCatalog.ps1",
             [],
             stage="plan",
             report_path=self.root / "r.json",

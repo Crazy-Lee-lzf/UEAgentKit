@@ -279,29 +279,13 @@ async def apply_operation(
     session: ClientSession,
     op: dict[str, Any],
     revision: str,
-    *,
-    dry_run: bool = False,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     plan = await plan_write(session, op["asset"], op["operation"], op["target"], op["value"])
     assert_plan_receipt(plan, op, revision)
     plan_id = str(plan["planId"])
-    dry_result: dict[str, Any] | None = None
-    if dry_run:
-        dry_result = await call(session, "ue_dry_run_patch", {"plan_id": plan_id})
-        gates = dry_result.get("gates", {})
-        if (
-            not dry_result.get("ok")
-            or not isinstance(gates, dict)
-            or not all(gates.values())
-            or dry_result.get("report", {}).get("mode") != "DryRun"
-            or dry_result.get("report", {}).get("saved") is not False
-            or dry_result.get("report", {}).get("rolledBack") is not True
-            or dry_result.get("report", {}).get("diskUnchanged") is not True
-        ):
-            raise RuntimeError(f"Dry Run gates failed for {op['name']}: {dry_result}")
     applied = await apply_live(session, plan_id)
     assert_apply_contract(applied, op)
-    return applied, {"plan": plan, "dryRun": dry_result}
+    return applied, {"plan": plan}
 
 
 async def run(args: argparse.Namespace) -> dict[str, Any]:
@@ -544,12 +528,11 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
                 chain_verified = True
                 chain_ordered_undo = True
 
-                for index, op in enumerate(OPERATIONS):
+                for op in OPERATIONS:
                     applied, receipts = await apply_operation(
                         session,
                         op,
                         initial_revisions[op["name"]],
-                        dry_run=index == 0,
                     )
                     applied_result = applied["result"]
                     transaction_id = str(applied_result["transactionId"])

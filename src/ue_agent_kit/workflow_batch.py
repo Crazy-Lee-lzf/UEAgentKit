@@ -491,14 +491,8 @@ class WorkflowBatchMixin:
                     shutil.rmtree(prepared[0], ignore_errors=True)
             invalidated = {
                 "planCount": len(self._plans),
-                "dryRunReceiptCount": len(self._dry_runs),
-                "applyReceiptCount": len(self._applies),
-                "rollbackReceiptCount": len(self._rollback_dry_runs),
             }
             self._plans.clear()
-            self._dry_runs.clear()
-            self._applies.clear()
-            self._rollback_dry_runs.clear()
             self._refresh_applied = True
             self.freshness.clear_session_overlays()
             return {
@@ -682,9 +676,6 @@ class WorkflowBatchMixin:
                             "restartRequired": False,
                             "wouldInvalidate": {
                                 "planCount": len(self._plans),
-                                "dryRunReceiptCount": len(self._dry_runs),
-                                "applyReceiptCount": len(self._applies),
-                                "rollbackReceiptCount": len(self._rollback_dry_runs),
                             },
                             "nextStep": 'Review the target Revision, then call ue_patch(action="refresh_index") with mode=Apply. No active snapshot changed.',
                         }
@@ -692,15 +683,9 @@ class WorkflowBatchMixin:
                     return base
                 invalidated = {
                     "planCount": len(self._plans),
-                    "dryRunReceiptCount": len(self._dry_runs),
-                    "applyReceiptCount": len(self._applies),
-                    "rollbackReceiptCount": len(self._rollback_dry_runs),
                 }
                 generation = self._build_snapshot_generation(asset_path, candidate_root, candidate)
                 self._plans.clear()
-                self._dry_runs.clear()
-                self._applies.clear()
-                self._rollback_dry_runs.clear()
                 self._refresh_applied = True
                 self.freshness.clear_session_overlays()
                 base.update(

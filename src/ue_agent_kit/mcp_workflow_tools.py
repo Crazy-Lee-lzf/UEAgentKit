@@ -127,12 +127,6 @@ def register_workflow_tools(
         idempotentHint=False,
         openWorldHint=False,
     )
-    dry_run_annotations = tool_annotations_type(
-        readOnlyHint=False,
-        destructiveHint=False,
-        idempotentHint=False,
-        openWorldHint=False,
-    )
     destructive_annotations = tool_annotations_type(
         readOnlyHint=False,
         destructiveHint=True,
@@ -163,7 +157,7 @@ def register_workflow_tools(
     def _run_high_level_change(
         *,
         tool_name: str,
-        mode: Literal["Plan", "DryRun"],
+        mode: Literal["Plan"],
         asset_path: str,
         operation: str,
         target: dict[str, Any],
@@ -193,10 +187,10 @@ def register_workflow_tools(
         asset_path: str,
         variable_name: str,
         value: Any,
-        mode: Literal["Plan", "DryRun"] = "Plan",
+        mode: Literal["Plan"] = "Plan",
         description: str = "",
     ) -> dict[str, Any]:
-        """Plan or Dry Run one policy-authorized Blueprint variable default change."""
+        """Plan one policy-authorized Blueprint variable default change."""
         try:
             return _run_high_level_change(
                 tool_name="ue_set_blueprint_default",
@@ -216,10 +210,10 @@ def register_workflow_tools(
         component_name: str,
         property_path: str,
         value: Any,
-        mode: Literal["Plan", "DryRun"] = "Plan",
+        mode: Literal["Plan"] = "Plan",
         description: str = "",
     ) -> dict[str, Any]:
-        """Plan or Dry Run one policy-authorized Blueprint component property change."""
+        """Plan one policy-authorized Blueprint component property change."""
         try:
             return _run_high_level_change(
                 tool_name="ue_set_component_property",
@@ -240,10 +234,10 @@ def register_workflow_tools(
         node_guid: str,
         pin_name: str,
         value: Any,
-        mode: Literal["Plan", "DryRun"] = "Plan",
+        mode: Literal["Plan"] = "Plan",
         description: str = "",
     ) -> dict[str, Any]:
-        """Plan or Dry Run one policy-authorized Blueprint pin default change."""
+        """Plan one policy-authorized Blueprint pin default change."""
         try:
             return _run_high_level_change(
                 tool_name="ue_set_pin_default",
@@ -270,10 +264,10 @@ def register_workflow_tools(
         asset_path: str,
         property_path: str,
         value: Any,
-        mode: Literal["Plan", "DryRun"] = "Plan",
+        mode: Literal["Plan"] = "Plan",
         description: str = "",
     ) -> dict[str, Any]:
-        """Plan or Dry Run one policy-authorized non-Blueprint asset property change."""
+        """Plan one policy-authorized non-Blueprint asset property change."""
         try:
             return _run_high_level_change(
                 tool_name="ue_set_asset_property",
@@ -356,10 +350,10 @@ def register_workflow_tools(
         asset_path: str,
         property_path: str,
         value: Any,
-        mode: Literal["Plan", "DryRun"] = "Plan",
+        mode: Literal["Plan"] = "Plan",
         description: str = "",
     ) -> dict[str, Any]:
-        """Plan or Dry Run one authorized Data Asset Object/Class or soft-reference change.
+        """Plan one authorized Data Asset Object/Class or soft-reference change.
 
         The value is `null` (clear) or one exact `{referenceType, path}` whose path
         must already resolve to an existing object or class. This operation never
@@ -384,10 +378,10 @@ def register_workflow_tools(
         asset_path: str,
         property_path: str,
         value: Any,
-        mode: Literal["Plan", "DryRun"] = "Plan",
+        mode: Literal["Plan"] = "Plan",
         description: str = "",
     ) -> dict[str, Any]:
-        """Plan or Dry Run one authorized Data Asset Struct, Array, Set, or Map change.
+        """Plan one authorized Data Asset Struct, Array, Set, or Map change.
 
         Object-typed fields inside the value carry
         `{"referenceType": "Object" | "Class" | "SoftObject" | "SoftClass",
@@ -414,10 +408,10 @@ def register_workflow_tools(
         parameter_name: str,
         parameter_type: Literal["Scalar", "Vector", "Texture", "StaticSwitch"],
         value: Any,
-        mode: Literal["Plan", "DryRun"] = "Plan",
+        mode: Literal["Plan"] = "Plan",
         description: str = "",
     ) -> dict[str, Any]:
-        """Plan or Dry Run one authorized Material Instance parameter change."""
+        """Plan one authorized Material Instance parameter change."""
         try:
             operation = MATERIAL_PARAMETER_OPERATIONS.get(parameter_type)
             if operation is None:
@@ -442,8 +436,7 @@ def register_workflow_tools(
         error_response=error_response,
     )
 
-    # A0/P2: one tool replaces plan/dry_run/apply/verify/rollback plus the
-    # asset-state helpers.
+    # A0/P2: one tool replaces plan plus the asset-state helpers.
     register_patch_tool(
         server=server,
         handlers=handlers,
@@ -574,35 +567,6 @@ def register_workflow_tools(
                 read_only=False,
                 target_identity=batch_execution_id,
             )
-
-    @server.tool(annotations=dry_run_annotations)
-    def ue_dry_run_patch(plan_id: str) -> dict[str, Any]:
-        """Run the stored plan through Unreal, restore memory state, and require unchanged disk Revision."""
-        try:
-            return workflow_service.dry_run_patch(plan_id)
-        except (WorkflowError, FileNotFoundError, OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
-            return error_response("ue_dry_run_patch", exc, read_only=False)
-
-    @server.tool(annotations=destructive_annotations)
-    def ue_apply_patch(
-        plan_id: str,
-        dry_run_receipt: str,
-        confirmation: str,
-        change_set_id: str = "",
-    ) -> dict[str, Any]:
-        """Explicitly commit a plan using a fresh one-time Dry Run receipt and exact confirmation phrase."""
-        try:
-            return workflow_service.apply_patch(plan_id, dry_run_receipt, confirmation, change_set_id=change_set_id)
-        except (WorkflowError, FileNotFoundError, OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
-            return error_response("ue_apply_patch", exc, read_only=False)
-
-    @server.tool(annotations=planning_annotations)
-    def ue_verify_asset(apply_receipt: str, change_set_id: str = "") -> dict[str, Any]:
-        """Independently reload the committed asset in Unreal and verify its saved SHA-256 Revision."""
-        try:
-            return workflow_service.verify_asset(apply_receipt, change_set_id=change_set_id)
-        except (WorkflowError, FileNotFoundError, OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
-            return error_response("ue_verify_asset", exc, read_only=True)
 
     @server.tool(annotations=planning_annotations)
     def ue_verify_live_write(
@@ -1013,24 +977,6 @@ def register_workflow_tools(
                 change_set_id=change_set_id,
                 target_identity=save_receipt,
             )
-
-    @server.tool(annotations=destructive_annotations)
-    def ue_rollback_patch(
-        apply_receipt: str,
-        mode: Literal["DryRun", "Commit"] = "DryRun",
-        rollback_dry_run_receipt: str = "",
-        confirmation: str = "",
-    ) -> dict[str, Any]:
-        """Validate rollback, then explicitly restore only with a fresh receipt and exact confirmation phrase."""
-        try:
-            return workflow_service.rollback_patch(
-                apply_receipt,
-                mode=mode,
-                rollback_dry_run_receipt=rollback_dry_run_receipt,
-                confirmation=confirmation,
-            )
-        except (WorkflowError, FileNotFoundError, OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
-            return error_response("ue_rollback_patch", exc, read_only=mode == "DryRun")
 
     # Every per-verb tool above is a local callable; the facades dispatch to
     # these exact objects, including ones a profile kept out of registration.

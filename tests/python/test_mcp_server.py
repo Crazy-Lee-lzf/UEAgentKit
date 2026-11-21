@@ -129,7 +129,7 @@ class FakeWorkflowService:
 
     def prepare_high_level_change(self, **kwargs):
         mode = kwargs.get("mode", "Plan")
-        response = {
+        return {
             "ok": True,
             "tool": kwargs["tool_name"],
             "mode": mode,
@@ -138,26 +138,19 @@ class FakeWorkflowService:
             "target": kwargs["target"],
             "value": kwargs["value"],
         }
-        if mode == "DryRun":
-            response["dryRunReceipt"] = "dry_test"
-        return response
 
     def plan_patch(self, **kwargs):
         return {"ok": True, "tool": "ue_plan_patch", "planId": "plan_test", **kwargs}
 
-    def dry_run_patch(self, plan_id):
-        return {"ok": True, "tool": "ue_dry_run_patch", "planId": plan_id, "dryRunReceipt": "dry_test"}
-
-    def apply_patch(self, plan_id, dry_run_receipt, confirmation, change_set_id=""):
-        return {"ok": True, "tool": "ue_apply_patch", "planId": plan_id, "applyReceipt": "apply_test"}
-
-    def verify_asset(self, apply_receipt, change_set_id=""):
+    def verify_live_write(self, asset_path, live_apply_receipt="", change_set_id=""):
         report_id = "report_verify_test"
         revision = f"sha256:{REVISION_A}"
         return {
             "ok": True,
-            "tool": "ue_verify_asset",
-            "applyReceipt": apply_receipt,
+            "tool": "ue_verify_live_write",
+            "assetPath": asset_path,
+            "liveApplyReceipt": live_apply_receipt or "live_test",
+            "changeSetId": change_set_id,
             "verified": True,
             "reportId": report_id,
             "memoryTaskEvidence": {
@@ -166,9 +159,9 @@ class FakeWorkflowService:
                 "arguments": {
                     "action": "record_task",
                     "task_key": "patch:plan_test",
-                    "title": "Verified patch plan_test",
+                    "title": "Verified live write plan_test",
                     "conclusion": (
-                        f"The committed asset {ASSET_A} was independently reloaded and matched Revision {revision}."
+                        f"The live write on {asset_path} was independently reloaded and matched Revision {revision}."
                     ),
                     "outcome": "succeeded",
                     "patch_ref": "patch:sha256:test",
@@ -176,12 +169,12 @@ class FakeWorkflowService:
                     "validation_evidence_ref": f"validation-evidence:{report_id}",
                     "revision_set": [
                         {
-                            "assetPath": ASSET_A,
+                            "assetPath": asset_path,
                             "revision": revision,
                             "revisionStable": True,
                         }
                     ],
-                    "scopes": [{"scopeType": "asset", "scopeKey": ASSET_A}],
+                    "scopes": [{"scopeType": "asset", "scopeKey": asset_path}],
                     "confidence": 1.0,
                     "patch_details": {"planId": "plan_test", "patchDigest": "sha256:test"},
                     "backup_manifest_details": {"manifestId": "plan_test.manifest.json"},
@@ -194,7 +187,7 @@ class FakeWorkflowService:
                     },
                     "details": {
                         "workflowEvidenceSchemaVersion": "1.0",
-                        "workflowTool": "ue_verify_asset",
+                        "workflowTool": "ue_verify_live_write",
                     },
                 },
             },
@@ -228,75 +221,6 @@ class FakeWorkflowService:
             "applied": mode == "Apply",
             "restartRequired": mode == "Apply",
         }
-
-    def rollback_patch(self, apply_receipt, **kwargs):
-        mode = kwargs.get("mode", "DryRun")
-        response = {
-            "ok": True,
-            "tool": "ue_rollback_patch",
-            "applyReceipt": apply_receipt,
-            "mode": mode,
-        }
-        if mode == "Commit":
-            report_id = "report_rollback_test"
-            verification_report_id = "report_rollback_verify_test"
-            revision = f"sha256:{REVISION_A}"
-            response.update(
-                {
-                    "restored": True,
-                    "reportId": report_id,
-                    "verificationReportId": verification_report_id,
-                    "memoryTaskEvidence": {
-                        "schemaVersion": "1.0",
-                        "tool": "ue_memory_write",
-                        "arguments": {
-                            "action": "record_task",
-                            "task_key": "rollback:plan_test",
-                            "title": "Rolled back patch plan_test",
-                            "conclusion": (
-                                f"The committed asset {ASSET_A} was restored and independently "
-                                f"verified at Revision {revision}."
-                            ),
-                            "outcome": "rolledBack",
-                            "patch_ref": "patch:sha256:test",
-                            "backup_manifest_ref": "backup-manifest:plan_test.manifest.json",
-                            "validation_evidence_ref": (f"validation-evidence:{verification_report_id}"),
-                            "revision_set": [
-                                {
-                                    "assetPath": ASSET_A,
-                                    "revision": revision,
-                                    "revisionStable": True,
-                                }
-                            ],
-                            "scopes": [{"scopeType": "asset", "scopeKey": ASSET_A}],
-                            "confidence": 1.0,
-                            "patch_details": {
-                                "planId": "plan_test",
-                                "patchDigest": "sha256:test",
-                                "committedRevision": "sha256:b",
-                                "restoredRevision": revision,
-                            },
-                            "backup_manifest_details": {
-                                "manifestId": "plan_test.manifest.json",
-                                "restored": True,
-                            },
-                            "validation_evidence_details": {
-                                "rollbackReportId": report_id,
-                                "reportId": verification_report_id,
-                                "independentReload": True,
-                                "verified": True,
-                                "expectedRevision": revision,
-                                "actualRevision": revision,
-                            },
-                            "details": {
-                                "workflowEvidenceSchemaVersion": "1.0",
-                                "workflowTool": "ue_rollback_patch",
-                            },
-                        },
-                    },
-                }
-            )
-        return response
 
     def create_change_set(self, *, title="Live Editor Change Set", task_id=""):
         return {
@@ -2360,7 +2284,7 @@ class McpServerTests(unittest.TestCase):
         self.assertTrue(memory_contract["workflowEvidenceHandoff"])
         self.assertEqual(
             memory_contract["workflowEvidenceSourceTools"],
-            ['ue_patch(action="verify")', 'ue_patch(action="rollback")'],
+            ['ue_live_write(action="verify")'],
         )
         self.assertEqual(memory_contract["workflowEvidenceTargetTool"], "ue_memory_write")
         self.assertEqual(memory_contract["workflowEvidenceTargetAction"], "record_task")
@@ -2371,8 +2295,8 @@ class McpServerTests(unittest.TestCase):
 
         _, verified = asyncio.run(
             server.call_tool(
-                "ue_patch",
-                {"action": "verify", "apply_receipt": "apply_test"},
+                "ue_live_write",
+                {"action": "verify", "asset_path": ASSET_A, "live_apply_receipt": "live_test"},
             )
         )
         evidence = verified["memoryTaskEvidence"]
@@ -2380,7 +2304,7 @@ class McpServerTests(unittest.TestCase):
         arguments = evidence["arguments"]
         self.assertEqual(arguments["action"], "record_task")
         self.assertEqual(arguments["validation_evidence_ref"], "validation-evidence:report_verify_test")
-        self.assertNotIn("apply_receipt", arguments)
+        self.assertNotIn("live_apply_receipt", arguments)
         self.assertNotIn("database", json.dumps(arguments, ensure_ascii=False).lower())
 
         _, recorded = asyncio.run(server.call_tool(evidence["tool"], arguments))
@@ -2393,35 +2317,6 @@ class McpServerTests(unittest.TestCase):
             [artifact["artifactKind"] for artifact in record["artifacts"]],
             ["patch", "backupManifest", "validationEvidence"],
         )
-
-        _, rolled_back = asyncio.run(
-            server.call_tool(
-                "ue_patch",
-                {
-                    "action": "rollback",
-                    "apply_receipt": "apply_test",
-                    "mode": "Commit",
-                    "rollback_dry_run_receipt": "rollback_dry_test",
-                    "confirmation": "ROLLBACK apply_test",
-                },
-            )
-        )
-        rollback_evidence = rolled_back["memoryTaskEvidence"]
-        self.assertEqual(rollback_evidence["tool"], "ue_memory_write")
-        rollback_arguments = rollback_evidence["arguments"]
-        self.assertEqual(rollback_arguments["outcome"], "rolledBack")
-        self.assertEqual(
-            rollback_arguments["validation_evidence_ref"],
-            "validation-evidence:report_rollback_verify_test",
-        )
-        self.assertNotIn("apply_receipt", rollback_arguments)
-
-        _, rollback_recorded = asyncio.run(server.call_tool(rollback_evidence["tool"], rollback_arguments))
-        self.assertTrue(rollback_recorded["ok"])
-        rollback_record = rollback_recorded["record"]
-        self.assertEqual(rollback_record["subjectKey"], "task:rollback:plan_test")
-        self.assertEqual(rollback_record["details"]["taskOutcome"], "rolledBack")
-        self.assertEqual(rollback_record["status"], "valid")
 
     @unittest.skipUnless(MCP_AVAILABLE, "optional mcp dependency is not installed")
     def test_fastmcp_combined_live_and_workflow_mode_has_exact_tool_order(self) -> None:
@@ -2536,7 +2431,7 @@ class McpServerTests(unittest.TestCase):
         patch_tool = next(tool for tool in tools if tool.name == "ue_patch")
         self.assertTrue(patch_tool.annotations.destructiveHint)
         self.assertFalse(patch_tool.annotations.readOnlyHint)
-        for parameter in ("action", "asset_path", "plan_id", "apply_receipt", "mode"):
+        for parameter in ("action", "asset_path", "operation", "target", "value", "description", "mode"):
             self.assertIn(parameter, patch_tool.inputSchema["properties"])
         verification_properties = {
             "change_set_id",
@@ -2764,20 +2659,6 @@ class McpServerTests(unittest.TestCase):
         self.assertTrue(refresh_preview["ok"])
         self.assertFalse(refresh_preview["applied"])
 
-        _, high_level_dry = asyncio.run(
-            server.call_tool(
-                "ue_asset_property",
-                {
-                    "action": "set",
-                    "asset_path": GENERIC_ASSET,
-                    "property_path": "BoolValue",
-                    "value": True,
-                    "mode": "DryRun",
-                },
-            )
-        )
-        self.assertEqual(high_level_dry["dryRunReceipt"], "dry_test")
-
         _, planned = asyncio.run(
             server.call_tool(
                 "ue_patch",
@@ -2791,18 +2672,7 @@ class McpServerTests(unittest.TestCase):
             )
         )
         self.assertTrue(planned["ok"])
-        _, applied = asyncio.run(
-            server.call_tool(
-                "ue_patch",
-                {
-                    "action": "apply",
-                    "plan_id": "plan_test",
-                    "dry_run_receipt": "dry_test",
-                    "confirmation": "COMMIT plan_test",
-                },
-            )
-        )
-        self.assertEqual(applied["applyReceipt"], "apply_test")
+        self.assertEqual(planned["planId"], "plan_test")
 
         _, created_set = asyncio.run(server.call_tool("ue_change_set", {"action": "create"}))
         self.assertTrue(created_set["ok"])
@@ -2864,7 +2734,7 @@ class McpServerTests(unittest.TestCase):
                     "asset_path": GENERIC_ASSET,
                     "property_path": "BoolValue",
                     "value": True,
-                    "mode": "DryRun",
+                    "mode": "Plan",
                 },
             )
         )

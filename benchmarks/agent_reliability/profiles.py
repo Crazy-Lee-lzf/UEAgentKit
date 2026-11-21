@@ -26,10 +26,8 @@ REQUIRED_LEGACY_SAFETY_TOOLS = frozenset(
         "ue_compile_blueprint",
         "ue_validate_asset",
         "ue_run_automation_test",
-        "ue_verify_asset",
         "ue_verify_live_write",
         "ue_save_authorized_asset",
-        "ue_rollback_patch",
     }
 )
 

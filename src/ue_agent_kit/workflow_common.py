@@ -62,7 +62,7 @@ MAX_WORKFLOW_RECORDS = 128
 MAX_PROCESS_OUTPUT_CHARS = 16000
 
 
-HIGH_LEVEL_CHANGE_MODES = ("Plan", "DryRun")
+HIGH_LEVEL_CHANGE_MODES = ("Plan",)
 
 
 MATERIAL_PARAMETER_OPERATIONS = {
@@ -170,31 +170,6 @@ class PlanRecord:
     # at Apply when a live Editor is connected; None means the plan was made
     # offline and the offline gate stays in force.
     live_baseline: dict[str, Any] | None = None
-
-
-@dataclass
-class DryRunRecord:
-    receipt: str
-    plan_id: str
-    plan_digest: str
-    report_path: Path
-    report: dict[str, Any]
-    consumed: bool = False
-
-
-@dataclass
-class ApplyRecord:
-    receipt: str
-    plan_id: str
-    plan_digest: str
-    asset_path: str
-    before_revision: str
-    after_revision: str
-    manifest_path: Path
-    report_path: Path
-    report: dict[str, Any]
-    verified: bool = False
-    rolled_back: bool = False
 
 
 @dataclass
@@ -455,138 +430,6 @@ def _live_write_exported_matches(expected: Any, exported: Any) -> bool:
         except (TypeError, ValueError):
             return False
     return expected == exported
-
-
-def _verified_memory_task_evidence(
-    apply: ApplyRecord,
-    *,
-    validation_report_id: str,
-    actual_revision: str,
-) -> dict[str, Any]:
-    manifest_id = apply.manifest_path.name
-    return {
-        "schemaVersion": MEMORY_TASK_EVIDENCE_SCHEMA_VERSION,
-        "tool": "ue_memory_write",
-        "arguments": {
-            "action": "record_task",
-            "task_key": f"patch:{apply.plan_id}",
-            "title": f"Verified patch {apply.plan_id}",
-            "conclusion": (
-                f"The committed asset {apply.asset_path} was independently reloaded "
-                f"and matched Revision {actual_revision}."
-            ),
-            "outcome": "succeeded",
-            "patch_ref": f"patch:{apply.plan_digest}",
-            "backup_manifest_ref": f"backup-manifest:{manifest_id}",
-            "validation_evidence_ref": f"validation-evidence:{validation_report_id}",
-            "revision_set": [
-                {
-                    "assetPath": apply.asset_path,
-                    "revision": actual_revision,
-                    "revisionStable": True,
-                }
-            ],
-            "scopes": [
-                {
-                    "scopeType": "asset",
-                    "scopeKey": apply.asset_path,
-                }
-            ],
-            "confidence": 1.0,
-            "patch_details": {
-                "planId": apply.plan_id,
-                "patchDigest": apply.plan_digest,
-                "beforeRevision": apply.before_revision,
-                "afterRevision": apply.after_revision,
-            },
-            "backup_manifest_details": {
-                "manifestId": manifest_id,
-            },
-            "validation_evidence_details": {
-                "reportId": validation_report_id,
-                "independentReload": True,
-                "verified": True,
-                "expectedRevision": apply.after_revision,
-                "actualRevision": actual_revision,
-            },
-            "details": {
-                "workflowEvidenceSchemaVersion": MEMORY_TASK_EVIDENCE_SCHEMA_VERSION,
-                "workflowTool": "ue_verify_asset",
-            },
-        },
-    }
-
-
-def _rollback_memory_task_evidence(
-    apply: ApplyRecord,
-    *,
-    rollback_report_id: str,
-    verification_report_id: str,
-    restored_revision: str,
-) -> dict[str, Any]:
-    manifest_id = apply.manifest_path.name
-    return {
-        "schemaVersion": MEMORY_TASK_EVIDENCE_SCHEMA_VERSION,
-        "tool": "ue_memory_write",
-        "arguments": {
-            "action": "record_task",
-            "task_key": f"rollback:{apply.plan_id}",
-            "title": f"Rolled back patch {apply.plan_id}",
-            "conclusion": (
-                f"The committed asset {apply.asset_path} was restored and independently "
-                f"verified at Revision {restored_revision}."
-            ),
-            "outcome": "rolledBack",
-            "patch_ref": f"patch:{apply.plan_digest}",
-            "backup_manifest_ref": f"backup-manifest:{manifest_id}",
-            "validation_evidence_ref": f"validation-evidence:{verification_report_id}",
-            "revision_set": [
-                {
-                    "assetPath": apply.asset_path,
-                    "revision": restored_revision,
-                    "revisionStable": True,
-                }
-            ],
-            "scopes": [
-                {
-                    "scopeType": "asset",
-                    "scopeKey": apply.asset_path,
-                }
-            ],
-            "confidence": 1.0,
-            "patch_details": {
-                "planId": apply.plan_id,
-                "patchDigest": apply.plan_digest,
-                "committedRevision": apply.after_revision,
-                "restoredRevision": restored_revision,
-            },
-            "backup_manifest_details": {
-                "manifestId": manifest_id,
-                "restored": True,
-            },
-            "validation_evidence_details": {
-                "rollbackReportId": rollback_report_id,
-                "reportId": verification_report_id,
-                "independentReload": True,
-                "verified": True,
-                "expectedRevision": apply.before_revision,
-                "actualRevision": restored_revision,
-            },
-            "details": {
-                "workflowEvidenceSchemaVersion": MEMORY_TASK_EVIDENCE_SCHEMA_VERSION,
-                "workflowTool": "ue_rollback_patch",
-            },
-        },
-    }
-
-
-@dataclass
-class RollbackDryRunRecord:
-    receipt: str
-    apply_receipt: str
-    report_path: Path
-    report: dict[str, Any]
-    consumed: bool = False
 
 
 @dataclass
@@ -866,9 +709,6 @@ class WorkflowCommonBase:
         self._runner = process_runner or _default_process_runner
         self._lock = threading.RLock()
         self._plans: dict[str, PlanRecord] = {}
-        self._dry_runs: dict[str, DryRunRecord] = {}
-        self._applies: dict[str, ApplyRecord] = {}
-        self._rollback_dry_runs: dict[str, RollbackDryRunRecord] = {}
         self._save_authorizations: dict[str, SaveAuthorizationRecord] = {}
         self._authorized_save_rollback_dry_runs: dict[str, AuthorizedSaveRollbackDryRunRecord] = {}
         self._live_applies: dict[str, LiveApplyRecord] = {}
@@ -944,8 +784,6 @@ class WorkflowCommonBase:
                 )
         required_tool_files = (
             self.config.engine_root / "Engine" / "Binaries" / "Win64" / "UnrealEditor-Cmd.exe",
-            self.config.tool_root / "scripts" / "RunPatch.ps1",
-            self.config.tool_root / "scripts" / "RunRollback.ps1",
             self.config.tool_root / "scripts" / "RunAssetCatalog.ps1",
         )
         for path in required_tool_files:
@@ -1065,9 +903,6 @@ class WorkflowCommonBase:
     def _prune_records(self) -> None:
         for mapping in (
             self._plans,
-            self._dry_runs,
-            self._applies,
-            self._rollback_dry_runs,
             self._save_authorizations,
             self._authorized_save_rollback_dry_runs,
         ):

@@ -77,7 +77,6 @@ DOMAIN_MODULES: dict[str, tuple[str, ...]] = {
         "test_project_memory",
         "test_task_context",
         "test_text_search",
-        "test_workflow_memory_smoke_contract",
     ),
     "writer": (
         "test_agent_workflow",
@@ -131,7 +130,6 @@ DOMAIN_MODULES: dict[str, tuple[str, ...]] = {
         "test_python_test_runner",
         "test_release_validation",
         "test_tool_registry",
-        "test_workflow_memory_smoke_contract",
     ),
 }
 

@@ -25,6 +25,7 @@ from .workflow_common import (
 from .backups import (
     create_backup_manifest,
     rollback_backup,
+    verify_rollback_export,
 )
 from .change_sets import (
     validate_change_set_id,
@@ -1265,35 +1266,61 @@ class WorkflowVerifyMixin:
             verification_report = verification_root / "verification.json"
             rollback_asset_path = str(dry_run.report.get("assetPath", ""))
             live_editor_safety = self._inspect_rollback_live_state(rollback_asset_path)
-            script_arguments = [
+            descriptor = self.config.project_path.parent / "Saved" / "UEAgentKit" / "EditorBridge.json"
+            if not live_editor_safety["allowOpenEditor"] and descriptor.is_file():
+                raise WorkflowError(
+                    "rollback-live-editor-status-unavailable",
+                    "The fixed Editor Bridge descriptor exists but cannot prove the rollback target is unloaded and clean.",
+                )
+            try:
+                report = rollback_backup(
+                    manifest_path,
+                    self.config.policy_path,
+                    self.config.project_path,
+                    self.config.backup_root,
+                    commit=True,
+                    report_path=report_path,
+                )
+            except (OSError, RuntimeError, ValueError) as exc:
+                raise WorkflowError(
+                    "authorized-save-rollback-commit-failed",
+                    "Authorized-save rollback Commit failed.",
+                ) from exc
+            if report.get("restored") is not True:
+                raise WorkflowError(
+                    "authorized-save-rollback-report-invalid",
+                    "Rollback report did not confirm restore.",
+                )
+            if verification_output.exists():
+                shutil.rmtree(verification_output)
+            verification_output.mkdir(parents=True, exist_ok=False)
+            verification_report.parent.mkdir(parents=True, exist_ok=True)
+            manifest_payload = _read_json(manifest_path, stage="authorized-save-rollback-manifest")
+            asset_package = str(report.get("assetPath", rollback_asset_path)).split(".", 1)[0]
+            catalog_arguments = [
                 "-EngineRoot", str(self.config.engine_root),
                 "-ProjectPath", str(self.config.project_path),
-                "-Manifest", str(manifest_path),
-                "-Policy", str(self.config.policy_path),
-                "-BackupRoot", str(self.config.backup_root),
-                "-Mode", "Commit",
-                "-Report", str(report_path),
-                "-VerificationOutput", str(verification_output),
-                "-VerificationReport", str(verification_report),
+                "-Asset", asset_package,
+                "-Output", str(verification_output),
             ]
-            if live_editor_safety["allowOpenEditor"]:
-                script_arguments.append("-AllowOpenEditorForVerifiedUnloadedAsset")
+            if str(manifest_payload.get("assetClass", "")) == "/Script/Engine.Blueprint":
+                catalog_arguments.append("-IncludeBlueprints")
             result = self._run_script(
-                "RunRollback.ps1",
-                script_arguments,
-                stage="authorized-save-rollback-commit",
-                report_path=report_path,
+                "RunAssetCatalog.ps1",
+                catalog_arguments,
+                stage="authorized-save-rollback-verify-export",
+                report_path=verification_output / "manifest.json",
             )
             if result.exit_code != 0:
                 self._raise_process_failure(
-                    stage="authorized-save-rollback-commit",
+                    stage="authorized-save-rollback-verify-export",
                     result=result,
-                    report_path=report_path,
+                    report_path=verification_output / "manifest.json",
                     fallback_code="authorized-save-rollback-commit-failed",
-                    fallback_message="Authorized-save rollback Commit or independent verification failed.",
+                    fallback_message="Authorized-save rollback independent verification export failed.",
                 )
-            report = _read_json(report_path, stage="authorized-save-rollback-commit")
-            verification = _read_json(verification_report, stage="authorized-save-rollback-verification")
+            verification = verify_rollback_export(report_path, verification_output)
+            _write_json_atomic(verification_report, verification)
             if report.get("restored") is not True or verification.get("verified") is not True:
                 raise WorkflowError(
                     "authorized-save-rollback-report-invalid",

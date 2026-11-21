@@ -89,14 +89,6 @@ class PatchDispatchTests(unittest.TestCase):
                 "target": {},
                 "value": "x",
             },
-            "dry_run": {"plan_id": "plan-1"},
-            "apply": {
-                "plan_id": "plan-1",
-                "dry_run_receipt": "dry-1",
-                "confirmation": "COMMIT plan-1",
-            },
-            "verify": {"apply_receipt": "apply-1"},
-            "rollback": {"apply_receipt": "apply-1", "mode": "DryRun"},
             "state": {"asset_path": "/Game/A"},
             "refresh_index": {"asset_path": "/Game/A", "mode": "Preview"},
         }
@@ -111,9 +103,8 @@ class PatchDispatchTests(unittest.TestCase):
         server, calls = _surface(register_patch_tool, PATCH_ACTIONS, annotations=None)
         for action, extra, fragment in (
             ("plan", {"asset_path": "/Game/A"}, "operation"),
-            ("dry_run", {}, "plan_id"),
-            ("apply", {"plan_id": "p"}, "dry_run_receipt"),
-            ("verify", {}, "apply_receipt"),
+            ("state", {}, "asset_path"),
+            ("refresh_index", {}, "asset_path"),
         ):
             with self.subTest(action=action):
                 result = server.tools["ue_patch"](action=action, **extra)

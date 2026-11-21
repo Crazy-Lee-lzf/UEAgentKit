@@ -65,7 +65,7 @@ class AssetPropertyDispatchTests(unittest.TestCase):
                 "asset_path": "/Game/DA",
                 "property_path": "BoolValue",
                 "value": True,
-                "mode": "DryRun",
+                "mode": "Plan",
                 "description": "why",
             },
             "set_reference": {

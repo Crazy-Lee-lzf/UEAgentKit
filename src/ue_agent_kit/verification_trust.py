@@ -342,8 +342,8 @@ def _build_assertions(
             ),
             next_action=(
                 _next_action(
-                    "ue_patch",
-                    {"action": "verify"},
+                    "ue_live_write",
+                    {"action": "verify", "asset_path": asset_path, "change_set_id": change_set_id},
                     "Complete independent persisted verification, then retry.",
                 )
                 if real_operations else {}

@@ -84,117 +84,6 @@ class BlueprintPatchExecutorTests(unittest.TestCase):
 
 
 
-    def test_commandlet_contains_required_safety_gates(self) -> None:
-
-        source = (
-
-            ROOT
-
-            / "Plugin"
-
-            / "UEAgentKit"
-
-            / "Source"
-
-            / "UEAgentKitEditor"
-
-            / "Private"
-
-            / "BlueprintPatchCommandlet.cpp"
-
-        ).read_text(encoding="utf-8")
-
-
-
-        for token in (
-
-            "setVariableDefault",
-
-            "setComponentProperty",
-
-            "setPinDefault",
-
-            "Revision conflict",
-
-            "Dirty packages are rejected",
-
-            "CreateBackupFilename",
-
-            "CompileBlueprint",
-
-            "TrySetDefaultValue",
-
-            "UPackage::SavePackage",
-
-            "rollbackValueMatch",
-
-            "diskUnchanged",
-
-        ):
-
-            self.assertIn(token, source)
-
-
-
-    def test_asset_commandlet_contains_required_safety_gates(self) -> None:
-        source = (
-            ROOT
-            / "Plugin"
-            / "UEAgentKit"
-            / "Source"
-            / "UEAgentKitEditor"
-            / "Private"
-            / "AssetPatchCommandlet.cpp"
-        ).read_text(encoding="utf-8")
-        for token in (
-            "setAssetProperty",
-            "setAssetReferenceProperty",
-            "setAssetStructuredProperty",
-            "AllowedAssetProperties",
-            "AllowedReferenceRoots",
-            "AllowedReferenceClasses",
-            "AllowedMaterialParameters",
-            "setMaterialInstanceScalarParameter",
-            "setMaterialInstanceVectorParameter",
-            "setMaterialInstanceTextureParameter",
-            "setMaterialInstanceStaticSwitchParameter",
-            "setDataTableCell",
-            "setDataTableRowFields",
-            "AllowedDataTableFields",
-            "FStructOnScope",
-            "HandleDataTableChanged",
-            "appliedStructureMatch",
-            "ScalarParameterArraysEqualExact",
-            "VectorParameterArraysEqualExact",
-            "TextureParameterArraysEqualExact",
-            "StaticParameterSetsEqualExact",
-            "ExpressionGuid",
-            "ReadMaterialParameterMetadata",
-            "AddMaterialParameterReport",
-            "materialParameter",
-            "rollbackMetadataMatch",
-            "rollbackStateMatch",
-            "AllowedReferenceRoots",
-            "AllowedReferenceClasses",
-            "rollbackStructureMatch",
-            "Policy %s root is invalid or too broad",
-            "Patch operation entry is invalid",
-            "MaxExclusiveInt64AsDouble",
-            "FindExistingPackageSidecar",
-            "Packages with sidecar files are not supported yet",
-            "Asset->IsA<UBlueprint>()",
-            "CPF_Edit",
-            "CPF_Transient",
-            "GetIntPropertyEnum",
-            "CanHoldValue",
-            "TruncToDouble",
-            "Revision conflict",
-            "CreateBackupFilename",
-            "UPackage::SavePackage",
-            "Disk backup restored",
-        ):
-            self.assertIn(token, source)
-
     def test_material_reader_exports_static_switch_identity(self) -> None:
         source = (
             ROOT
@@ -208,30 +97,6 @@ class BlueprintPatchExecutorTests(unittest.TestCase):
         ).read_text(encoding="utf-8")
         self.assertIn('TEXT("expressionGuid")', source)
         self.assertIn("Parameter->ExpressionGUID", source)
-
-    def test_run_patch_validates_before_unreal_execution(self) -> None:
-
-        source = (ROOT / "scripts" / "RunPatch.ps1").read_text(encoding="utf-8")
-
-        validation_index = source.index("patch validate")
-
-        commandlet_index = source.index('$AssetOperations = @')
-
-        self.assertLess(validation_index, commandlet_index)
-
-        self.assertIn("exactly one asset and 1 through 32 operations", source)
-        self.assertIn("single-asset transaction cannot mix", source)
-
-        self.assertIn("commitSupported", source)
-        for token in (
-            "Backup manifest output must stay inside BackupDir",
-            "Backup manifest output conflicts with another patch input or report",
-            "Backup manifest output already exists",
-        ):
-            self.assertIn(token, source)
-            self.assertLess(source.index(token), source.index("& $EditorCmd @Arguments"))
-
-
 
     def test_material_instance_reader_exports_override_metadata(self) -> None:
         source = (
@@ -275,19 +140,6 @@ class BlueprintPatchExecutorTests(unittest.TestCase):
         self.assertIn('TEXT("not-applicable")', automation)
         self.assertIn('TEXT("isolated-unreal-editor-cmd")', automation)
 
-
-    def test_multi_operation_transaction_regression_contract(self) -> None:
-        script = (ROOT / "scripts" / "TestMultiOperationTransactions.ps1").read_text(
-            encoding="utf-8"
-        )
-        rollback = (ROOT / "scripts" / "RunRollback.ps1").read_text(encoding="utf-8")
-        self.assertIn("Assert-DryRun", script)
-        self.assertIn("Assert-Commit", script)
-        self.assertIn("OperationsPerAsset=2", script)
-        self.assertIn("asset-transaction", script)
-        self.assertIn("blueprint-transaction", script)
-        self.assertIn("IncludeBlueprints", rollback)
-        self.assertIn("/Script/Engine.Blueprint", rollback)
 
     def test_transaction_fixture_declares_two_blueprint_variables(self) -> None:
         commandlet = (
@@ -334,15 +186,10 @@ class BlueprintPatchExecutorTests(unittest.TestCase):
             self.assertIn(expected_version, source, path)
             self.assertNotIn("0.5.0", source, path)
 
-        scalar_regression = (ROOT / "scripts" / "RunScalarPatchRegression.ps1").read_text(encoding="utf-8")
-        self.assertIn('toolVersion = "0.9.0"', scalar_regression)
-
         versioned_cpp_files = [
             "AssetCatalogExportCommandlet.cpp",
-            "AssetPatchCommandlet.cpp",
             "BlueprintContextExportCommandlet.cpp",
             "BlueprintContextExporter.cpp",
-            "BlueprintPatchCommandlet.cpp",
             "EditorBridge.cpp",
             "WriteFixturePlanCommandlet.cpp",
         ]
