@@ -1333,6 +1333,10 @@ class WorkflowCommonBase:
                     raise WorkflowError("policy-rejected", "The fixed Project Write Policy does not authorize this Asset Class.")
         return policy
 
+    def assert_niagara_write_policy(self, system_path: str) -> dict[str, Any]:
+        """Enforce the fixed WritePolicy (project, root, and strict-mode class) for Niagara writes."""
+        return self._assert_refresh_policy(system_path, "/Script/Niagara.NiagaraSystem")
+
 
     @staticmethod
     def _package_file(project_path: Path, package_name: str, asset_class: str) -> Path:

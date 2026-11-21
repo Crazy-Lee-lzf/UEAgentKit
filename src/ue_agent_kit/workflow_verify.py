@@ -1034,33 +1034,102 @@ class WorkflowVerifyMixin:
                     timeout_seconds=30.0,
                 )
             except Exception as exc:
+                authorization.consumed = True
                 raise WorkflowError(
                     "authorized-save-failed",
                     "The fixed Editor rejected or failed the exact authorized save.",
-                    details={"backupManifestId": manifest_path.name},
+                    details={
+                        "backupManifestId": manifest_path.name,
+                        "backupId": save_receipt,
+                        "savedOnDisk": False,
+                        "recoveryHint": "Request a fresh ue_save_asset Preview before retrying.",
+                    },
                 ) from exc
             if bridge_result.get("saved") is not True or bridge_result.get("assetPath") != asset_path:
-                raise WorkflowError("authorized-save-report-invalid", "The Editor did not confirm the exact saved asset.")
-
-            after_revision = "sha256:" + sha256_file(package_file)
-            revision_captured_at = utc_now_iso()
-            if verification_mode == "immediate":
-                verification_root = self._safe_work_path("authorized-save", save_receipt, "verify")
-                candidate = self._export_refresh_candidate(
-                    asset_path,
-                    verification_root,
-                    include_blueprint=("Blueprint" in asset_class),
+                authorization.consumed = True
+                raise WorkflowError(
+                    "authorized-save-report-invalid",
+                    "The Editor did not confirm the exact saved asset.",
+                    details={
+                        "backupManifestId": manifest_path.name,
+                        "backupId": save_receipt,
+                        "savedOnDisk": False,
+                        "recoveryHint": "Inspect asset state and request a fresh ue_save_asset Preview before retrying.",
+                    },
                 )
-                if candidate.get("revision") != after_revision:
-                    raise WorkflowError(
-                        "authorized-save-verification-failed",
-                        "Independent Unreal export did not match the saved disk Revision.",
-                        details={"beforeRevision": before_revision, "afterRevision": after_revision},
+
+            # Disk write is confirmed by the Editor: consume the single-use receipt immediately
+            # so any post-save verification failure never deadlocks retries on backup-exists.
+            authorization.consumed = True
+            after_revision = ""
+            revision_captured_at = ""
+            try:
+                after_revision = "sha256:" + sha256_file(package_file)
+                revision_captured_at = utc_now_iso()
+                if verification_mode == "immediate":
+                    verification_root = self._safe_work_path("authorized-save", save_receipt, "verify")
+                    candidate = self._export_refresh_candidate(
+                        asset_path,
+                        verification_root,
+                        include_blueprint=("Blueprint" in asset_class),
                     )
+                    if candidate.get("revision") != after_revision:
+                        raise WorkflowError(
+                            "authorized-save-verification-failed",
+                            "Independent Unreal export did not match the saved disk Revision.",
+                            details={
+                                "savedOnDisk": True,
+                                "assetPath": asset_path,
+                                "beforeRevision": before_revision,
+                                "afterRevision": after_revision,
+                                "backupId": save_receipt,
+                                "backupManifestId": manifest_path.name,
+                                "recoveryHint": (
+                                    "The package was already saved to disk and backed up. Re-verify via "
+                                    'ue_live_write(action="verify") or restore the pre-save backup via '
+                                    "`ue-agent patch rollback` (after closing/unloading the asset in Editor)."
+                                ),
+                            },
+                        )
+            except WorkflowError as exc:
+                details = dict(exc.details)
+                details.setdefault("savedOnDisk", True)
+                details.setdefault("assetPath", asset_path)
+                details.setdefault("beforeRevision", before_revision)
+                if after_revision:
+                    details.setdefault("afterRevision", after_revision)
+                details.setdefault("backupId", save_receipt)
+                details.setdefault("backupManifestId", manifest_path.name)
+                details.setdefault(
+                    "recoveryHint",
+                    "The package was already saved to disk and backed up. Re-verify via "
+                    'ue_live_write(action="verify") or restore the pre-save backup via '
+                    "`ue-agent patch rollback` (after closing/unloading the asset in Editor).",
+                )
+                raise WorkflowError(exc.code, str(exc), details=details) from exc
+            except Exception as exc:
+                details = {
+                    "savedOnDisk": True,
+                    "assetPath": asset_path,
+                    "beforeRevision": before_revision,
+                    "backupId": save_receipt,
+                    "backupManifestId": manifest_path.name,
+                    "recoveryHint": (
+                        "The package was already saved to disk and backed up. Re-verify via "
+                        'ue_live_write(action="verify") or restore the pre-save backup via '
+                        "`ue-agent patch rollback` (after closing/unloading the asset in Editor)."
+                    ),
+                }
+                if after_revision:
+                    details["afterRevision"] = after_revision
+                raise WorkflowError(
+                    "authorized-save-post-verify-failed",
+                    f"Post-save verification failed after disk write: {exc}",
+                    details=details,
+                ) from exc
             # In resident mode, persistence is attested by the same-process
             # authorized save and on-disk SHA, not an independent reload.
             # No strong-verified verdict may be inferred from this response.
-            authorization.consumed = True
             freshness_after = self._safe_mark_commit_freshness(
                 asset_path,
                 before_revision,

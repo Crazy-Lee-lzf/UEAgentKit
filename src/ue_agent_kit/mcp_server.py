@@ -1925,6 +1925,7 @@ def create_mcp_server(
             verification_evidence_store=(
                 workflow_service.verification_evidence_store if workflow_service is not None else None
             ),
+            workflow_service=workflow_service,
             tool_annotations_type=ToolAnnotations,
             error_response=_error_response,
         )

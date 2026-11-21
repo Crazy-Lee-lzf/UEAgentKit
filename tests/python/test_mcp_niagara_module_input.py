@@ -95,11 +95,29 @@ def _error_response(tool: str, exc: Exception, *, read_only: bool) -> dict[str, 
     }
 
 
-def _register(service: Any) -> _FakeServer:
+class _FakeWorkflowService:
+    def __init__(self, allowed_roots: tuple[str, ...] = ("/Game",)) -> None:
+        self.allowed_roots = allowed_roots
+        self.checked_paths: list[str] = []
+
+    def assert_niagara_write_policy(self, system_path: str) -> dict[str, Any]:
+        self.checked_paths.append(system_path)
+        for root in self.allowed_roots:
+            normalized = root.rstrip("/")
+            if system_path == normalized or system_path.startswith(normalized + "/"):
+                return {"policyMode": "directory", "allowedAssetRoots": list(self.allowed_roots)}
+        raise LiveEditorError(
+            "policy-rejected",
+            "The fixed Project Write Policy does not authorize this asset root.",
+        )
+
+
+def _register(service: Any, *, workflow_service: Any | None = None, with_workflow: bool = True) -> _FakeServer:
     server = _FakeServer()
     register_live_action_tools(
         server=server,
         live_editor_service=service,
+        workflow_service=(workflow_service if workflow_service is not None else (_FakeWorkflowService() if with_workflow else None)),
         tool_annotations_type=_FakeAnnotations,
         error_response=_error_response,
     )
@@ -107,13 +125,39 @@ def _register(service: Any) -> _FakeServer:
 
 
 class NiagaraModuleInputToolTests(unittest.TestCase):
-    def test_registry_entry_is_a_live_action_write(self) -> None:
+    def test_registry_entry_is_a_workflow_gated_live_action_write(self) -> None:
         definition = TOOL_DEFINITIONS_BY_NAME["ue_set_niagara_module_input"]
         self.assertEqual(definition.group, "live-action")
         self.assertEqual(definition.annotation, "planning")
         self.assertEqual(definition.live_method, "editor.setNiagaraModuleInput")
+        self.assertEqual(definition.risk_tier, "R1")
+        self.assertTrue(definition.requires_workflow)
         self.assertFalse(definition.read_only)
-        self.assertIn("ue_set_niagara_module_input", tool_names_for_mode(live_editor_enabled=True))
+        self.assertNotIn("ue_set_niagara_module_input", tool_names_for_mode(live_editor_enabled=True))
+        self.assertIn(
+            "ue_set_niagara_module_input",
+            tool_names_for_mode(live_editor_enabled=True, workflow_enabled=True),
+        )
+
+    def test_not_registered_without_write_workflow(self) -> None:
+        service = _FakeLiveService()
+        server = _register(service, with_workflow=False)
+        self.assertNotIn("ue_set_niagara_module_input", server.tools)
+
+    def test_policy_rejects_unauthorized_root_before_bridge_call(self) -> None:
+        service = _FakeLiveService()
+        workflow = _FakeWorkflowService(allowed_roots=("/Game/AllowedVFX",))
+        server = _register(service, workflow_service=workflow)
+        payload = server.tools["ue_set_niagara_module_input"](
+            system_path=SYSTEM,
+            module_name="SpawnRate",
+            input_name="Spawn Rate",
+            value=11.0,
+        )
+        self.assertFalse(payload["ok"])
+        self.assertEqual(payload["error"]["code"], "policy-rejected")
+        self.assertEqual(service.calls, [])
+        self.assertEqual(workflow.checked_paths, [SYSTEM])
 
     def test_tool_forwards_the_exact_request(self) -> None:
         service = _FakeLiveService()

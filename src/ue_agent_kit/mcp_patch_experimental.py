@@ -94,7 +94,7 @@ def register_patch_experimental_tools(
     )
     save_annotations = tool_annotations_type(
         readOnlyHint=False,
-        destructiveHint=False,
+        destructiveHint=True,
         idempotentHint=False,
         openWorldHint=False,
     )
@@ -267,7 +267,7 @@ def register_patch_experimental_tools(
             "tool": SAVE_TOOL_NAME,
             "ok": True,
             "readOnly": False,
-            "destructive": False,
+            "destructive": True,
             "experimental": True,
             "explicitOptInRequired": True,
             "productionDefault": False,

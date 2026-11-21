@@ -143,7 +143,7 @@ class ToolRegistryTests(unittest.TestCase):
         )
         self.assertEqual(len(tool_names_for_mode()), 15)
         self.assertEqual(len(tool_names_for_mode()), 15)
-        self.assertEqual(len(tool_names_for_mode(live_editor_enabled=True)), 52)
+        self.assertEqual(len(tool_names_for_mode(live_editor_enabled=True)), 51)
         self.assertEqual(len(tool_names_for_mode(workflow_enabled=True)), 56)
         self.assertEqual(
             tool_names_for_mode(memory_enabled=True),
@@ -152,7 +152,7 @@ class ToolRegistryTests(unittest.TestCase):
         self.assertEqual(len(tool_names_for_mode(memory_enabled=True)), 29)
         self.assertEqual(
             len(tool_names_for_mode(live_editor_enabled=True, memory_enabled=True)),
-            66,
+            65,
         )
         self.assertEqual(
             len(tool_names_for_mode(workflow_enabled=True, memory_enabled=True)),
@@ -226,7 +226,11 @@ class ToolRegistryTests(unittest.TestCase):
         self.assertEqual(len(names), len(set(names)))
         self.assertEqual(set(names), set(TOOL_DEFINITIONS_BY_NAME))
         self.assertEqual(
-            [name for name in LIVE_EDITOR_METHODS if name not in replaced_tool_names()],
+            [
+                name
+                for name in LIVE_EDITOR_METHODS
+                if name not in replaced_tool_names() and not TOOL_DEFINITIONS_BY_NAME[name].requires_workflow
+            ],
             [
                 name
                 for name in LIVE_EDITOR_TOOL_NAMES
@@ -644,6 +648,9 @@ class ToolRegistryTests(unittest.TestCase):
         self.assertEqual(by_name["ue_blueprint_edit"]["riskTier"], "R3")
         self.assertEqual(by_name["ue_source_control_prepare_write"]["riskTier"], "R3")
         self.assertEqual(TOOL_DEFINITIONS_BY_NAME["ue_save_authorized_asset"].risk_tier, "R3")
+        self.assertEqual(TOOL_DEFINITIONS_BY_NAME["ue_patch"].risk_tier, "R2")
+        self.assertTrue(TOOL_DEFINITIONS_BY_NAME["ue_save_blueprint_patch_experimental"].destructive)
+        self.assertTrue(TOOL_DEFINITIONS_BY_NAME["ue_set_niagara_module_input"].requires_workflow)
 
     def test_experimental_blueprint_tools_registered_in_single_source_of_truth(self) -> None:
         from ue_agent_kit.tool_registry import tool_names_for_mode

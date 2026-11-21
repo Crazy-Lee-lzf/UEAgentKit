@@ -137,7 +137,14 @@ TOOL_REGISTRY: tuple[ToolDefinition, ...] = (
     ToolDefinition("ue_validate_asset", "live-action", "planning", "editor.validateAsset", risk_tier="R0"),
     ToolDefinition("ue_validate_folder", "live-action", "planning", "editor.validateFolder", risk_tier="R0"),
     ToolDefinition("ue_run_automation_test", "live-action", "planning", "editor.runAutomationTest", risk_tier="R0"),
-    ToolDefinition("ue_set_niagara_module_input", "live-action", "planning", "editor.setNiagaraModuleInput", risk_tier="R1"),
+    ToolDefinition(
+        "ue_set_niagara_module_input",
+        "live-action",
+        "planning",
+        "editor.setNiagaraModuleInput",
+        risk_tier="R1",
+        requires_workflow=True,
+    ),
     ToolDefinition(
         "ue_refresh_asset_index_live",
         "live-action",
@@ -192,7 +199,7 @@ TOOL_REGISTRY: tuple[ToolDefinition, ...] = (
     ToolDefinition(
         "ue_save_blueprint_patch_experimental",
         "live-action",
-        "planning",
+        "destructive",
         risk_tier="R3",
         experimental=True,
         experimental_gate="graphpatch_edit",
@@ -215,7 +222,7 @@ TOOL_REGISTRY: tuple[ToolDefinition, ...] = (
     ToolDefinition("ue_add_datatable_row", "live-action", "planning", high_level_change=True, risk_tier="R2", requires_workflow=True),
     ToolDefinition("ue_remove_datatable_row", "live-action", "planning", high_level_change=True, risk_tier="R2", requires_workflow=True),
     ToolDefinition("ue_rename_datatable_row", "live-action", "planning", high_level_change=True, risk_tier="R2", requires_workflow=True),
-    ToolDefinition("ue_patch", "workflow", "destructive", risk_tier="R1", requires_workflow=True),
+    ToolDefinition("ue_patch", "workflow", "destructive", risk_tier="R2", requires_workflow=True),
     ToolDefinition("ue_plan_patch", "workflow", "planning", risk_tier="R1", requires_workflow=True),
     ToolDefinition("ue_live_write", "live-action", "destructive", risk_tier="R2", requires_workflow=True),
     ToolDefinition("ue_plan_live_write_batch", "live-action", "planning", risk_tier="R1", requires_workflow=True),
@@ -227,7 +234,7 @@ TOOL_REGISTRY: tuple[ToolDefinition, ...] = (
     ToolDefinition("ue_verify_live_write_fast", "live-action", "read", risk_tier="R0", requires_workflow=True),
     ToolDefinition("ue_verify_live_write_checkpoint", "live-action", "read", risk_tier="R0", requires_workflow=True),
     ToolDefinition("ue_get_asset_state", "workflow", "read", risk_tier="R0", requires_workflow=True),
-    ToolDefinition("ue_refresh_asset_index", "workflow", "planning", risk_tier="R1", requires_workflow=True),
+    ToolDefinition("ue_refresh_asset_index", "workflow", "planning", risk_tier="R2", requires_workflow=True),
     ToolDefinition("ue_blueprint_edit", "live-action", "destructive", risk_tier="R3", requires_workflow=True),
     ToolDefinition("ue_begin_blueprint_edit_session", "live-action", "destructive", risk_tier="R2", requires_workflow=True),
     ToolDefinition("ue_end_blueprint_edit_session", "live-action", "destructive", risk_tier="R2", requires_workflow=True),
@@ -414,7 +421,11 @@ def tool_definitions_for_mode(
         )
         and (
             (definition.group in enabled_groups and not definition.requires_workflow)
-            or (workflow_enabled and definition.requires_workflow)
+            or (
+                workflow_enabled
+                and definition.requires_workflow
+                and (not definition.live_method or live_editor_enabled)
+            )
         )
     ]
 

@@ -303,6 +303,71 @@ class PostSaveOverlayAndMemoryTests(unittest.TestCase):
         self.assertEqual(result.stale_record_ids, ())
         self.assertFalse(fresh_memory.database_path.exists())
 
+    def test_post_save_verification_failure_consumes_receipt_and_surfaces_recovery_details(self) -> None:
+        from ue_agent_kit.agent_workflow import PatchWorkflowService
+        from ue_agent_kit.workflow_common import WorkflowError
+
+        bridge = _make_non_bp_bridge(
+            self.paths["project_path"],
+            self.asset_path,
+            self.asset_class,
+            on_save=lambda: self.package_file.write_bytes(self.after_bytes),
+        )
+        bridge.dirty = True
+        config = PatchWorkflowConfig(
+            tool_root=self.paths["tool_root"],
+            engine_root=self.paths["engine_root"],
+            project_path=self.paths["project_path"],
+            policy_path=None,
+            revision_export=self.export_root,
+            work_root=self.paths["work_root"],
+            backup_root=self.paths["backup_root"],
+            commit_enabled=True,
+            subprocess_enabled=True,
+            inline_policy=synthesize_dev_policy("Game", commit_enabled=True),
+            require_engine_binaries=False,
+        )
+        workflow = PatchWorkflowService(
+            IndexQueryService(self.db_path),
+            config,
+            live_editor_service=bridge,
+            memory_service=self.memory_service,
+        )
+        workflow._export_refresh_candidate = lambda *args, **kwargs: {  # type: ignore[method-assign]
+            "revision": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+        }
+        workflow._assert_subprocess_enabled = lambda *args, **kwargs: None  # type: ignore[method-assign]
+        preview = workflow.save_authorized_asset(
+            self.asset_path,
+            mode="Preview",
+            verification_mode="immediate",
+        )
+        with self.assertRaises(WorkflowError) as ctx:
+            workflow.save_authorized_asset(
+                self.asset_path,
+                mode="Commit",
+                save_receipt=preview["saveReceipt"],
+                confirmation=f"SAVE {preview['saveReceipt']}",
+                verification_mode="immediate",
+            )
+        self.assertEqual(ctx.exception.code, "authorized-save-verification-failed")
+        self.assertTrue(ctx.exception.details.get("savedOnDisk"))
+        self.assertEqual(ctx.exception.details.get("backupId"), preview["saveReceipt"])
+        self.assertEqual(ctx.exception.details.get("backupManifestId"), "manifest.json")
+        self.assertIn("rollback", str(ctx.exception.details.get("recoveryHint", "")))
+        # Even if the package becomes dirty again, replaying the same receipt fails cleanly
+        # as save-receipt-invalid (consumed), NOT backup-exists.
+        bridge.dirty = True
+        with self.assertRaises(WorkflowError) as retry_ctx:
+            workflow.save_authorized_asset(
+                self.asset_path,
+                mode="Commit",
+                save_receipt=preview["saveReceipt"],
+                confirmation=f"SAVE {preview['saveReceipt']}",
+                verification_mode="immediate",
+            )
+        self.assertEqual(retry_ctx.exception.code, "save-receipt-invalid")
+
 
 if __name__ == "__main__":
     unittest.main()
