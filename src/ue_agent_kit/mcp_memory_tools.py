@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+import json
 import sqlite3
 from pathlib import Path
 from typing import Any, Literal
 
 from .active_work import WorkItem, WorkItemDraft, WorkStatus
 from .mcp_consolidated_tools import register_memory_read_tool, register_memory_write_tool
-from .memory_context import ContextBudget, RecallBudget
+from .memory_context import TOC_DEFAULT_MAX_CHARS, ContextBudget, RecallBudget
 from .memory_reports import memory_record_payload
 from .memory_service import ProjectMemoryService, ProjectMemoryServiceError
 from .memory_tree import KnowledgeNode, KnowledgeNodeDraft
@@ -16,6 +17,7 @@ from .project_memory import (
     MemoryRecordDraft,
     MemoryRevision,
     MemoryScope,
+    MemoryScopeType,
     MemorySourceKind,
 )
 
@@ -31,6 +33,41 @@ _REVISION_FIELDS = {"assetPath", "revision", "revisionStable"}
 _ARTIFACT_FIELDS = {"artifactKind", "artifactRef", "details"}
 _KNOWLEDGE_RECORD_TYPES = {"projectFact", "projectRule", "decisionRecord", "knownIssue"}
 _KNOWLEDGE_SOURCE_KINDS = {"user-confirmed", "model-inferred"}
+_COMPACT_DEFAULT_RECORD_TYPES = ("projectFact", "projectRule", "decisionRecord", "knownIssue")
+
+
+def _compact_search_card(hit: Any) -> dict[str, Any]:
+    record = hit.record
+    snippet = " ".join(record.body.split())
+    if len(snippet) > 160:
+        snippet = snippet[:157].rstrip() + "..."
+    return {
+        "recordId": record.record_id,
+        "recordType": record.record_type.value,
+        "status": record.status.value,
+        "subjectKey": record.subject_key,
+        "title": record.title,
+        "snippet": snippet,
+        "scopes": [
+            {
+                "scopeType": MemoryScopeType(scope.scope_type).value,
+                "scopeKey": scope.scope_key,
+            }
+            for scope in record.scopes[:2]
+        ],
+        "hitCount": record.hit_count,
+        "rank": hit.rank,
+    }
+
+
+def _write_hygiene_fields(record: Any) -> dict[str, Any]:
+    fields: dict[str, Any] = {
+        "similarExistingRecords": list(getattr(record, "similar_existing_records", ()) or ()),
+    }
+    length_warning = getattr(record, "length_warning", "")
+    if length_warning:
+        fields["lengthWarning"] = str(length_warning)
+    return fields
 
 
 def _required(value: dict[str, Any], key: str, field_name: str = "payload") -> Any:
@@ -208,7 +245,10 @@ def register_memory_tools(
         statuses: list[str] | None = None,
         scope_type: str = "",
         scope_key: str = "",
-        limit: int = 20,
+        limit: int = 8,
+        detail: Literal["compact", "full"] = "compact",
+        max_chars: int = 4000,
+        include_history: bool = False,
     ) -> dict[str, Any]:
         """Search persistent memory for the fixed project; stale and superseded records are excluded by default.
 
@@ -217,29 +257,64 @@ def register_memory_tools(
         with scan/timed-out provenance instead of claiming an index match.
         """
         try:
+            if detail not in ("compact", "full"):
+                raise ValueError("detail must be 'compact' or 'full'.")
+            if isinstance(max_chars, bool) or not isinstance(max_chars, int):
+                raise ValueError("max_chars must be an integer.")
+            if max_chars < 100 or max_chars > 50_000:
+                raise ValueError("max_chars must be between 100 and 50000.")
+            if not isinstance(include_history, bool):
+                raise ValueError("include_history must be boolean.")
+            effective_record_types = tuple(record_types or [])
+            if detail == "compact" and not include_history and not effective_record_types:
+                effective_record_types = _COMPACT_DEFAULT_RECORD_TYPES
             kwargs: dict[str, Any] = {
                 "query": query,
-                "record_types": tuple(record_types or []),
+                "record_types": effective_record_types,
                 "scope_type": scope_type or None,
                 "scope_key": scope_key,
                 "limit": limit,
+                "include_archived": include_history,
             }
             if statuses is not None:
                 if not statuses:
                     raise ValueError("statuses must be omitted or contain at least one status.")
                 kwargs["statuses"] = tuple(statuses)
             result = memory_service.search_records(**kwargs)
+            items: list[dict[str, Any]] = []
+            used_chars = 0
+            truncated = False
+            for hit in result.hits:
+                if detail == "compact" and not include_history and hit.record.archived_at_utc:
+                    continue
+                if detail == "compact":
+                    entry = _compact_search_card(hit)
+                else:
+                    entry = {
+                        "recordId": hit.record.record_id,
+                        "rank": hit.rank,
+                        "record": memory_record_payload(hit.record),
+                    }
+                entry_chars = len(json.dumps(entry, ensure_ascii=False, separators=(",", ":")))
+                if items and (used_chars + entry_chars) > max_chars:
+                    truncated = True
+                    break
+                items.append(entry)
+                used_chars += entry_chars
             return {
                 "schemaVersion": "1.0",
                 "tool": "ue_memory_search",
                 "ok": True,
                 "readOnly": True,
                 "projectKey": memory_service.project_key,
-                "resultCount": len(result.hits),
+                "detail": detail,
+                "includeHistory": include_history,
+                "maxChars": max_chars,
+                "contentChars": used_chars,
+                "truncated": truncated,
+                "resultCount": len(items),
                 "retrieval": result.to_payload(),
-                "items": [
-                    {"rank": hit.rank, "record": memory_record_payload(hit.record)} for hit in result.hits
-                ],
+                "items": items,
             }
         except (
             ProjectMemoryServiceError,
@@ -254,17 +329,41 @@ def register_memory_tools(
             return error_response("ue_memory_search", _memory_error(exc), read_only=True)
 
     @server.tool(annotations=read_annotations)
-    def ue_memory_get(record_id: str) -> dict[str, Any]:
-        """Get one exact persistent Project Memory record by stable record ID."""
+    def ue_memory_get(
+        record_id: str = "",
+        record_ids: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """Get one or up to 8 exact persistent Project Memory records by stable record ID."""
         try:
-            record = memory_service.get_record(record_id)
+            requested: list[str] = []
+            if record_id:
+                if not isinstance(record_id, str) or not record_id.strip():
+                    raise ValueError("record_id must be a non-empty string.")
+                requested.append(record_id.strip())
+            if record_ids is not None:
+                if not isinstance(record_ids, list):
+                    raise ValueError("record_ids must be an array of strings.")
+                for index, item in enumerate(record_ids):
+                    if not isinstance(item, str) or not item.strip():
+                        raise ValueError(f"record_ids[{index}] must be a non-empty string.")
+                    cleaned = item.strip()
+                    if cleaned not in requested:
+                        requested.append(cleaned)
+            if not requested:
+                raise ValueError("ue_memory_get requires record_id or record_ids.")
+            if len(requested) > 8:
+                raise ValueError("record_ids must not exceed 8 entries.")
+            records = memory_service.get_records(requested, record_hit=True)
+            payloads = [memory_record_payload(record) for record in records]
             return {
                 "schemaVersion": "1.0",
                 "tool": "ue_memory_get",
                 "ok": True,
                 "readOnly": True,
                 "projectKey": memory_service.project_key,
-                "record": memory_record_payload(record),
+                "recordCount": len(payloads),
+                "record": payloads[0],
+                "records": payloads,
             }
         except (
             ProjectMemoryServiceError,
@@ -277,6 +376,55 @@ def register_memory_tools(
             sqlite3.Error,
         ) as exc:
             return error_response("ue_memory_get", _memory_error(exc), read_only=True)
+
+    def ue_memory_toc(max_chars: int = TOC_DEFAULT_MAX_CHARS) -> dict[str, Any]:
+        """Return a bounded <= 2000-char Project Memory Table of Contents (top knowledge nodes, active rules, aliases)."""
+        try:
+            toc = memory_service.get_toc(max_chars=max_chars)
+            return {
+                "schemaVersion": "1.0",
+                "tool": "ue_memory_toc",
+                "ok": True,
+                "readOnly": True,
+                "projectKey": memory_service.project_key,
+                **toc,
+            }
+        except (
+            ProjectMemoryServiceError,
+            FileNotFoundError,
+            KeyError,
+            OSError,
+            TypeError,
+            ValueError,
+            RuntimeError,
+            sqlite3.Error,
+        ) as exc:
+            return error_response("ue_memory_toc", _memory_error(exc), read_only=True)
+
+    def ue_memory_aliases(query: str = "") -> dict[str, Any]:
+        """List registered project-specific business aliases."""
+        try:
+            aliases = memory_service.list_aliases(query=query)
+            return {
+                "schemaVersion": "1.0",
+                "tool": "ue_memory_aliases",
+                "ok": True,
+                "readOnly": True,
+                "projectKey": memory_service.project_key,
+                "aliasCount": len(aliases),
+                "aliases": [alias.to_payload() for alias in aliases],
+            }
+        except (
+            ProjectMemoryServiceError,
+            FileNotFoundError,
+            KeyError,
+            OSError,
+            TypeError,
+            ValueError,
+            RuntimeError,
+            sqlite3.Error,
+        ) as exc:
+            return error_response("ue_memory_aliases", _memory_error(exc), read_only=True)
 
     register_memory_write_tool(
         server=server,
@@ -324,6 +472,7 @@ def register_memory_tools(
                 "readOnly": False,
                 "projectKey": memory_service.project_key,
                 "record": memory_record_payload(record),
+                **_write_hygiene_fields(record),
             }
         except (
             ProjectMemoryServiceError,
@@ -385,6 +534,7 @@ def register_memory_tools(
                 "readOnly": False,
                 "projectKey": memory_service.project_key,
                 "record": memory_record_payload(record),
+                **_write_hygiene_fields(record),
             }
         except (
             ProjectMemoryServiceError,
@@ -757,7 +907,10 @@ def register_memory_tools(
                         node_id=item.get("nodeId", ""),
                     )
                 )
-                result = {"record": memory_record_payload(record)}
+                result = {
+                    "record": memory_record_payload(record),
+                    **_write_hygiene_fields(record),
+                }
             elif action == "update_record":
                 _strict_fields(
                     item,
@@ -934,6 +1087,84 @@ def register_memory_tools(
             sqlite3.Error,
         ) as exc:
             return error_response("ue_memory_update_work", _memory_error(exc), read_only=False)
+
+    def ue_memory_set_alias(
+        alias: str = "",
+        canonical: str = "",
+        scope_roots: list[str] | None = None,
+        notes: str = "",
+        payload: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Create or update one project-specific business alias."""
+        try:
+            item = _strict_object(payload, "payload") if payload is not None else {}
+            if item:
+                _strict_fields(item, {"alias", "canonical", "scopeRoots", "scope_roots", "notes"}, "payload")
+            effective_alias = alias or str(item.get("alias", ""))
+            effective_canonical = canonical or str(item.get("canonical", ""))
+            raw_roots = scope_roots
+            if raw_roots is None and "scopeRoots" in item:
+                raw_roots = item["scopeRoots"]
+            if raw_roots is None and "scope_roots" in item:
+                raw_roots = item["scope_roots"]
+            effective_notes = notes or str(item.get("notes", ""))
+            saved = memory_service.upsert_alias(
+                alias=effective_alias,
+                canonical=effective_canonical,
+                scope_roots=_string_list(raw_roots, "scope_roots"),
+                notes=effective_notes,
+            )
+            return {
+                "schemaVersion": "1.0",
+                "tool": "ue_memory_set_alias",
+                "ok": True,
+                "readOnly": False,
+                "projectKey": memory_service.project_key,
+                "alias": saved.to_payload(),
+            }
+        except (
+            ProjectMemoryServiceError,
+            FileNotFoundError,
+            KeyError,
+            OSError,
+            TypeError,
+            ValueError,
+            RuntimeError,
+            sqlite3.Error,
+        ) as exc:
+            return error_response("ue_memory_set_alias", _memory_error(exc), read_only=False)
+
+    def ue_memory_delete_alias(
+        alias: str = "",
+        payload: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Delete one project-specific business alias."""
+        try:
+            item = _strict_object(payload, "payload") if payload is not None else {}
+            if item:
+                _strict_fields(item, {"alias"}, "payload")
+            effective_alias = alias or str(item.get("alias", ""))
+            deleted = memory_service.delete_alias(alias=effective_alias)
+            return {
+                "schemaVersion": "1.0",
+                "tool": "ue_memory_delete_alias",
+                "ok": True,
+                "readOnly": False,
+                "projectKey": memory_service.project_key,
+                "alias": effective_alias.strip(),
+                "deleted": deleted,
+            }
+        except (
+            ProjectMemoryServiceError,
+            FileNotFoundError,
+            KeyError,
+            OSError,
+            TypeError,
+            ValueError,
+            RuntimeError,
+            sqlite3.Error,
+        ) as exc:
+            return error_response("ue_memory_delete_alias", _memory_error(exc), read_only=False)
 
     # Every per-verb tool above is a local callable; the facades dispatch to
     # these exact objects, including ones a profile kept out of registration.

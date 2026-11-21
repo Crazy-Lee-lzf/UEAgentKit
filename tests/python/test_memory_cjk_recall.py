@@ -402,7 +402,7 @@ class McpChineseRecallTests(_ChineseRecallFixture):
         self.assertGreaterEqual(payload["resultCount"], 1)
         self.assertEqual(payload["retrieval"]["retrievalMode"], "fts")
         self.assertFalse(payload["retrieval"]["substringFallback"])
-        record_ids = [item["record"]["recordId"] for item in payload["items"]]
+        record_ids = [item["recordId"] for item in payload["items"]]
         self.assertIn(self.ids["inventory_rule"], record_ids)
         self.assertNotIn("DSH session", str(payload))
 

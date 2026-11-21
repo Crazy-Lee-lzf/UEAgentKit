@@ -496,6 +496,32 @@ class TaskContextTests(unittest.TestCase):
             summary["injectionText"].index(new_rule.title),
         )
 
+    def test_task_context_expands_matched_business_aliases_into_asset_and_memory_discovery(self) -> None:
+        self.memory_service.upsert_alias(
+            alias="盔甲",
+            canonical="BP_TestActor",
+            scope_roots=("/Game/Characters",),
+            notes="TestActor armor alias",
+        )
+        scoped_rule = self.memory_service.add_record(
+            MemoryRecordDraft(
+                project_key=PROJECT,
+                record_type="projectRule",
+                subject_key="genmech:armor-rule",
+                title="Genmech Armor Rule",
+                body="BP_TestActor armor values are clamped between 0 and 100.",
+                source_kind=MemorySourceKind.USER_CONFIRMED,
+                scopes=(MemoryScope("asset", ASSET_A),),
+            )
+        )
+        context = self.make_service().get_task_context(query="调整盔甲数值")
+        self.assertIn("aliasesMatched", context["memory"])
+        self.assertEqual(context["memory"]["aliasesMatched"][0]["alias"], "盔甲")
+        self.assertEqual(context["memory"]["aliasesMatched"][0]["canonical"], "BP_TestActor")
+        relevant_paths = [item["assetPath"] for item in context["relevantAssets"]]
+        self.assertIn(ASSET_A, relevant_paths)
+        self.assertIn(scoped_rule.title, context["memory"]["summary"]["injectionText"])
+
     def test_t4_live_editor_excluded_by_request_flag(self) -> None:
         service = self.make_service(live_editor_service=FakeLiveEditor())
         context = service.get_task_context(query="检查伤害", asset_paths=[ASSET_A], include_live_context=False)

@@ -1488,7 +1488,18 @@ class McpServerTests(unittest.TestCase):
             )
         )
         self.assertEqual(search["resultCount"], 1)
-        self.assertEqual(search["items"][0]["record"]["recordId"], rule_record["recordId"])
+        self.assertEqual(search["detail"], "compact")
+        self.assertEqual(search["items"][0]["recordId"], rule_record["recordId"])
+        self.assertNotIn("body", search["items"][0])
+        self.assertIn("snippet", search["items"][0])
+        _, full_search = asyncio.run(
+            server.call_tool(
+                "ue_memory",
+                {"action": "search", "query": "CRLF", "record_types": ["projectRule"], "detail": "full"},
+            )
+        )
+        self.assertEqual(full_search["detail"], "full")
+        self.assertEqual(full_search["items"][0]["record"]["recordId"], rule_record["recordId"])
         _, empty_statuses = asyncio.run(
             server.call_tool(
                 "ue_memory",
@@ -1504,6 +1515,68 @@ class McpServerTests(unittest.TestCase):
             f"sha256:{REVISION_A}",
         )
         self.assertRegex(fetched["record"]["evidenceSha256"], r"^sha256:[0-9a-f]{64}$")
+        self.assertEqual(fetched["record"]["hitCount"], 1)
+        self.assertTrue(fetched["record"]["lastUsedAtUtc"])
+
+        _, batch_fetched = asyncio.run(
+            server.call_tool(
+                "ue_memory",
+                {
+                    "action": "get",
+                    "record_ids": [rule_record["recordId"], finding_record["recordId"]],
+                },
+            )
+        )
+        self.assertTrue(batch_fetched["ok"])
+        self.assertEqual(batch_fetched["recordCount"], 2)
+        self.assertEqual(
+            [item["recordId"] for item in batch_fetched["records"]],
+            [rule_record["recordId"], finding_record["recordId"]],
+        )
+        self.assertEqual(batch_fetched["records"][1]["hitCount"], 2)
+
+        _, set_alias_res = asyncio.run(
+            server.call_tool(
+                "ue_memory_write",
+                {
+                    "action": "set_alias",
+                    "alias": "盔甲",
+                    "canonical": "Genmech",
+                    "scope_roots": ["/Game/Characters/Genmech"],
+                    "notes": "Player armor blueprint folder",
+                },
+            )
+        )
+        self.assertTrue(set_alias_res["ok"])
+        self.assertEqual(set_alias_res["alias"]["canonical"], "Genmech")
+
+        _, list_aliases_res = asyncio.run(
+            server.call_tool("ue_memory", {"action": "aliases", "query": "盔甲"})
+        )
+        self.assertTrue(list_aliases_res["ok"])
+        self.assertEqual(list_aliases_res["aliasCount"], 1)
+        self.assertEqual(list_aliases_res["aliases"][0]["alias"], "盔甲")
+
+        _, zero_hit_search = asyncio.run(
+            server.call_tool("ue_search", {"query": "盔甲", "scope": "assets"})
+        )
+        self.assertEqual(zero_hit_search["results"], [])
+        self.assertIn("memoryAliasHints", zero_hit_search)
+        self.assertEqual(zero_hit_search["memoryAliasHints"][0]["canonical"], "Genmech")
+
+        _, toc_res = asyncio.run(
+            server.call_tool("ue_memory", {"action": "toc", "max_chars": 2000})
+        )
+        self.assertTrue(toc_res["ok"])
+        self.assertLessEqual(toc_res["contentChars"], 2000)
+        self.assertGreaterEqual(toc_res["projectRuleCount"], 1)
+        self.assertEqual(toc_res["aliasCount"], 1)
+
+        _, del_alias_res = asyncio.run(
+            server.call_tool("ue_memory_write", {"action": "delete_alias", "alias": "盔甲"})
+        )
+        self.assertTrue(del_alias_res["ok"])
+        self.assertTrue(del_alias_res["deleted"])
 
         _, validated = asyncio.run(server.call_tool("ue_memory_write", {"action": "validate"}))
         self.assertTrue(validated["ok"])

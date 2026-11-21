@@ -22,6 +22,7 @@ from .project_memory import (
     MemoryScopeType,
     MemoryStatus,
     get_memory_record,
+    list_memory_aliases,
     search_memory_records_bounded,
 )
 
@@ -1435,6 +1436,7 @@ def get_injection_context(
         FROM memory_records
         WHERE project_key = ?
           AND status = 'valid'
+          AND COALESCE(archived_at_utc, '') = ''
           AND record_type IN ('projectRule', 'knownIssue', 'decisionRecord', 'projectFact')
         ORDER BY
           CASE record_type
@@ -1462,6 +1464,7 @@ def get_injection_context(
             FROM memory_records
             WHERE project_key = ?
               AND status = 'valid'
+              AND COALESCE(archived_at_utc, '') = ''
               AND record_id IN ({placeholders})
             """,
             (normalized_project, *missing_fts_ids),
@@ -1566,7 +1569,7 @@ def get_injection_context(
 
         for stype, skey, sdetails in scopes_by_record.get(record_id, ()):
             cleaned_skey = skey.strip().casefold()
-            if stype == "asset" or cleaned_skey.startswith("/game/"):
+            if stype in {"asset", "file"} or cleaned_skey.startswith("/game/") or cleaned_skey.startswith("source/"):
                 record_asset_paths.add(cleaned_skey)
                 record_asset_paths.add(cleaned_skey.split(".", 1)[0].rstrip("/"))
             s_class = sdetails.get("assetClass")
@@ -1590,7 +1593,11 @@ def get_injection_context(
                     ):
                         parent_matched = True
                         break
-                    if rec_path.startswith("/game/") and rec_path.count("/") >= 2:
+                    is_dir_scope = (
+                        (rec_path.startswith("/game/") and rec_path.count("/") >= 2)
+                        or (rec_path.startswith("source/") and rec_path.count("/") >= 1)
+                    )
+                    if is_dir_scope:
                         rec_prefix = rec_path.rstrip("/") + "/"
                         if any(req.startswith(rec_prefix) for req in exact_asset_keys):
                             parent_matched = True
@@ -1745,4 +1752,174 @@ def get_injection_context(
         "estimatedTokens": estimated_tokens,
         "truncated": truncated,
         "recordIds": selected_record_ids,
+    }
+
+
+TOC_DEFAULT_MAX_CHARS = 2_000
+TOC_MAX_CHARS_CEILING = 2_000
+
+
+def build_memory_toc(
+    connection: sqlite3.Connection,
+    *,
+    project_key: str,
+    max_chars: int = TOC_DEFAULT_MAX_CHARS,
+) -> dict[str, Any]:
+    """Build a bounded <= 2000-char (~500-token) Project Memory Table of Contents (TOC).
+
+    Includes:
+    - Top 1-2 levels of ``knowledge_nodes`` (depth <= 2 under ``/project``) with active record counts.
+    - Active ``projectRule`` titles and IDs.
+    - Registered business ``aliases``.
+    """
+    normalized_project = project_key.strip() if isinstance(project_key, str) else ""
+    if not normalized_project:
+        raise ValueError("project_key must be a non-empty string.")
+    if isinstance(max_chars, bool) or not isinstance(max_chars, int):
+        raise ValueError("max_chars must be an integer.")
+    if max_chars < 100 or max_chars > TOC_MAX_CHARS_CEILING:
+        raise ValueError(f"max_chars must be between 100 and {TOC_MAX_CHARS_CEILING}.")
+
+    node_rows = connection.execute(
+        """
+        SELECT
+            n.node_id,
+            n.path,
+            n.node_type,
+            n.title,
+            (
+                SELECT COUNT(*)
+                FROM memory_records AS r
+                WHERE r.project_key = n.project_key
+                  AND r.node_id = n.node_id
+                  AND r.status IN ('valid', 'unverified', 'conflicted')
+                  AND COALESCE(r.archived_at_utc, '') = ''
+            ) AS direct_active_count,
+            (
+                SELECT COUNT(*)
+                FROM memory_records AS r
+                JOIN knowledge_nodes AS sub ON sub.node_id = r.node_id
+                WHERE r.project_key = n.project_key
+                  AND r.status IN ('valid', 'unverified', 'conflicted')
+                  AND COALESCE(r.archived_at_utc, '') = ''
+                  AND (sub.path = n.path OR sub.path LIKE n.path || '/%')
+            ) AS subtree_active_count
+        FROM knowledge_nodes AS n
+        WHERE n.project_key = ?
+        ORDER BY length(n.path) - length(replace(n.path, '/', '')) ASC, n.path ASC
+        """,
+        (normalized_project,),
+    ).fetchall()
+
+    all_nodes: list[dict[str, Any]] = []
+    for row in node_rows:
+        path = str(row[1])
+        # /project is depth 0 (1 slash); /project/a is depth 1 (2 slashes); /project/a/b is depth 2 (3 slashes).
+        if path.count("/") > 3:
+            continue
+        all_nodes.append(
+            {
+                "nodeId": str(row[0]),
+                "path": path,
+                "nodeType": str(row[2]),
+                "title": _summary_line(str(row[3]), limit=80),
+                "activeRecordCount": int(row[4]),
+                "subtreeActiveRecordCount": int(row[5]),
+            }
+        )
+
+    rule_rows = connection.execute(
+        """
+        SELECT record_id, title, status
+        FROM memory_records
+        WHERE project_key = ?
+          AND record_type = 'projectRule'
+          AND status IN ('valid', 'unverified', 'conflicted')
+          AND COALESCE(archived_at_utc, '') = ''
+        ORDER BY
+          CASE status
+            WHEN 'valid' THEN 0
+            WHEN 'unverified' THEN 1
+            ELSE 2
+          END,
+          updated_at_utc DESC,
+          record_id ASC
+        """,
+        (normalized_project,),
+    ).fetchall()
+    all_rules = [
+        {
+            "recordId": str(row[0]),
+            "title": _summary_line(str(row[1]), limit=100),
+            "status": str(row[2]),
+        }
+        for row in rule_rows
+    ]
+
+    alias_objects = list_memory_aliases(connection, project_key=normalized_project)
+    all_aliases = [
+        {
+            "alias": item.alias,
+            "canonical": item.canonical,
+            "scopeRoots": list(item.scope_roots),
+        }
+        for item in alias_objects
+    ]
+
+    selected_nodes: list[dict[str, Any]] = []
+    selected_rules: list[dict[str, Any]] = []
+    selected_aliases: list[dict[str, Any]] = []
+    truncated = False
+
+    def _measure() -> int:
+        return len(
+            json.dumps(
+                {
+                    "nodes": selected_nodes,
+                    "projectRules": selected_rules,
+                    "aliases": selected_aliases,
+                },
+                ensure_ascii=False,
+                separators=(",", ":"),
+            )
+        )
+
+    # Reserve compact space for each section so aliases, rules, and top-level nodes are all represented.
+    for alias_entry in all_aliases:
+        selected_aliases.append(alias_entry)
+        if _measure() > max_chars:
+            selected_aliases.pop()
+            truncated = True
+            break
+
+    for rule_entry in all_rules:
+        selected_rules.append(rule_entry)
+        if _measure() > max_chars:
+            selected_rules.pop()
+            truncated = True
+            break
+
+    for node_entry in all_nodes:
+        selected_nodes.append(node_entry)
+        if _measure() > max_chars:
+            selected_nodes.pop()
+            truncated = True
+            break
+
+    content_chars = _measure()
+    return {
+        "projectKey": normalized_project,
+        "nodes": selected_nodes,
+        "nodeCount": len(selected_nodes),
+        "totalNodeCount": len(all_nodes),
+        "projectRules": selected_rules,
+        "projectRuleCount": len(selected_rules),
+        "totalProjectRuleCount": len(all_rules),
+        "aliases": selected_aliases,
+        "aliasCount": len(selected_aliases),
+        "totalAliasCount": len(all_aliases),
+        "maxChars": max_chars,
+        "contentChars": content_chars,
+        "estimatedTokens": estimate_tokens(content_chars),
+        "truncated": truncated,
     }

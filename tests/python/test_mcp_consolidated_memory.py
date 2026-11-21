@@ -81,6 +81,8 @@ class MemoryReadDispatchTests(unittest.TestCase):
         cases: dict[str, dict[str, Any]] = {
             "search": {"query": "背包", "limit": 5, "record_types": ["projectRule"]},
             "get": {"record_id": "mem_1"},
+            "toc": {"max_chars": 1500},
+            "aliases": {"query": "盔甲"},
             "get_context": {"query": "q", "detail_level": 2, "max_nodes": 4},
             "expand_node": {"path": "/project", "depth": 2},
             "get_evidence": {"record_id": "mem_1"},
@@ -149,6 +151,12 @@ class MemoryWriteDispatchTests(unittest.TestCase):
             },
             "mark_superseded": {"record_id": "mem_1", "replacement_record_id": "mem_2", "reason": "dup"},
             "validate": {},
+            "set_alias": {
+                "alias": "盔甲",
+                "canonical": "Genmech",
+                "scope_roots": ["/Game/Characters/Genmech"],
+            },
+            "delete_alias": {"alias": "盔甲"},
         }
         self.assertEqual(set(cases), set(MEMORY_WRITE_ACTIONS))
         for action, kwargs in cases.items():

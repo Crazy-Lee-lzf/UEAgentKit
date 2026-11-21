@@ -156,6 +156,7 @@ def register_query_tools(
     error_response: Any,
     capabilities_response: Any,
     project_status_response: Any,
+    memory_service: Any = None,
 ) -> None:
     @server.tool(annotations=read_annotations)
     def ue_get_capabilities() -> dict[str, Any]:
@@ -187,7 +188,7 @@ def register_query_tools(
     ) -> dict[str, Any]:
         """Search assets or symbols with filters, offset compatibility, opaque continuation, and output budgeting."""
         try:
-            return index_service.search(
+            response = index_service.search(
                 query,
                 scope=scope,
                 asset_class=asset_class,
@@ -203,6 +204,20 @@ def register_query_tools(
             )
         except (FileNotFoundError, OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
             return error_response("ue_search", exc, read_only=True)
+        if (
+            memory_service is not None
+            and isinstance(response, dict)
+            and not response.get("results")
+            and isinstance(query, str)
+            and query.strip()
+        ):
+            try:
+                matched_aliases = memory_service.match_aliases(query)
+                if matched_aliases:
+                    response["memoryAliasHints"] = [alias.to_payload() for alias in matched_aliases]
+            except Exception:
+                pass
+        return response
 
     @server.tool(annotations=read_annotations)
     def ue_get_asset(

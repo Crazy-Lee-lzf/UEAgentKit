@@ -8,7 +8,7 @@ import sqlite3
 import time
 import uuid
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from enum import StrEnum
 from pathlib import Path
@@ -215,6 +215,38 @@ class MemoryRecord:
     hit_count: int = 0
     last_used_at_utc: str = ""
     archived_at_utc: str = ""
+    similar_existing_records: tuple[dict[str, Any], ...] = field(default=(), compare=False)
+    length_warning: str = field(default="", compare=False)
+
+
+WRITE_BODY_LENGTH_WARNING_THRESHOLD = 1500
+MAX_SIMILAR_EXISTING_RECORDS = 3
+
+
+@dataclass(frozen=True)
+class MemoryAlias:
+    alias_id: str
+    project_key: str
+    alias: str
+    alias_lower: str
+    canonical: str
+    scope_roots: tuple[str, ...]
+    notes: str
+    created_at_utc: str
+    updated_at_utc: str
+
+    def to_payload(self) -> dict[str, Any]:
+        return {
+            "aliasId": self.alias_id,
+            "projectKey": self.project_key,
+            "alias": self.alias,
+            "aliasLower": self.alias_lower,
+            "canonical": self.canonical,
+            "scopeRoots": list(self.scope_roots),
+            "notes": self.notes,
+            "createdAtUtc": self.created_at_utc,
+            "updatedAtUtc": self.updated_at_utc,
+        }
 
 
 @dataclass(frozen=True)
@@ -1092,7 +1124,87 @@ def create_memory_record(
                         details=relation_details,
                     )
 
-    return get_memory_record(connection, record_id)
+    created = get_memory_record(connection, record_id)
+    similar = find_similar_active_records(
+        connection,
+        created,
+        limit=MAX_SIMILAR_EXISTING_RECORDS,
+    )
+    length_warning = (
+        f"Record body length ({len(created.body)} chars) exceeds recommended "
+        f"{WRITE_BODY_LENGTH_WARNING_THRESHOLD} chars; consider keeping records focused."
+        if len(created.body) > WRITE_BODY_LENGTH_WARNING_THRESHOLD
+        else ""
+    )
+    return replace(
+        created,
+        similar_existing_records=similar,
+        length_warning=length_warning,
+    )
+
+
+def find_similar_active_records(
+    connection: sqlite3.Connection,
+    record: MemoryRecord,
+    *,
+    limit: int = MAX_SIMILAR_EXISTING_RECORDS,
+) -> tuple[dict[str, Any], ...]:
+    """Return up to ``limit`` active unarchived records sharing scope + record_type with ``record``."""
+    if limit < 1:
+        return ()
+    non_project_scopes = [
+        (MemoryScopeType(scope.scope_type).value, scope.scope_key)
+        for scope in record.scopes
+        if MemoryScopeType(scope.scope_type) != MemoryScopeType.PROJECT
+    ]
+    target_scopes = non_project_scopes or [
+        (MemoryScopeType(scope.scope_type).value, scope.scope_key)
+        for scope in record.scopes
+    ]
+    if not target_scopes:
+        return ()
+    scope_predicates = " OR ".join("(s.scope_type = ? AND s.scope_key = ?)" for _ in target_scopes)
+    params: list[Any] = [
+        record.project_key,
+        record.record_type.value,
+        record.record_id,
+    ]
+    for scope_type, scope_key in target_scopes:
+        params.extend((scope_type, scope_key))
+    params.append(limit)
+    try:
+        rows = connection.execute(
+            f"""
+            SELECT DISTINCT
+                r.record_id,
+                r.title,
+                r.subject_key,
+                r.status,
+                r.updated_at_utc
+            FROM memory_records AS r
+            JOIN memory_scopes AS s ON s.record_id = r.record_id
+            WHERE r.project_key = ?
+              AND r.record_type = ?
+              AND r.record_id <> ?
+              AND r.status IN ('valid', 'unverified', 'conflicted')
+              AND COALESCE(r.archived_at_utc, '') = ''
+              AND ({scope_predicates})
+            ORDER BY r.updated_at_utc DESC, r.record_id ASC
+            LIMIT ?
+            """,
+            params,
+        ).fetchall()
+    except sqlite3.OperationalError:
+        return ()
+    return tuple(
+        {
+            "recordId": str(row[0]),
+            "title": str(row[1]),
+            "subjectKey": str(row[2]),
+            "status": str(row[3]),
+        }
+        for row in rows
+    )
 
 
 def _load_scopes(connection: sqlite3.Connection, record_id: str) -> tuple[MemoryScope, ...]:
@@ -1351,11 +1463,14 @@ def search_memory_records(
     scope_type: MemoryScopeType | str | None = None,
     scope_key: str = "",
     limit: int = 20,
+    include_archived: bool = False,
 ) -> tuple[MemorySearchHit, ...]:
     normalized_project = _require_text(project_key, "project_key")
     if limit < 1 or limit > 100:
         raise ValueError("limit must be between 1 and 100.")
     clauses = ["r.project_key = ?"]
+    if not include_archived:
+        clauses.append("COALESCE(r.archived_at_utc, '') = ''")
     parameters: list[Any] = [_fts_match_query(query), normalized_project]
     if record_types:
         normalized_types = [
@@ -1416,6 +1531,7 @@ def _substring_search_scan(
     limit: int,
     scan_limit: int,
     deadline_ms: int,
+    include_archived: bool = False,
 ) -> tuple[list[str], int, bool, bool]:
     """Literal substring scan over a bounded window of the newest records.
 
@@ -1427,6 +1543,8 @@ def _substring_search_scan(
     chunks.
     """
     clauses = ["r.project_key = ?"]
+    if not include_archived:
+        clauses.append("COALESCE(r.archived_at_utc, '') = ''")
     parameters: list[Any] = [project_key]
     if record_types:
         normalized_types = [
@@ -1522,6 +1640,7 @@ def search_memory_records_bounded(
     limit: int = 20,
     scan_limit: int = MAX_SUBSTRING_SCAN_RECORDS,
     deadline_ms: int = DEFAULT_SUBSTRING_DEADLINE_MS,
+    include_archived: bool = False,
 ) -> MemoryBoundedSearchOutcome:
     """FTS5 search with a bounded CJK literal-substring fallback.
 
@@ -1557,6 +1676,7 @@ def search_memory_records_bounded(
         scope_type=scope_type,
         scope_key=scope_key,
         limit=limit,
+        include_archived=include_archived,
     )
     if fts_hits:
         return MemoryBoundedSearchOutcome(
@@ -1585,6 +1705,7 @@ def search_memory_records_bounded(
         limit=limit,
         scan_limit=scan_limit,
         deadline_ms=deadline_ms,
+        include_archived=include_archived,
     )
     hits = tuple(
         MemorySearchHit(get_memory_record(connection, record_id), 0.0)
@@ -1954,3 +2075,254 @@ def invalidate_memory_revisions(
             stale_ids.append(record_id)
             reasons[record_id] = detail
     return RevisionInvalidationResult(checked, tuple(sorted(stale_ids)), reasons, unverifiable)
+
+
+def increment_memory_record_hits(
+    connection: sqlite3.Connection,
+    record_ids: Sequence[str],
+    *,
+    project_key: str,
+    used_at_utc: str = "",
+) -> None:
+    """Increment ``hit_count`` and update ``last_used_at_utc`` without altering record digests."""
+    normalized_project = _require_text(project_key, "project_key")
+    unique_ids: list[str] = []
+    for item in record_ids:
+        if isinstance(item, str) and item.strip():
+            cleaned = item.strip()
+            if cleaned not in unique_ids:
+                unique_ids.append(cleaned)
+    if not unique_ids:
+        return
+    timestamp = _normalize_utc(used_at_utc, "used_at_utc") if used_at_utc else utc_now_iso()
+    placeholders = ",".join("?" for _ in unique_ids)
+    with connection:
+        connection.execute(
+            f"""
+            UPDATE memory_records
+            SET hit_count = COALESCE(hit_count, 0) + 1,
+                last_used_at_utc = ?
+            WHERE project_key = ?
+              AND record_id IN ({placeholders})
+            """,
+            [timestamp, normalized_project, *unique_ids],
+        )
+
+
+def _normalize_alias_scope_roots(scope_roots: Sequence[str] | None) -> tuple[str, ...]:
+    if scope_roots is None:
+        return ()
+    if isinstance(scope_roots, str):
+        raise ValueError("scope_roots must be a sequence of path strings.")
+    normalized: list[str] = []
+    for index, raw in enumerate(scope_roots):
+        cleaned = _require_text(raw, f"scope_roots[{index}]")
+        if cleaned != "/Game" and cleaned.endswith("/"):
+            cleaned = cleaned.rstrip("/")
+        if not _is_valid_revision_anchor_path(cleaned):
+            raise ValueError(
+                f"scope_roots[{index}] must start with /Game/ or be a safe relative POSIX Source/... path."
+            )
+        if cleaned not in normalized:
+            normalized.append(cleaned)
+    return tuple(normalized)
+
+
+def _row_to_memory_alias(row: Sequence[Any]) -> MemoryAlias:
+    raw_roots = json.loads(str(row[5] or "[]"))
+    if not isinstance(raw_roots, list):
+        raise RuntimeError("Stored memory_aliases.scope_roots_json must decode to a JSON array.")
+    return MemoryAlias(
+        alias_id=str(row[0]),
+        project_key=str(row[1]),
+        alias=str(row[2]),
+        alias_lower=str(row[3]),
+        canonical=str(row[4]),
+        scope_roots=tuple(str(item) for item in raw_roots if str(item).strip()),
+        notes=str(row[6] or ""),
+        created_at_utc=str(row[7]),
+        updated_at_utc=str(row[8]),
+    )
+
+
+def upsert_memory_alias(
+    connection: sqlite3.Connection,
+    *,
+    project_key: str,
+    alias: str,
+    canonical: str,
+    scope_roots: Sequence[str] | None = None,
+    notes: str = "",
+) -> MemoryAlias:
+    normalized_project = _require_text(project_key, "project_key")
+    normalized_alias = _require_text(alias, "alias")
+    alias_lower = project_cjk(normalized_alias).casefold()
+    normalized_canonical = _require_text(canonical, "canonical")
+    normalized_roots = _normalize_alias_scope_roots(scope_roots)
+    if not isinstance(notes, str):
+        raise ValueError("notes must be a string.")
+    normalized_notes = notes.strip()
+    roots_json = json.dumps(list(normalized_roots), ensure_ascii=False, separators=(",", ":"))
+    timestamp = utc_now_iso()
+    alias_id = (
+        "alias_"
+        + hashlib.sha256(f"{normalized_project}:{alias_lower}".encode("utf-8")).hexdigest()[:32]
+    )
+    with connection:
+        existing = connection.execute(
+            """
+            SELECT alias_id, created_at_utc
+            FROM memory_aliases
+            WHERE project_key = ? AND alias_lower = ?
+            """,
+            (normalized_project, alias_lower),
+        ).fetchone()
+        if existing is not None:
+            alias_id = str(existing[0])
+            created_at = str(existing[1])
+            connection.execute(
+                """
+                UPDATE memory_aliases
+                SET alias = ?,
+                    canonical = ?,
+                    scope_roots_json = ?,
+                    notes = ?,
+                    updated_at_utc = ?
+                WHERE alias_id = ?
+                """,
+                (
+                    normalized_alias,
+                    normalized_canonical,
+                    roots_json,
+                    normalized_notes,
+                    timestamp,
+                    alias_id,
+                ),
+            )
+        else:
+            created_at = timestamp
+            connection.execute(
+                """
+                INSERT INTO memory_aliases(
+                    alias_id,
+                    project_key,
+                    alias,
+                    alias_lower,
+                    canonical,
+                    scope_roots_json,
+                    notes,
+                    created_at_utc,
+                    updated_at_utc
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    alias_id,
+                    normalized_project,
+                    normalized_alias,
+                    alias_lower,
+                    normalized_canonical,
+                    roots_json,
+                    normalized_notes,
+                    created_at,
+                    timestamp,
+                ),
+            )
+    row = connection.execute(
+        """
+        SELECT
+            alias_id,
+            project_key,
+            alias,
+            alias_lower,
+            canonical,
+            scope_roots_json,
+            notes,
+            created_at_utc,
+            updated_at_utc
+        FROM memory_aliases
+        WHERE alias_id = ?
+        """,
+        (alias_id,),
+    ).fetchone()
+    if row is None:
+        raise RuntimeError(f"Failed to load persisted Memory alias {alias_id}.")
+    return _row_to_memory_alias(row)
+
+
+def list_memory_aliases(
+    connection: sqlite3.Connection,
+    *,
+    project_key: str,
+    query: str = "",
+) -> tuple[MemoryAlias, ...]:
+    normalized_project = _require_text(project_key, "project_key")
+    if not isinstance(query, str):
+        raise ValueError("query must be a string.")
+    rows = connection.execute(
+        """
+        SELECT
+            alias_id,
+            project_key,
+            alias,
+            alias_lower,
+            canonical,
+            scope_roots_json,
+            notes,
+            created_at_utc,
+            updated_at_utc
+        FROM memory_aliases
+        WHERE project_key = ?
+        ORDER BY alias_lower ASC, alias_id ASC
+        """,
+        (normalized_project,),
+    ).fetchall()
+    items = tuple(_row_to_memory_alias(row) for row in rows)
+    needle = project_cjk(query.strip()).casefold() if query.strip() else ""
+    if not needle:
+        return items
+    return tuple(
+        item
+        for item in items
+        if needle in item.alias_lower
+        or needle in project_cjk(item.canonical).casefold()
+        or needle in project_cjk(item.notes).casefold()
+        or any(needle in root.casefold() for root in item.scope_roots)
+    )
+
+
+def delete_memory_alias(
+    connection: sqlite3.Connection,
+    *,
+    project_key: str,
+    alias: str,
+) -> bool:
+    normalized_project = _require_text(project_key, "project_key")
+    normalized_alias = _require_text(alias, "alias")
+    alias_lower = project_cjk(normalized_alias).casefold()
+    with connection:
+        cursor = connection.execute(
+            "DELETE FROM memory_aliases WHERE project_key = ? AND alias_lower = ?",
+            (normalized_project, alias_lower),
+        )
+    return int(cursor.rowcount or 0) > 0
+
+
+def match_memory_aliases(
+    connection: sqlite3.Connection,
+    *,
+    project_key: str,
+    text: str,
+) -> tuple[MemoryAlias, ...]:
+    normalized_project = _require_text(project_key, "project_key")
+    if not isinstance(text, str) or not text.strip():
+        return ()
+    normalized_text = project_cjk(text.strip()).casefold()
+    if not normalized_text:
+        return ()
+    aliases = list_memory_aliases(connection, project_key=normalized_project)
+    ordered = sorted(aliases, key=lambda item: (-len(item.alias_lower), item.alias_lower))
+    matched: list[MemoryAlias] = []
+    for item in ordered:
+        if item.alias_lower and item.alias_lower in normalized_text:
+            matched.append(item)
+    return tuple(matched)

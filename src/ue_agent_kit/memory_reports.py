@@ -23,8 +23,8 @@ MAX_AUDIT_NODES = 10_000
 MAX_AUDIT_WORK_ITEMS = 10_000
 
 
-def memory_record_payload(record: MemoryRecord) -> dict[str, Any]:
-    return {
+def memory_record_payload(record: MemoryRecord, *, include_usage: bool = True) -> dict[str, Any]:
+    payload: dict[str, Any] = {
         "recordId": record.record_id,
         "projectKey": record.project_key,
         "recordType": record.record_type.value,
@@ -77,6 +77,11 @@ def memory_record_payload(record: MemoryRecord) -> dict[str, Any]:
         ],
         "details": record.details,
     }
+    if include_usage:
+        payload["hitCount"] = record.hit_count
+        payload["lastUsedAtUtc"] = record.last_used_at_utc
+        payload["archivedAtUtc"] = record.archived_at_utc
+    return payload
 
 
 def knowledge_node_payload(node: KnowledgeNode) -> dict[str, Any]:
@@ -226,7 +231,7 @@ def build_memory_audit_report(
             (service.project_key,),
         ).fetchall()
         records = [
-            memory_record_payload(get_memory_record(connection, str(row[0])))
+            memory_record_payload(get_memory_record(connection, str(row[0])), include_usage=False)
             for row in record_rows
         ]
         node_rows = connection.execute(

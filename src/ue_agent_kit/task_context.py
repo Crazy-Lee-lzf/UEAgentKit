@@ -255,22 +255,39 @@ class TaskContextService:
             and item["identity"].get("asset_class")
         )
         index_snapshot_id = str(response["project"].get("index", {}).get("snapshotId", ""))
+        matched_aliases = self._match_memory_aliases(normalized_query) if include_memory else ()
+        discovery_query = normalized_query
+        if matched_aliases:
+            canonical_terms = [alias.canonical for alias in matched_aliases if alias.canonical]
+            if canonical_terms:
+                discovery_query = f"{normalized_query} " + " ".join(canonical_terms)
         relevant_assets, relevant_failures = self._build_relevant_assets(
-            normalized_query,
+            discovery_query,
             excluded_paths=set(normalized_assets),
         )
         response["relevantAssets"] = relevant_assets
-        doc_section = self._build_doc_pointers(normalized_query, normalized_assets)
+        doc_section = self._build_doc_pointers(discovery_query, normalized_assets)
         if doc_section is not None:
             response["docPointers"] = doc_section
+        memory_discovery_paths = list(normalized_assets)
+        if matched_aliases:
+            for alias in matched_aliases:
+                for root in alias.scope_roots:
+                    if root not in memory_discovery_paths:
+                        memory_discovery_paths.append(root)
+            for candidate in relevant_assets:
+                cpath = str(candidate.get("assetPath", "")).strip() if isinstance(candidate, dict) else ""
+                if cpath and cpath not in memory_discovery_paths:
+                    memory_discovery_paths.append(cpath)
         memory_section, active_work_section = self._build_memory_and_work(
-            normalized_query,
-            normalized_assets,
+            discovery_query,
+            tuple(memory_discovery_paths),
             include_memory,
             max_output_tokens,
             normalized_work_item,
             asset_classes=target_asset_classes,
             index_snapshot_id=index_snapshot_id,
+            matched_aliases=matched_aliases,
         )
         response["memory"] = memory_section
         response["activeWork"] = active_work_section
@@ -607,6 +624,14 @@ class TaskContextService:
         statuses = getattr(counts, "counts_by_status", {})
         return int(statuses.get("stale", 0)) if isinstance(statuses, dict) else 0
 
+    def _match_memory_aliases(self, query: str) -> tuple[Any, ...]:
+        if self.memory_service is None or not hasattr(self.memory_service, "match_aliases"):
+            return ()
+        try:
+            return tuple(self.memory_service.match_aliases(query))
+        except (ProjectMemoryServiceError, OSError, TypeError, ValueError, RuntimeError, sqlite3.Error):
+            return ()
+
     @staticmethod
     def _serialize_work_item(work: Any) -> dict[str, Any]:
         node_ids = list(work.node_ids) if hasattr(work, "node_ids") else []
@@ -671,6 +696,7 @@ class TaskContextService:
         *,
         asset_classes: Sequence[str] = (),
         index_snapshot_id: str = "",
+        matched_aliases: Sequence[Any] = (),
     ) -> tuple[dict[str, Any], dict[str, Any]]:
         memory_section: dict[str, Any] = {
             "available": self.memory_service is not None,
@@ -716,6 +742,11 @@ class TaskContextService:
             self._attach_requested_work(active_work, work_item_id, unavailable_reason="memory-context-failed")
             return memory_section, active_work
         memory_section["included"] = True
+        if matched_aliases:
+            memory_section["aliasesMatched"] = [
+                alias.to_payload() if hasattr(alias, "to_payload") else dict(alias)
+                for alias in matched_aliases
+            ]
         memory_section["summary"] = {
             "available": bool(payload.get("available")),
             "stale": bool(payload.get("stale")),
@@ -1721,6 +1752,9 @@ class TaskContextService:
             )
             return self._record_reason(reasons, "live-editor-summary")
         memory = response.get("memory", {})
+        if "aliasesMatched" in memory:
+            memory.pop("aliasesMatched", None)
+            return self._record_reason(reasons, "memory-aliases-matched")
         memory_summary = memory.get("summary")
         if isinstance(memory_summary, dict) and memory_summary.get("injectionText"):
             memory_summary["injectionText"] = ""
@@ -1838,6 +1872,9 @@ class TaskContextService:
             index_info.pop("snapshotId")
             return self._record_reason(reasons, "project-index-details")
         memory = response.get("memory", {})
+        if "aliasesMatched" in memory:
+            memory.pop("aliasesMatched", None)
+            return self._record_reason(reasons, "memory-aliases-matched")
         memory_summary = memory.get("summary")
         if isinstance(memory_summary, dict):
             for key in ("injectionHash", "snapshotId", "available", "stale", "reason"):

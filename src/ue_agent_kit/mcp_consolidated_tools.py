@@ -522,8 +522,20 @@ def register_datatable_tool(
 # passes only the ones the caller actually supplied, so every default stays the
 # original tool's default.
 MEMORY_READ_ACTIONS: dict[str, tuple[str, ...]] = {
-    "search": ("query", "record_types", "statuses", "scope_type", "scope_key", "limit"),
-    "get": ("record_id",),
+    "search": (
+        "query",
+        "record_types",
+        "statuses",
+        "scope_type",
+        "scope_key",
+        "limit",
+        "detail",
+        "max_chars",
+        "include_history",
+    ),
+    "get": ("record_id", "record_ids"),
+    "toc": ("max_chars",),
+    "aliases": ("query",),
     "get_context": (
         "query",
         "node_path",
@@ -548,7 +560,6 @@ MEMORY_READ_ACTIONS: dict[str, tuple[str, ...]] = {
 
 MEMORY_READ_REQUIRED: dict[str, tuple[str, ...]] = {
     "search": ("query",),
-    "get": ("record_id",),
     "expand_node": ("path",),
     "get_evidence": ("record_id",),
 }
@@ -611,6 +622,14 @@ MEMORY_WRITE_ACTIONS: dict[str, tuple[str, tuple[str, ...]]] = {
         ("record_id", "replacement_record_id", "reason"),
     ),
     "validate": ("ue_memory_validate", ()),
+    "set_alias": (
+        "ue_memory_set_alias",
+        ("alias", "canonical", "scope_roots", "notes", "payload"),
+    ),
+    "delete_alias": (
+        "ue_memory_delete_alias",
+        ("alias", "payload"),
+    ),
 }
 
 MEMORY_WRITE_REQUIRED: dict[str, tuple[str, ...]] = {
@@ -664,6 +683,8 @@ def _memory_read_call(raw: dict[str, Any], action: str) -> tuple[str, dict[str, 
             f"ue_memory: unknown action {action!r}; expected one of "
             f"{sorted(MEMORY_READ_ACTIONS)}."
         )
+    if action == "get" and raw.get("record_id") is None and raw.get("record_ids") is None:
+        raise ValueError("ue_memory(action='get') needs record_id or record_ids.")
     for required in MEMORY_READ_REQUIRED.get(action, ()):
         if raw.get(required) is None:
             raise ValueError(f"ue_memory(action={action!r}) needs {required}.")
@@ -687,6 +708,16 @@ def _memory_write_call(
             f"ue_memory_write: unknown action {action!r}; expected one of "
             f"{sorted(MEMORY_WRITE_ACTIONS) + list(MEMORY_KNOWLEDGE_ACTIONS) + list(MEMORY_WORK_ACTIONS)}."
         )
+    if action == "set_alias":
+        payload_obj = raw.get("payload") if isinstance(raw.get("payload"), dict) else {}
+        if raw.get("alias") is None and not payload_obj.get("alias"):
+            raise ValueError("ue_memory_write(action='set_alias') needs alias.")
+        if raw.get("canonical") is None and not payload_obj.get("canonical"):
+            raise ValueError("ue_memory_write(action='set_alias') needs canonical.")
+    elif action == "delete_alias":
+        payload_obj = raw.get("payload") if isinstance(raw.get("payload"), dict) else {}
+        if raw.get("alias") is None and not payload_obj.get("alias"):
+            raise ValueError("ue_memory_write(action='delete_alias') needs alias.")
     for required in MEMORY_WRITE_REQUIRED.get(action, ()):
         if raw.get(required) is None:
             raise ValueError(f"ue_memory_write(action={action!r}) needs {required}.")
@@ -702,13 +733,14 @@ def register_memory_read_tool(
     read_annotations: Any,
     error_response: Any,
 ) -> None:
-    """Register ``ue_memory`` in front of the five read-only memory tools."""
+    """Register ``ue_memory`` in front of the read-only memory actions."""
 
     @server.tool(annotations=read_annotations)
     def ue_memory(
         action: str,
         query: str | None = None,
         record_id: str | None = None,
+        record_ids: list[str] | None = None,
         path: str | None = None,
         node_path: str | None = None,
         record_types: list[str] | None = None,
@@ -723,8 +755,11 @@ def register_memory_read_tool(
         max_records: int | None = None,
         max_depth: int | None = None,
         limit: int | None = None,
+        detail: str | None = None,
+        max_chars: int | None = None,
+        include_history: bool | None = None,
     ) -> dict[str, Any]:
-        """One read-only Project Memory entry point: search, get, get_context, expand_node, get_evidence."""
+        """One read-only Project Memory entry point: search, get, toc, aliases, get_context, expand_node, get_evidence."""
 
         try:
             handler_name, params = _memory_read_call(locals(), action)
@@ -740,7 +775,7 @@ def register_memory_write_tool(
     planning_annotations: Any,
     error_response: Any,
 ) -> None:
-    """Register ``ue_memory_write`` in front of the seven write-side memory tools."""
+    """Register ``ue_memory_write`` in front of the write-side memory actions."""
 
     @server.tool(annotations=planning_annotations)
     def ue_memory_write(
@@ -770,8 +805,12 @@ def register_memory_write_tool(
         record_id: str | None = None,
         replacement_record_id: str | None = None,
         reason: str | None = None,
+        alias: str | None = None,
+        canonical: str | None = None,
+        scope_roots: list[str] | None = None,
+        notes: str | None = None,
     ) -> dict[str, Any]:
-        """One Project Memory write entry point: add_rule, record_finding, record_task, mark_superseded, validate, and the knowledge/work sub-actions."""
+        """One Project Memory write entry point: add_rule, record_finding, record_task, mark_superseded, validate, set_alias, delete_alias, and the knowledge/work sub-actions."""
 
         try:
             handler_name, params = _memory_write_call(locals(), action)

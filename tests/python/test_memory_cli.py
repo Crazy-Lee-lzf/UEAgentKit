@@ -517,6 +517,55 @@ class ProjectMemoryCliTests(unittest.TestCase):
         self.assertEqual(payload["unverifiable"], {dt_record.record_id: [registry_only_asset]})
         self.assertEqual(self.service.get_record(dt_record.record_id).status.value, "valid")
 
+    def test_cli_alias_set_list_and_delete(self) -> None:
+        set_payload, set_code = run(
+            self.parse(
+                "memory",
+                "alias",
+                "set",
+                "盔甲",
+                "Genmech",
+                "--scope-root",
+                "/Game/Characters/Genmech",
+                "--notes",
+                "Genmech armor blueprint",
+                *self.memory_arguments(),
+            )
+        )
+        self.assertEqual(set_code, 0)
+        self.assertEqual(set_payload["tool"], "ue_memory_alias_set")
+        self.assertEqual(set_payload["alias"]["alias"], "盔甲")
+        self.assertEqual(set_payload["alias"]["canonical"], "Genmech")
+        self.assertEqual(set_payload["alias"]["scopeRoots"], ["/Game/Characters/Genmech"])
+
+        list_payload, list_code = run(
+            self.parse(
+                "memory",
+                "alias",
+                "list",
+                "--query",
+                "盔甲",
+                *self.memory_arguments(),
+            )
+        )
+        self.assertEqual(list_code, 0)
+        self.assertEqual(list_payload["tool"], "ue_memory_alias_list")
+        self.assertEqual(list_payload["aliasCount"], 1)
+        self.assertEqual(list_payload["aliases"][0]["canonical"], "Genmech")
+
+        del_payload, del_code = run(
+            self.parse(
+                "memory",
+                "alias",
+                "delete",
+                "盔甲",
+                *self.memory_arguments(),
+            )
+        )
+        self.assertEqual(del_code, 0)
+        self.assertEqual(del_payload["tool"], "ue_memory_alias_delete")
+        self.assertTrue(del_payload["deleted"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -2015,6 +2015,7 @@ def create_mcp_server(
         live_editor_service=live_editor_service,
         read_annotations=read_annotations,
         error_response=_error_response,
+        memory_service=memory_service,
         capabilities_response=lambda workflow, live: _capabilities_response(
             workflow,
             live,

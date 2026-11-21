@@ -415,6 +415,36 @@ def build_parser() -> argparse.ArgumentParser:
         default=MAX_AUDIT_STATUS_EVENTS,
     )
 
+    memory_alias = memory_subparsers.add_parser(
+        "alias",
+        help="Manage project-specific business aliases (e.g. 盔甲 -> Genmech).",
+    )
+    alias_subparsers = memory_alias.add_subparsers(dest="alias_command", required=True)
+
+    alias_set = alias_subparsers.add_parser("set", help="Create or update one business alias.")
+    _add_memory_arguments(alias_set)
+    alias_set.add_argument("alias_pos", nargs="?", default="", metavar="alias")
+    alias_set.add_argument("canonical_pos", nargs="?", default="", metavar="canonical")
+    alias_set.add_argument("--alias", dest="alias_opt", default="")
+    alias_set.add_argument("--canonical", dest="canonical_opt", default="")
+    alias_set.add_argument(
+        "--scope-root",
+        dest="scope_roots",
+        action="append",
+        default=None,
+        help="Optional /Game/... or Source/... scope root associated with this alias (repeatable).",
+    )
+    alias_set.add_argument("--notes", default="")
+
+    alias_list = alias_subparsers.add_parser("list", help="List registered business aliases.")
+    _add_memory_arguments(alias_list)
+    alias_list.add_argument("--query", default="")
+
+    alias_delete = alias_subparsers.add_parser("delete", help="Delete one business alias.")
+    _add_memory_arguments(alias_delete)
+    alias_delete.add_argument("alias_pos", nargs="?", default="", metavar="alias")
+    alias_delete.add_argument("--alias", dest="alias_opt", default="")
+
     patch_parser = subparsers.add_parser("patch", help="Inspect or validate declarative Blueprint patches.")
     patch_subparsers = patch_parser.add_subparsers(dest="patch_command", required=True)
 
@@ -582,7 +612,7 @@ def _memory_resolve(
     two conflicted rows and no valid fact. This retires the siblings into the
     chosen survivor and then confirms it.
     """
-    target = memory_service.get_record(record_id)
+    target = memory_service.get_record(record_id, record_hit=False)
     if target.status == MemoryStatus.SUPERSEDED:
         raise ValueError("Cannot resolve into a superseded record; choose the active survivor.")
     if target.status == MemoryStatus.STALE:
@@ -787,6 +817,46 @@ def run(args: argparse.Namespace) -> tuple[Any, int]:
                 "activeWorkCount": report["activeWorkCount"],
                 "snapshotSha256": report["integrity"]["snapshotSha256"],
             }, 0
+        if args.memory_command == "alias":
+            if args.alias_command == "set":
+                alias_val = (args.alias_opt or args.alias_pos).strip()
+                canonical_val = (args.canonical_opt or args.canonical_pos).strip()
+                if not alias_val or not canonical_val:
+                    raise ValueError("ue-agent memory alias set requires alias and canonical.")
+                saved = memory_service.upsert_alias(
+                    alias=alias_val,
+                    canonical=canonical_val,
+                    scope_roots=tuple(args.scope_roots or ()),
+                    notes=args.notes,
+                )
+                return {
+                    "schemaVersion": "1.0",
+                    "tool": "ue_memory_alias_set",
+                    "projectKey": memory_service.project_key,
+                    "alias": saved.to_payload(),
+                }, 0
+            if args.alias_command == "list":
+                aliases = memory_service.list_aliases(query=args.query)
+                return {
+                    "schemaVersion": "1.0",
+                    "tool": "ue_memory_alias_list",
+                    "projectKey": memory_service.project_key,
+                    "aliasCount": len(aliases),
+                    "aliases": [alias.to_payload() for alias in aliases],
+                }, 0
+            if args.alias_command == "delete":
+                alias_val = (args.alias_opt or args.alias_pos).strip()
+                if not alias_val:
+                    raise ValueError("ue-agent memory alias delete requires alias.")
+                deleted = memory_service.delete_alias(alias=alias_val)
+                return {
+                    "schemaVersion": "1.0",
+                    "tool": "ue_memory_alias_delete",
+                    "projectKey": memory_service.project_key,
+                    "alias": alias_val,
+                    "deleted": deleted,
+                }, 0
+            raise RuntimeError("Unsupported Project Memory alias command.")
         raise RuntimeError("Unsupported Project Memory command.")
 
     if args.command == "patch" and args.patch_command == "operations":

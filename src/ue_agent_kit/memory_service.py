@@ -26,9 +26,11 @@ from .database import get_metadata, get_schema_version, open_database
 from .memory_context import (
     INJECTION_MAX_CONTENT_CHARS,
     INJECTION_MAX_ESTIMATED_TOKENS,
+    TOC_DEFAULT_MAX_CHARS,
     ContextBudget,
     RecallBudget,
     build_memory_context,
+    build_memory_toc,
     evidence_payload,
     expand_memory_node,
     get_injection_context,
@@ -48,6 +50,7 @@ from .memory_tree import (
     update_knowledge_node,
 )
 from .project_memory import (
+    MemoryAlias,
     MemoryRecord,
     MemoryRecordDraft,
     MemoryRecordType,
@@ -57,13 +60,18 @@ from .project_memory import (
     RevisionInvalidationResult,
     confirm_memory_record,
     create_memory_record,
+    delete_memory_alias,
     get_memory_record,
+    increment_memory_record_hits,
     invalidate_memory_revisions,
+    list_memory_aliases,
     list_memory_records,
     mark_memory_record_superseded,
+    match_memory_aliases,
     open_project_memory_database,
     search_memory_records_bounded,
     update_memory_record,
+    upsert_memory_alias,
 )
 
 
@@ -201,11 +209,50 @@ class ProjectMemoryService:
         )
         return self.add_record(record_draft)
 
-    def get_record(self, record_id: str) -> MemoryRecord:
+    def get_record(self, record_id: str, *, record_hit: bool = True) -> MemoryRecord:
         with open_project_memory_database(self.database_path) as connection:
             record = get_memory_record(connection, record_id)
             self._assert_fixed_project(record)
+            if record_hit:
+                increment_memory_record_hits(
+                    connection,
+                    (record.record_id,),
+                    project_key=self.project_key,
+                )
+                record = get_memory_record(connection, record.record_id)
             return record
+
+    def get_records(
+        self,
+        record_ids: Sequence[str],
+        *,
+        record_hit: bool = True,
+    ) -> tuple[MemoryRecord, ...]:
+        if isinstance(record_ids, str) or not isinstance(record_ids, Sequence):
+            raise ValueError("record_ids must be a sequence of record IDs.")
+        cleaned_ids: list[str] = []
+        for index, raw_id in enumerate(record_ids):
+            if not isinstance(raw_id, str) or not raw_id.strip():
+                raise ValueError(f"record_ids[{index}] must be a non-empty string.")
+            cleaned_ids.append(raw_id.strip())
+        if not cleaned_ids:
+            raise ValueError("record_ids must contain at least one record ID.")
+        if len(cleaned_ids) > 8:
+            raise ValueError("record_ids must not exceed 8 entries.")
+        with open_project_memory_database(self.database_path) as connection:
+            records: list[MemoryRecord] = []
+            for rid in cleaned_ids:
+                rec = get_memory_record(connection, rid)
+                self._assert_fixed_project(rec)
+                records.append(rec)
+            if record_hit:
+                increment_memory_record_hits(
+                    connection,
+                    cleaned_ids,
+                    project_key=self.project_key,
+                )
+                records = [get_memory_record(connection, rid) for rid in cleaned_ids]
+            return tuple(records)
 
     def list_records(
         self,
@@ -238,6 +285,7 @@ class ProjectMemoryService:
         scope_type: MemoryScopeType | str | None = None,
         scope_key: str = "",
         limit: int = 20,
+        include_archived: bool = False,
     ) -> MemorySearchResult:
         """Bounded Project Memory record search using FTS5 and CJK literal-substring fallback."""
         with open_project_memory_database(self.database_path) as connection:
@@ -250,6 +298,7 @@ class ProjectMemoryService:
                 scope_type=scope_type,
                 scope_key=scope_key,
                 limit=limit,
+                include_archived=include_archived,
             )
         return MemorySearchResult(
             hits=outcome.hits,
@@ -622,8 +671,58 @@ class ProjectMemoryService:
             )
 
     def get_evidence(self, record_id: str) -> dict[str, Any]:
-        record = self.get_record(record_id)
+        record = self.get_record(record_id, record_hit=False)
         return evidence_payload(record)
+
+    def get_toc(self, *, max_chars: int = TOC_DEFAULT_MAX_CHARS) -> dict[str, Any]:
+        with open_project_memory_database(self.database_path) as connection:
+            return build_memory_toc(
+                connection,
+                project_key=self.project_key,
+                max_chars=max_chars,
+            )
+
+    def upsert_alias(
+        self,
+        *,
+        alias: str,
+        canonical: str,
+        scope_roots: Sequence[str] | None = None,
+        notes: str = "",
+    ) -> MemoryAlias:
+        with open_project_memory_database(self.database_path) as connection:
+            return upsert_memory_alias(
+                connection,
+                project_key=self.project_key,
+                alias=alias,
+                canonical=canonical,
+                scope_roots=scope_roots,
+                notes=notes,
+            )
+
+    def list_aliases(self, *, query: str = "") -> tuple[MemoryAlias, ...]:
+        with open_project_memory_database(self.database_path) as connection:
+            return list_memory_aliases(
+                connection,
+                project_key=self.project_key,
+                query=query,
+            )
+
+    def delete_alias(self, *, alias: str) -> bool:
+        with open_project_memory_database(self.database_path) as connection:
+            return delete_memory_alias(
+                connection,
+                project_key=self.project_key,
+                alias=alias,
+            )
+
+    def match_aliases(self, text: str) -> tuple[MemoryAlias, ...]:
+        with open_project_memory_database(self.database_path) as connection:
+            return match_memory_aliases(
+                connection,
+                project_key=self.project_key,
+                text=text,
+            )
 
     def validate_against_index(self, index_database_path: Path) -> ProjectMemoryIndexValidation:
         resolved_index = index_database_path.expanduser().resolve()

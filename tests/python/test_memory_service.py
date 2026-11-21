@@ -640,7 +640,7 @@ class ProjectMemoryServiceTests(unittest.TestCase):
         v7_service = ProjectMemoryService(database_path=v7_path, project_key=PROJECT)
         status = v7_service.status()
         self.assertEqual(status.schema_version, 8)
-        loaded = v7_service.get_record(created.record_id)
+        loaded = v7_service.get_record(created.record_id, record_hit=False)
         self.assertEqual(loaded.record_id, created.record_id)
         self.assertEqual(loaded.content_sha256, created.content_sha256)
         self.assertEqual(loaded.evidence_sha256, created.evidence_sha256)
@@ -715,6 +715,104 @@ class ProjectMemoryServiceTests(unittest.TestCase):
         mismatched = self.service.validate_against_index(self.index_path)
         self.assertEqual(mismatched.invalidation.stale_record_ids, (code_record.record_id,))
         self.assertEqual(self.service.get_record(code_record.record_id).status, MemoryStatus.STALE)
+
+    def test_batch_get_records_increments_hit_count_without_changing_digests(self) -> None:
+        first = self.service.add_record(
+            self.draft(subject_key="hit:1", title="First hit record", body="First body.")
+        )
+        second = self.service.add_record(
+            self.draft(subject_key="hit:2", title="Second hit record", body="Second body.")
+        )
+        self.assertEqual(first.hit_count, 0)
+        self.assertEqual(second.hit_count, 0)
+
+        fetched = self.service.get_records((first.record_id, second.record_id))
+        self.assertEqual(len(fetched), 2)
+        self.assertEqual(fetched[0].hit_count, 1)
+        self.assertEqual(fetched[1].hit_count, 1)
+        self.assertTrue(fetched[0].last_used_at_utc)
+        self.assertEqual(fetched[0].content_sha256, first.content_sha256)
+        self.assertEqual(fetched[0].evidence_sha256, first.evidence_sha256)
+
+        again = self.service.get_record(first.record_id)
+        self.assertEqual(again.hit_count, 2)
+        self.assertEqual(again.content_sha256, first.content_sha256)
+
+        with self.assertRaisesRegex(ValueError, "8"):
+            self.service.get_records([first.record_id] * 9)
+
+    def test_aliases_crud_matching_and_toc_generation(self) -> None:
+        saved = self.service.upsert_alias(
+            alias="盔甲",
+            canonical="Genmech",
+            scope_roots=("/Game/Characters/Genmech", "Source/Game/Public/Genmech.h"),
+            notes="Genmech armor assets",
+        )
+        self.assertEqual(saved.alias, "盔甲")
+        self.assertEqual(saved.canonical, "Genmech")
+        self.assertEqual(
+            saved.scope_roots,
+            ("/Game/Characters/Genmech", "Source/Game/Public/Genmech.h"),
+        )
+
+        updated = self.service.upsert_alias(
+            alias="盔甲",
+            canonical="BP_Genmech",
+            scope_roots=("/Game/Characters/Genmech",),
+            notes="Updated canonical",
+        )
+        self.assertEqual(updated.alias_id, saved.alias_id)
+        self.assertEqual(updated.canonical, "BP_Genmech")
+
+        self.assertEqual(len(self.service.list_aliases()), 1)
+        self.assertEqual(len(self.service.list_aliases(query="Genmech")), 1)
+        matched = self.service.match_aliases("请帮我检查盔甲蓝图的材质参数")
+        self.assertEqual([item.canonical for item in matched], ["BP_Genmech"])
+
+        self.service.add_record(
+            self.draft(
+                record_type=MemoryRecordType.PROJECT_RULE,
+                subject_key="rule:genmech",
+                title="Genmech material rule",
+                body="Always use MI_Genmech master instance.",
+            )
+        )
+        toc = self.service.get_toc(max_chars=2000)
+        self.assertLessEqual(toc["contentChars"], 2000)
+        self.assertEqual(toc["projectRuleCount"], 1)
+        self.assertEqual(toc["aliasCount"], 1)
+        self.assertEqual(toc["aliases"][0]["alias"], "盔甲")
+
+        self.assertTrue(self.service.delete_alias(alias="盔甲"))
+        self.assertFalse(self.service.delete_alias(alias="盔甲"))
+        self.assertEqual(self.service.list_aliases(), ())
+
+    def test_add_record_attaches_similar_existing_records_and_length_warning(self) -> None:
+        first = self.service.add_record(
+            self.draft(
+                record_type=MemoryRecordType.KNOWN_ISSUE,
+                subject_key="issue:first",
+                title="First asset issue",
+                body="First issue on the shared asset scope.",
+                scopes=(MemoryScope(MemoryScopeType.ASSET, ASSET),),
+            )
+        )
+        self.assertEqual(first.similar_existing_records, ())
+        self.assertEqual(first.length_warning, "")
+
+        long_body = "A" * 1600
+        second = self.service.add_record(
+            self.draft(
+                record_type=MemoryRecordType.KNOWN_ISSUE,
+                subject_key="issue:second",
+                title="Second asset issue",
+                body=long_body,
+                scopes=(MemoryScope(MemoryScopeType.ASSET, ASSET),),
+            )
+        )
+        self.assertEqual(len(second.similar_existing_records), 1)
+        self.assertEqual(second.similar_existing_records[0]["recordId"], first.record_id)
+        self.assertIn("1500", second.length_warning)
 
 
 if __name__ == "__main__":
