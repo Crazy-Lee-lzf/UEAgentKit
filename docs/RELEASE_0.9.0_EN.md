@@ -1,6 +1,6 @@
 # UE Agent Kit 0.9.0 (stable)
 
-**Status: released (2026-11-19).** The version is `0.9.0`, consistent across `pyproject.toml`, `UEAgentKit.uplugin`, and the version fields inside the plugin. The previous release is [0.9.0 Developer Preview 1](RELEASE_0.9.0_PREVIEW_EN.md) (the `v0.9.0-dev1` prerelease); before that, the stable [0.8.0](RELEASE_0.8.0_EN.md).
+**Status: released (2026-11-19).** The version is `0.9.0`, consistent across `pyproject.toml`, `UEAgentKit.uplugin`, and the version fields inside the plugin. The previous release is [0.9.0 Developer Preview 1](releases/RELEASE_0.9.0_PREVIEW_EN.md) (the `v0.9.0-dev1` prerelease); before that, the stable [0.8.0](releases/RELEASE_0.8.0_EN.md).
 
 ## What changed since 0.9.0.dev1 (DP1)
 

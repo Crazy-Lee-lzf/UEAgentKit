@@ -1,6 +1,6 @@
 # UE Agent Kit 0.9.0（稳定版）
 
-**状态：已发布（2026-11-19）。** 版本号 `0.9.0`，`pyproject.toml`、`UEAgentKit.uplugin` 与插件内各处版本字段一致。上一个版本是 [0.9.0 Developer Preview 1](RELEASE_0.9.0_PREVIEW.md)（`v0.9.0-dev1` 预发布），再往前是稳定版 [0.8.0](RELEASE_0.8.0.md)。
+**状态：已发布（2026-11-19）。** 版本号 `0.9.0`，`pyproject.toml`、`UEAgentKit.uplugin` 与插件内各处版本字段一致。上一个版本是 [0.9.0 Developer Preview 1](releases/RELEASE_0.9.0_PREVIEW.md)（`v0.9.0-dev1` 预发布），再往前是稳定版 [0.8.0](releases/RELEASE_0.8.0.md)。
 
 ## 相对 0.9.0.dev1（DP1）的变化
 

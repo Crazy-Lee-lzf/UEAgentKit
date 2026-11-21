@@ -46,7 +46,7 @@ Not yet released, and not yet reflected in `pyproject.toml` / `UEAgentKit.uplugi
 
 ## 0.9.0.dev1 — Developer Preview 1 (published 2026-10-30)
 
-DP1 is published as the `v0.9.0-dev1` prerelease. See the [DP1 release notes](docs/RELEASE_0.9.0_PREVIEW_EN.md).
+DP1 is published as the `v0.9.0-dev1` prerelease. See the [DP1 release notes](docs/releases/RELEASE_0.9.0_PREVIEW_EN.md).
 
 - Added default-off, double-opt-in bounded Blueprint structure tools: GraphEdit with eight allowlisted node types, typed unlinked pin defaults, top-level user-variable creation, single-edge rewire, and isolated allowlisted node removal. Each family uses Preview → exact plan/confirmation → Apply → explicit Save, never auto-saves or compiles, and remains outside the project Write Policy allowlist.
 - Added the corresponding Agent-facing focus/preflight helpers, read-only fresh-process reload verification, and end-to-end MCP evidence. These are preview capabilities, not a production default.
