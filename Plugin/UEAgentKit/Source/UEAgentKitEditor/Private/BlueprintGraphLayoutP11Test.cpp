@@ -1,6 +1,6 @@
-// P11 disposable automation: real node/pin menu gating, real selection and
-// incremental position-only applies, a strict no-op boundary, Undo/Redo,
-// explicit Save and a second-process Reload.
+// P11 disposable automation: real selection and incremental position-only
+// applies, a strict no-op boundary, Undo/Redo, explicit Save and a
+// second-process Reload.
 //
 // Two identical-topology assets are created so the selection and incremental
 // plans can both start from a clean revision and be verified independently.
@@ -11,10 +11,8 @@
 #include "BlueprintContextExporter.h"
 #include "BlueprintContextSha256.h"
 #include "BlueprintGraphLayoutApply.h"
-#include "BlueprintGraphLayoutP11Menu.h"
 
 #include "AssetRegistry/AssetRegistryModule.h"
-#include "BlueprintEditor.h"
 #include "EdGraph/EdGraph.h"
 #include "EdGraph/EdGraphNode.h"
 #include "EdGraph/EdGraphPin.h"
@@ -47,15 +45,6 @@
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
 #include "Serialization/JsonWriter.h"
-#include "Subsystems/AssetEditorSubsystem.h"
-#include "ToolMenu.h"
-#include "ToolMenuContext.h"
-#include "ToolMenuEntry.h"
-#include "ToolMenuSection.h"
-#include "ToolMenus.h"
-#include "Toolkits/IToolkitHost.h"
-#include "ToolMenu.h"
-#include "ToolMenus.h"
 #include "UObject/Package.h"
 #include "UObject/SavePackage.h"
 
@@ -548,92 +537,6 @@ namespace UEAgentKitGraphLayoutP11Test
 			}
 			return Map;
 		}
-
-		FBlueprintEditor* OpenAndFocusEditor(UBlueprint* Blueprint, UEdGraph* Graph, FString& OutError)
-		{
-			if (GEditor == nullptr)
-			{
-				OutError = TEXT("GEditor is unavailable.");
-				return nullptr;
-			}
-			UAssetEditorSubsystem* Subsystem = GEditor->GetEditorSubsystem<UAssetEditorSubsystem>();
-			if (Subsystem == nullptr)
-			{
-				OutError = TEXT("The Asset Editor Subsystem is unavailable.");
-				return nullptr;
-			}
-			if (!Subsystem->OpenEditorForAsset(
-				Blueprint,
-				EToolkitMode::Standalone,
-				TSharedPtr<IToolkitHost>(),
-				false))
-			{
-				OutError = TEXT("OpenEditorForAsset returned false.");
-				return nullptr;
-			}
-			IAssetEditorInstance* Instance = Subsystem->FindEditorForAsset(Blueprint, false);
-			if (Instance == nullptr || Instance->GetEditorName() != FName(TEXT("BlueprintEditor")))
-			{
-				OutError = TEXT("FindEditorForAsset did not return a BlueprintEditor.");
-				return nullptr;
-			}
-			FBlueprintEditor* Editor = static_cast<FBlueprintEditor*>(Instance);
-			if (Editor->GetBlueprintObj() != Blueprint)
-			{
-				OutError = TEXT("The Blueprint Editor does not own the fixture.");
-				return nullptr;
-			}
-			if (!Editor->OpenGraphAndBringToFront(Graph, true).IsValid())
-			{
-				OutError = TEXT("OpenGraphAndBringToFront returned an invalid graph editor.");
-				return nullptr;
-			}
-			if (Editor->GetFocusedGraph() != Graph)
-			{
-				OutError = TEXT("The fixture graph is not focused.");
-				return nullptr;
-			}
-			return Editor;
-		}
-
-		FString P11ReceiptPath()
-		{
-			return FPaths::Combine(
-				FPaths::ProjectSavedDir(),
-				TEXT("UEAgentKit"),
-				TEXT("P11Preview"),
-				TEXT("menu-invocation.json"));
-		}
-
-		UToolMenu* GenerateGraphMenu(
-			UEdGraph* Graph,
-			UEdGraphNode* Node,
-			UEdGraphPin* Pin,
-			FToolMenuContext& OutContext)
-		{
-			UGraphNodeContextMenuContext* Context = NewObject<UGraphNodeContextMenuContext>();
-			Context->Init(Graph, Node, Pin, false);
-			OutContext = FToolMenuContext(TSharedPtr<FUICommandList>(), TSharedPtr<FExtender>(), Context);
-			UToolMenus* ToolMenus = UToolMenus::Get();
-			if (ToolMenus == nullptr)
-			{
-				return nullptr;
-			}
-			// The real SGraphEditor registers the common root before generating a
-			// context menu; mirror that headlessly so the hierarchy is complete.
-			ToolMenus->RegisterMenu(TEXT("GraphEditor.GraphContextMenu.Common"));
-			return ToolMenus->GenerateMenu(TEXT("GraphEditor.GraphContextMenu.Common"), OutContext);
-		}
-
-		FToolMenuEntry* FindP11Entry(UToolMenu* Menu)
-		{
-			if (Menu == nullptr)
-			{
-				return nullptr;
-			}
-			FToolMenuSection* Section = Menu->FindSection(TEXT("UEAgentKitGraphLayoutP11"));
-			return Section != nullptr ? Section->FindEntry(TEXT("UEAgentKitAutoArrangePreviewP11")) : nullptr;
-		}
 	}
 
 	IMPLEMENT_SIMPLE_AUTOMATION_TEST(
@@ -722,157 +625,6 @@ namespace UEAgentKitGraphLayoutP11Test
 			AddError(Error);
 			return false;
 		}
-
-		// Menu registration seam: the P11 entry is gated by project + marker and
-		// must require a node or pin context.  This is not a GUI click.
-		TestTrue(TEXT("P11 menu gate is open in this host"), FUEAgentKitGraphLayoutP11Menu::IsAvailable());
-		return true;
-	}
-
-	IMPLEMENT_SIMPLE_AUTOMATION_TEST(
-		FUEAgentKitGraphLayoutP11MenuTest,
-		"UEAgentKit.GraphLayout.P11MenuContract",
-		EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
-
-	bool FUEAgentKitGraphLayoutP11MenuTest::RunTest(const FString& Parameters)
-	{
-		FString Error;
-		UBlueprint* Blueprint = LoadObject<UBlueprint>(nullptr, SelectionPath);
-		UEdGraph* Graph = Blueprint != nullptr ? GetPrimaryGraph(Blueprint) : nullptr;
-		if (!TestNotNull(TEXT("P11 menu fixture loads"), Blueprint)
-			|| !TestNotNull(TEXT("P11 menu fixture graph loads"), Graph))
-		{
-			return false;
-		}
-
-		UEdGraphNode* ContextNode = nullptr;
-		UEdGraphPin* ContextPin = nullptr;
-		for (UEdGraphNode* Node : Graph->Nodes)
-		{
-			if (Node == nullptr)
-			{
-				continue;
-			}
-			for (UEdGraphPin* Pin : Node->Pins)
-			{
-				if (Pin != nullptr && Pin->Direction == EGPD_Input && Pin->PinName == FName(TEXT("InString")))
-				{
-					ContextNode = Node;
-					ContextPin = Pin;
-					break;
-				}
-			}
-			if (ContextNode != nullptr)
-			{
-				break;
-			}
-		}
-		if (!TestNotNull(TEXT("P11 menu context node exists"), ContextNode)
-			|| !TestNotNull(TEXT("P11 menu context pin exists"), ContextPin))
-		{
-			return false;
-		}
-
-		FBlueprintEditor* Editor = OpenAndFocusEditor(Blueprint, Graph, Error);
-		if (!TestNotNull(TEXT("P11 Blueprint Editor opens headlessly"), Editor))
-		{
-			AddError(Error);
-			return false;
-		}
-		if (!TestFalse(TEXT("P11 fixture is clean before the menu test"), Blueprint->GetOutermost()->IsDirty()))
-		{
-			return false;
-		}
-
-		TestTrue(TEXT("P11 menu gate is open in this host"), FUEAgentKitGraphLayoutP11Menu::IsAvailable());
-		TestFalse(
-			TEXT("P11 menu rejects a wrong project"),
-			FUEAgentKitGraphLayoutP11Menu::IsAvailableFor(TEXT("OtherHost"), true));
-		TestFalse(
-			TEXT("P11 menu rejects a missing marker"),
-			FUEAgentKitGraphLayoutP11Menu::IsAvailableFor(TEXT("P11AutomationHost"), false));
-
-		FToolMenuContext NodeContext;
-		UToolMenu* NodeMenu = GenerateGraphMenu(Graph, ContextNode, nullptr, NodeContext);
-		FToolMenuEntry* NodeEntry = FindP11Entry(NodeMenu);
-		TestTrue(TEXT("P11 node context menu contains the generated section and entry"), NodeEntry != nullptr);
-
-		FToolMenuContext PinContext;
-		UToolMenu* PinMenu = GenerateGraphMenu(Graph, ContextNode, ContextPin, PinContext);
-		FToolMenuEntry* PinEntry = FindP11Entry(PinMenu);
-		TestTrue(TEXT("P11 pin context menu contains the generated section and entry"), PinEntry != nullptr);
-
-		FToolMenuContext BlankContext;
-		UToolMenu* BlankMenu = GenerateGraphMenu(Graph, nullptr, nullptr, BlankContext);
-		TestNull(
-			TEXT("P11 blank canvas menu has no P11 section"),
-			BlankMenu != nullptr ? BlankMenu->FindSection(TEXT("UEAgentKitGraphLayoutP11")) : nullptr);
-
-		if (NodeEntry == nullptr || PinEntry == nullptr)
-		{
-			return false;
-		}
-
-		FUEAgentKitGraphLayoutP11Menu::SetTestDialogSuppression(true);
-		IFileManager::Get().Delete(*P11ReceiptPath(), false, true, true);
-		const bool bNodeInvoked = NodeEntry->TryExecuteToolUIAction(NodeContext);
-		TSharedPtr<FJsonObject> NodeReceipt = ReadJsonFile(P11ReceiptPath(), Error);
-		FUEAgentKitGraphLayoutP11Menu::SetTestDialogSuppression(false);
-
-		TestTrue(TEXT("P11 node menu action executes"), bNodeInvoked);
-		if (!TestTrue(TEXT("P11 node action wrote a receipt"), NodeReceipt.IsValid()))
-		{
-			AddError(Error);
-			return false;
-		}
-		TestTrue(TEXT("P11 node receipt ok"), NodeReceipt->GetBoolField(TEXT("ok")));
-		TestTrue(TEXT("P11 node receipt produced a plan"), NodeReceipt->GetBoolField(TEXT("planProduced")));
-		TestTrue(TEXT("P11 node receipt is read-only"), NodeReceipt->GetBoolField(TEXT("readOnly")));
-		TestFalse(TEXT("P11 node receipt did not save"), NodeReceipt->GetBoolField(TEXT("saved")));
-		TestFalse(TEXT("P11 node receipt did not compile"), NodeReceipt->GetBoolField(TEXT("compiled")));
-		TestFalse(TEXT("P11 node receipt reports clean before"), NodeReceipt->GetBoolField(TEXT("packageDirtyBefore")));
-		TestFalse(TEXT("P11 node receipt reports clean after"), NodeReceipt->GetBoolField(TEXT("packageDirtyAfter")));
-		TestEqual(TEXT("P11 node context kind"), NodeReceipt->GetStringField(TEXT("contextKind")), FString(TEXT("node")));
-		TestEqual(
-			TEXT("P11 node context guid"),
-			NodeReceipt->GetStringField(TEXT("contextNodeGuid")),
-			GuidLower(ContextNode->NodeGuid));
-		TestEqual(TEXT("P11 node receipt asset"), NodeReceipt->GetStringField(TEXT("assetPath")), Blueprint->GetPathName());
-		TestEqual(TEXT("P11 node receipt graph"), NodeReceipt->GetStringField(TEXT("graphGuid")), GuidLower(Graph->GraphGuid));
-		TestTrue(
-			TEXT("P11 node receipt plan id"),
-			NodeReceipt->GetStringField(TEXT("planId")).StartsWith(TEXT("layout:")));
-		TestTrue(
-			TEXT("P11 node receipt layout hash"),
-			NodeReceipt->GetStringField(TEXT("layoutHash")).StartsWith(TEXT("sha256:")));
-		TestTrue(TEXT("P11 node receipt node count is positive"), NodeReceipt->GetNumberField(TEXT("nodeCount")) > 0.0);
-
-		FUEAgentKitGraphLayoutP11Menu::SetTestDialogSuppression(true);
-		IFileManager::Get().Delete(*P11ReceiptPath(), false, true, true);
-		const bool bPinInvoked = PinEntry->TryExecuteToolUIAction(PinContext);
-		TSharedPtr<FJsonObject> PinReceipt = ReadJsonFile(P11ReceiptPath(), Error);
-		FUEAgentKitGraphLayoutP11Menu::SetTestDialogSuppression(false);
-
-		TestTrue(TEXT("P11 pin menu action executes"), bPinInvoked);
-		if (!TestTrue(TEXT("P11 pin action wrote a receipt"), PinReceipt.IsValid()))
-		{
-			AddError(Error);
-			return false;
-		}
-		TestTrue(TEXT("P11 pin receipt ok"), PinReceipt->GetBoolField(TEXT("ok")));
-		TestTrue(TEXT("P11 pin receipt produced a plan"), PinReceipt->GetBoolField(TEXT("planProduced")));
-		TestEqual(TEXT("P11 pin context kind"), PinReceipt->GetStringField(TEXT("contextKind")), FString(TEXT("pin")));
-		TestEqual(
-			TEXT("P11 pin context pin name"),
-			PinReceipt->GetStringField(TEXT("contextPinName")),
-			ContextPin->PinName.ToString());
-		TestEqual(
-			TEXT("P11 pin context node guid"),
-			PinReceipt->GetStringField(TEXT("contextNodeGuid")),
-			GuidLower(ContextNode->NodeGuid));
-		TestFalse(TEXT("P11 pin receipt did not save"), PinReceipt->GetBoolField(TEXT("saved")));
-		TestFalse(TEXT("P11 pin receipt did not compile"), PinReceipt->GetBoolField(TEXT("compiled")));
-		TestFalse(TEXT("P11 menu action left the package clean"), Blueprint->GetOutermost()->IsDirty());
 
 		return true;
 	}

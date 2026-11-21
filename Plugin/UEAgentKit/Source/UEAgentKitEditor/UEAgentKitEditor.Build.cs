@@ -49,7 +49,6 @@ public class UEAgentKitEditor : ModuleRules
 				"Sequencer",
 				"TimeManagement",
 				"ToolWidgets",
-				"PythonScriptPlugin",
 				"Slate",
 				"SlateCore",
 				"SlateRHIRenderer",

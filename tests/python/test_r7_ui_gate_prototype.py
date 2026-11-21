@@ -239,7 +239,7 @@ class UIGateLifecycleTests(unittest.TestCase):
         shutdown_release = self.module.index("ClearSessionTarget()", shutdown)
         self.assertLess(
             shutdown_release,
-            self.module.index("if (GraphLayoutP11Menu.IsValid())", shutdown),
+            self.module.index("if (NativeGraphMenu.IsValid())", shutdown),
         )
 
     def test_batch_only_observes_never_gates(self) -> None:

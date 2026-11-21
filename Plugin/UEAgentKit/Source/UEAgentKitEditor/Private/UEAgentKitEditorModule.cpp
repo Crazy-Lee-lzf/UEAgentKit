@@ -2,7 +2,6 @@
 #include "BlueprintGraphLayoutP8Menu.h"
 #include "BlueprintGraphLayoutP8TestOnly.h"
 #include "BlueprintGraphLayoutP9Menu.h"
-#include "BlueprintGraphLayoutP11Menu.h"
 #include "BlueprintGraphLayoutP9TestOnly.h"
 #include "NativePreviewMenuSettings.h"
 #include "Native/NativeGraphMenuBinding.h"
@@ -41,11 +40,6 @@ public:
 				GraphLayoutP9Menu = MakeShared<FUEAgentKitGraphLayoutP9Menu>(EditorBridge.Get());
 				GraphLayoutP9Menu->Startup();
 			}
-			if (FUEAgentKitGraphLayoutP11Menu::IsAvailable())
-			{
-				GraphLayoutP11Menu = MakeShared<FUEAgentKitGraphLayoutP11Menu>(EditorBridge.Get());
-				GraphLayoutP11Menu->Startup();
-			}
 			// T7 is opt-in only in active mode.  Shadow deliberately has no UI;
 			// its read-only registry remains available through native.invoke.
 			if (FUEAgentKitNativeGraphMenu::IsModeEligible(NativeRegistry.GetMode())
@@ -63,11 +57,6 @@ public:
 		// Never leave a disabled graph widget behind if the module unloads.
 		UEAgentKitBlueprintEdit::FBlueprintEditSessionUIGate::Get().ClearSessionTarget();
 #endif
-		if (GraphLayoutP11Menu.IsValid())
-		{
-			GraphLayoutP11Menu->Shutdown();
-			GraphLayoutP11Menu.Reset();
-		}
 		if (NativeGraphMenu.IsValid())
 		{
 			NativeGraphMenu->Shutdown();
@@ -95,7 +84,6 @@ private:
 	TUniquePtr<FUEAgentKitEditorBridge> EditorBridge;
 	TSharedPtr<FUEAgentKitGraphLayoutP8Menu> GraphLayoutP8Menu;
 	TSharedPtr<FUEAgentKitGraphLayoutP9Menu> GraphLayoutP9Menu;
-	TSharedPtr<FUEAgentKitGraphLayoutP11Menu> GraphLayoutP11Menu;
 	TSharedPtr<FUEAgentKitNativeGraphMenu> NativeGraphMenu;
 };
 
