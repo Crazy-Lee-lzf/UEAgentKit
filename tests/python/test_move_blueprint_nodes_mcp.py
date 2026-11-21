@@ -176,7 +176,8 @@ class BatchNodeMoveRegistryTests(unittest.TestCase):
         self.assertTrue(annotations.destructiveHint)
         self.assertFalse(annotations.idempotentHint)
         definition = TOOL_DEFINITIONS_BY_NAME[TOOL]
-        self.assertEqual(definition.group, "workflow")
+        self.assertEqual(definition.group, "live-action")
+        self.assertTrue(definition.requires_workflow)
         self.assertTrue(definition.destructive)
         self.assertIn(TOOL, tool_names_for_mode(workflow_enabled=True))
         self.assertNotIn(TOOL, tool_names_for_mode())
