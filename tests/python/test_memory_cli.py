@@ -689,6 +689,71 @@ class ProjectMemoryCliTests(unittest.TestCase):
                     "SELECT * FROM memory_records",
                 )
 
+    def test_memory_validate_reports_unrevisioned_assets_as_unverifiable(self) -> None:
+        self.build_index(REVISION_A)
+        registry_only_asset = "/Game/Data/DT_Items.DT_Items"
+        with open_database(self.index_path) as connection:
+            connection.execute(
+                """
+                INSERT INTO assets(
+                    asset_path,
+                    asset_name,
+                    package_name,
+                    revision_value,
+                    schema_version,
+                    exporter_version,
+                    profile,
+                    canonical_sha256,
+                    canonical_relpath,
+                    indexed_at_utc
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    registry_only_asset,
+                    "DT_Items",
+                    "/Game/Data/DT_Items",
+                    "",
+                    "1.1",
+                    "0.9.0",
+                    "asset-index",
+                    "canonical-reg",
+                    "canonical/dt_items.json",
+                    "2026-11-21T00:00:00.000Z",
+                ),
+            )
+            connection.commit()
+            connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            connection.execute("PRAGMA journal_mode = DELETE")
+        dt_record = self.service.add_record(
+            MemoryRecordDraft(
+                project_key=PROJECT,
+                record_type=MemoryRecordType.PROJECT_FACT,
+                subject_key="asset:dt-items",
+                title="Items table",
+                body="DT_Items stores item definitions.",
+                source_kind=MemorySourceKind.TOOL_OBSERVED,
+                source_ref="test:registry-only",
+                scopes=(MemoryScope(MemoryScopeType.ASSET, registry_only_asset),),
+                revision_set=(MemoryRevision(registry_only_asset, "sha256:dt1"),),
+            )
+        )
+
+        payload, exit_code = run(
+            self.parse(
+                "memory",
+                "validate",
+                *self.memory_arguments(),
+                "--index-database",
+                str(self.index_path),
+            )
+        )
+        self.assertEqual(exit_code, 0)
+        self.assertEqual(payload["indexedAssetCount"], 1)
+        self.assertEqual(payload["unrevisionedAssetCount"], 1)
+        self.assertEqual(payload["staleRecordIds"], [])
+        self.assertEqual(payload["unverifiable"], {dt_record.record_id: [registry_only_asset]})
+        self.assertEqual(self.service.get_record(dt_record.record_id).status.value, "valid")
+
 
 if __name__ == "__main__":
     unittest.main()

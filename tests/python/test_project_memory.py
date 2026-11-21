@@ -737,6 +737,99 @@ class ProjectMemoryTests(unittest.TestCase):
                 MemoryStatus.STALE,
             )
 
+    def test_invalidate_revisions_treats_unrevisioned_assets_as_unverifiable_not_missing(self) -> None:
+        # DEF-13 second half: a registry-only row exists in the index without a
+        # revision_value. It must neither masquerade as a verified match nor
+        # turn a record stale as "missing", while a real absence or mismatch
+        # must still invalidate the record.
+        unrevisioned_asset = "/Game/Data/DT_Weapons.DT_Weapons"
+        absent_asset = "/Game/Data/DT_Removed.DT_Removed"
+        with open_project_memory_database(self.database_path) as connection:
+            only_unrevisioned = create_memory_record(
+                connection,
+                self.draft(
+                    subject_key="asset:dt-weapons",
+                    source_kind=MemorySourceKind.TOOL_OBSERVED,
+                    revision_set=(MemoryRevision(unrevisioned_asset, "sha256:dt1"),),
+                ),
+            )
+            mixed_mismatch = create_memory_record(
+                connection,
+                self.draft(
+                    subject_key="asset:mixed",
+                    source_kind=MemorySourceKind.TOOL_OBSERVED,
+                    revision_set=(
+                        MemoryRevision(unrevisioned_asset, "sha256:dt1"),
+                        MemoryRevision(ASSET, "sha256:a"),
+                    ),
+                ),
+            )
+            genuinely_missing = create_memory_record(
+                connection,
+                self.draft(
+                    subject_key="asset:removed",
+                    source_kind=MemorySourceKind.TOOL_OBSERVED,
+                    revision_set=(MemoryRevision(absent_asset, "sha256:gone"),),
+                ),
+            )
+
+            with self.assertRaisesRegex(ValueError, "sequence"):
+                invalidate_memory_revisions(
+                    connection,
+                    project_key=PROJECT,
+                    current_revisions={ASSET: "sha256:b"},
+                    unrevisioned_asset_paths=unrevisioned_asset,
+                )
+
+            result = invalidate_memory_revisions(
+                connection,
+                project_key=PROJECT,
+                current_revisions={ASSET: "sha256:b"},
+                unrevisioned_asset_paths=(unrevisioned_asset, ASSET),
+            )
+
+            self.assertNotIn(only_unrevisioned.record_id, result.stale_record_ids)
+            self.assertEqual(
+                result.unverifiable[only_unrevisioned.record_id],
+                (unrevisioned_asset,),
+            )
+            self.assertEqual(
+                get_memory_record(connection, only_unrevisioned.record_id).status,
+                MemoryStatus.VALID,
+            )
+
+            self.assertIn(mixed_mismatch.record_id, result.stale_record_ids)
+            self.assertEqual(
+                result.unverifiable[mixed_mismatch.record_id],
+                (unrevisioned_asset,),
+            )
+            self.assertEqual(
+                result.reasons[mixed_mismatch.record_id]["unverifiableAssetPaths"],
+                [unrevisioned_asset],
+            )
+            self.assertEqual(
+                result.reasons[mixed_mismatch.record_id]["missingAssetPaths"],
+                [],
+            )
+            self.assertEqual(
+                len(result.reasons[mixed_mismatch.record_id]["mismatchedRevisions"]),
+                1,
+            )
+            self.assertEqual(
+                get_memory_record(connection, mixed_mismatch.record_id).status,
+                MemoryStatus.STALE,
+            )
+
+            self.assertIn(genuinely_missing.record_id, result.stale_record_ids)
+            self.assertEqual(
+                result.reasons[genuinely_missing.record_id]["missingAssetPaths"],
+                [absent_asset],
+            )
+            self.assertEqual(
+                get_memory_record(connection, genuinely_missing.record_id).status,
+                MemoryStatus.STALE,
+            )
+
     def test_confirm_record_is_idempotent_and_rejects_stale(self) -> None:
         with open_project_memory_database(self.database_path) as connection:
             record = create_memory_record(

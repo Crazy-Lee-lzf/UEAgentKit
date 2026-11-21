@@ -115,6 +115,7 @@ class ProjectMemoryIndexValidation:
     index_database_path: Path
     indexed_asset_count: int
     invalidation: RevisionInvalidationResult
+    unrevisioned_asset_count: int = 0
 
 
 @dataclass(frozen=True)
@@ -906,18 +907,34 @@ class ProjectMemoryService:
                 ORDER BY asset_path
                 """,
             ).fetchall()
+            # A registry-only catalogue row exists in the index but carries no
+            # revision. It must not read as "missing": the asset is there, the
+            # comparison simply cannot decide it.
+            unrevisioned_rows = index_connection.execute(
+                """
+                SELECT asset_path
+                FROM assets
+                WHERE revision_value IS NULL OR revision_value = ''
+                ORDER BY asset_path
+                """,
+            ).fetchall()
         current_revisions = {str(row[0]): str(row[1]) for row in revision_rows}
+        unrevisioned_asset_paths = tuple(
+            str(row[0]) for row in unrevisioned_rows if row[0] and str(row[0]).strip()
+        )
         with open_project_memory_database(self.database_path) as memory_connection:
             invalidation = invalidate_memory_revisions(
                 memory_connection,
                 project_key=self.project_key,
                 current_revisions=current_revisions,
+                unrevisioned_asset_paths=unrevisioned_asset_paths,
             )
         return ProjectMemoryIndexValidation(
             project_key=self.project_key,
             index_database_path=resolved_index,
             indexed_asset_count=len(current_revisions),
             invalidation=invalidation,
+            unrevisioned_asset_count=len(unrevisioned_asset_paths),
         )
 
     def _assert_project_key(self, project_key: str, *, code: str) -> None:

@@ -331,7 +331,7 @@ memory export
 
 每个子命令都要求固定 `--memory-database` 与 `--project-key`，也可以通过 `UEAK_MEMORY_DATABASE` 和 `UEAK_PROJECT_KEY` 提供默认值。CLI 不接受 SQL、数据库表名或任意查询表达式。 空库或旧 Schema 首次打开时允许执行受控建库、Migration 和证据摘要回填；已经处于当前 Schema 时，`status`、`search`、`list`、`get` 和 `export` 不改变业务记录或状态。
 
-`memory validate` 额外读取固定 `--index-database`，只比较 `assets.revision_value` 并更新 Memory Status，不修改索引。比较用的 Revision 映射来自索引的**全部 profile**：code profile 行的 `asset_path` 是项目相对源文件路径（例如 `Source/Game/Public/Hero.h`），不是 `/Game/...`，因此映射本身不要求资产前缀；只有记录自身的 Revision Set 仍限定 `/Game/...`（§6）。`memory export` 生成 Schema 1.0 审计 JSON：
+`memory validate` 额外读取固定 `--index-database`，只比较 `assets.revision_value` 并更新 Memory Status，不修改索引。比较用的 Revision 映射来自索引的**全部 profile**：code profile 行的 `asset_path` 是项目相对源文件路径（例如 `Source/Game/Public/Hero.h`），不是 `/Game/...`，因此映射本身不要求资产前缀；只有记录自身的 Revision Set 仍限定 `/Game/...`（§6）。对于索引中存在但 `revision_value` 为空的行（例如 `-RegistryOnly` 导出的目录行），比对既不伪装为匹配也不当作缺失标 `stale`，而是按 `unverifiable` 单独回报（输出含 `unrevisionedAssetCount` 与 `unverifiable`），记录状态保持不变；同一记录若另含真正缺失或 revision 不一致的资产，仍会标 `stale` 并在原因里附带 `unverifiableAssetPaths`。`memory export` 生成 Schema 1.0 审计 JSON：
 
 ```text
 projectKey

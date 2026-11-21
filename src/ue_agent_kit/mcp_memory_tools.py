@@ -604,9 +604,13 @@ def register_memory_tools(
                 "readOnly": False,
                 "projectKey": result.project_key,
                 "indexedAssetCount": result.indexed_asset_count,
+                "unrevisionedAssetCount": result.unrevisioned_asset_count,
                 "checkedRecordIds": list(result.invalidation.checked_record_ids),
                 "staleRecordIds": list(result.invalidation.stale_record_ids),
                 "reasons": result.invalidation.reasons,
+                "unverifiable": {
+                    record_id: list(paths) for record_id, paths in result.invalidation.unverifiable.items()
+                },
             }
         except (
             ProjectMemoryServiceError,

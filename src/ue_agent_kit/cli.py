@@ -952,9 +952,13 @@ def run(args: argparse.Namespace) -> tuple[Any, int]:
                 "tool": "ue_memory_validate",
                 "projectKey": result.project_key,
                 "indexedAssetCount": result.indexed_asset_count,
+                "unrevisionedAssetCount": result.unrevisioned_asset_count,
                 "checkedRecordIds": list(result.invalidation.checked_record_ids),
                 "staleRecordIds": list(result.invalidation.stale_record_ids),
                 "reasons": result.invalidation.reasons,
+                "unverifiable": {
+                    record_id: list(paths) for record_id, paths in result.invalidation.unverifiable.items()
+                },
             }, 0
         if args.memory_command == "backfill-embeddings":
             model_dir = args.model_dir if args.model_dir is not None else vector_model_path_from_env()

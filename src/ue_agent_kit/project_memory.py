@@ -219,6 +219,9 @@ class RevisionInvalidationResult:
     checked_record_ids: tuple[str, ...]
     stale_record_ids: tuple[str, ...]
     reasons: dict[str, dict[str, Any]]
+    # record_id -> asset paths the index knows but carries no revision for, so
+    # the comparison could neither confirm nor refute them (status unchanged).
+    unverifiable: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -1803,7 +1806,15 @@ def invalidate_memory_revisions(
     *,
     project_key: str,
     current_revisions: Mapping[str, str],
+    unrevisioned_asset_paths: Sequence[str] = (),
 ) -> RevisionInvalidationResult:
+    """Mark records whose stable Revision Set no longer matches the index.
+
+    ``unrevisioned_asset_paths`` names assets the index knows about but holds
+    no revision for (for example a registry-only catalogue row). Such a path is
+    neither missing nor mismatched: the comparison cannot decide it, so it is
+    reported as unverifiable and never by itself turns a record stale.
+    """
     normalized_project = _require_text(project_key, "project_key")
     normalized_current: dict[str, str] = {}
     for asset_path, revision in current_revisions.items():
@@ -1815,6 +1826,13 @@ def invalidate_memory_revisions(
         normalized_asset = _require_text(asset_path, "current_revisions asset path")
         normalized_revision = _require_text(revision, f"current_revisions[{normalized_asset}]")
         normalized_current[normalized_asset] = normalized_revision
+    if isinstance(unrevisioned_asset_paths, str):
+        raise ValueError("unrevisioned_asset_paths must be a sequence of asset paths.")
+    unrevisioned: set[str] = set()
+    for asset_path in unrevisioned_asset_paths:
+        normalized_asset = _require_text(asset_path, "unrevisioned asset path")
+        if normalized_asset not in normalized_current:
+            unrevisioned.add(normalized_asset)
 
     rows = connection.execute(
         """
@@ -1835,14 +1853,19 @@ def invalidate_memory_revisions(
     checked = tuple(sorted(expected_by_record))
     stale_ids: list[str] = []
     reasons: dict[str, dict[str, Any]] = {}
+    unverifiable: dict[str, tuple[str, ...]] = {}
     with connection:
         for record_id, expected_revisions in expected_by_record.items():
             missing: list[str] = []
             mismatched: list[dict[str, str]] = []
+            undecided: list[str] = []
             for asset_path, expected_revision in expected_revisions:
                 current_revision = normalized_current.get(asset_path)
                 if current_revision is None:
-                    missing.append(asset_path)
+                    if asset_path in unrevisioned:
+                        undecided.append(asset_path)
+                    else:
+                        missing.append(asset_path)
                 elif current_revision != expected_revision:
                     mismatched.append(
                         {
@@ -1851,9 +1874,13 @@ def invalidate_memory_revisions(
                             "currentRevision": current_revision,
                         }
                     )
+            if undecided:
+                unverifiable[record_id] = tuple(undecided)
             if not missing and not mismatched:
                 continue
-            detail = {"missingAssetPaths": missing, "mismatchedRevisions": mismatched}
+            detail: dict[str, Any] = {"missingAssetPaths": missing, "mismatchedRevisions": mismatched}
+            if undecided:
+                detail["unverifiableAssetPaths"] = undecided
             _transition_status(
                 connection,
                 record_id=record_id,
@@ -1863,4 +1890,4 @@ def invalidate_memory_revisions(
             )
             stale_ids.append(record_id)
             reasons[record_id] = detail
-    return RevisionInvalidationResult(checked, tuple(sorted(stale_ids)), reasons)
+    return RevisionInvalidationResult(checked, tuple(sorted(stale_ids)), reasons, unverifiable)

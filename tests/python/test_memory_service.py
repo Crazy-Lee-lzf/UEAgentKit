@@ -74,6 +74,7 @@ class ProjectMemoryServiceTests(unittest.TestCase):
         project_key: str = PROJECT,
         revision: str = "sha256:a",
         include_code_profile: bool = False,
+        unrevisioned_assets: tuple[str, ...] = (),
     ) -> None:
         with open_database(self.index_path) as connection:
             set_metadata(connection, "project_key", project_key)
@@ -133,6 +134,37 @@ class ProjectMemoryServiceTests(unittest.TestCase):
                         "canonical/hero.json",
                         "canonical/hero.json",
                         "2026-07-29T00:00:00.000Z",
+                    ),
+                )
+            for unrevisioned_path in unrevisioned_assets:
+                asset_name = unrevisioned_path.rsplit(".", 1)[-1]
+                package_name = unrevisioned_path.rsplit(".", 1)[0]
+                connection.execute(
+                    """
+                    INSERT INTO assets(
+                        asset_path,
+                        asset_name,
+                        package_name,
+                        revision_value,
+                        schema_version,
+                        exporter_version,
+                        profile,
+                        canonical_sha256,
+                        canonical_relpath,
+                        indexed_at_utc
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        unrevisioned_path,
+                        asset_name,
+                        package_name,
+                        "",
+                        "1.1",
+                        "0.9.0",
+                        "asset-index",
+                        "canonical-reg",
+                        "canonical/registry.json",
+                        "2026-11-21T00:00:00.000Z",
                     ),
                 )
             connection.commit()
@@ -246,6 +278,40 @@ class ProjectMemoryServiceTests(unittest.TestCase):
         self.assertEqual(matching.invalidation.checked_record_ids, (record.record_id,))
         self.assertEqual(matching.invalidation.stale_record_ids, ())
         self.assertEqual(self.service.get_record(record.record_id).status, MemoryStatus.VALID)
+
+    def test_validate_against_index_keeps_registry_only_records_valid_as_unverifiable(self) -> None:
+        # DEF-13 second half: -RegistryOnly catalogue rows sit in assets with an
+        # empty revision_value. validate_against_index must report them as
+        # unverifiable rather than marking records referencing them stale as missing.
+        registry_only_asset = "/Game/Config/DT_Weapons.DT_Weapons"
+        missing_asset = "/Game/Config/DT_Deleted.DT_Deleted"
+        dt_record = self.service.add_record(
+            self.draft(
+                subject_key="asset:dt-weapons",
+                source_kind=MemorySourceKind.TOOL_OBSERVED,
+                revision_set=(MemoryRevision(registry_only_asset, "sha256:dt1"),),
+            )
+        )
+        missing_record = self.service.add_record(
+            self.draft(
+                subject_key="asset:dt-deleted",
+                source_kind=MemorySourceKind.TOOL_OBSERVED,
+                revision_set=(MemoryRevision(missing_asset, "sha256:gone"),),
+            )
+        )
+        self.write_index(revision="sha256:a", unrevisioned_assets=(registry_only_asset,))
+
+        result = self.service.validate_against_index(self.index_path)
+
+        self.assertEqual(result.indexed_asset_count, 1)
+        self.assertEqual(result.unrevisioned_asset_count, 1)
+        self.assertEqual(result.invalidation.stale_record_ids, (missing_record.record_id,))
+        self.assertEqual(
+            result.invalidation.unverifiable,
+            {dt_record.record_id: (registry_only_asset,)},
+        )
+        self.assertEqual(self.service.get_record(dt_record.record_id).status, MemoryStatus.VALID)
+        self.assertEqual(self.service.get_record(missing_record.record_id).status, MemoryStatus.STALE)
 
     def test_validate_against_index_rejects_other_project(self) -> None:
         self.write_index(project_key=OTHER_PROJECT)
