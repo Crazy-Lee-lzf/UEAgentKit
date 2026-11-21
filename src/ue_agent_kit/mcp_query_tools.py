@@ -133,6 +133,25 @@ def _overlay_only_response(
         payload["degradedReason"] = degraded_reason
     return payload
 
+
+def _attach_memory_hints(
+    response: Any,
+    memory_service: Any,
+    paths: tuple[str, ...] | list[str],
+) -> Any:
+    if memory_service is None or not isinstance(response, dict):
+        return response
+    if response.get("ok") is False:
+        return response
+    try:
+        hints = memory_service.get_hints_for_paths(paths, max_hints=3)
+        if hints:
+            response = dict(response)
+            response["memoryHints"] = hints
+    except Exception:
+        pass
+    return response
+
 from .agent_api import IndexQueryService  # noqa: E402
 from .agent_workflow import PatchWorkflowService, WorkflowError  # noqa: E402
 from .impact_analysis import (  # noqa: E402
@@ -252,8 +271,12 @@ def register_query_tools(
                             ),
                             read_only=True,
                         )
-                    return _overlay_only_response(
-                        asset_path, record, include_canonical=True, state=overlay_state
+                    return _attach_memory_hints(
+                        _overlay_only_response(
+                            asset_path, record, include_canonical=True, state=overlay_state
+                        ),
+                        memory_service,
+                        (asset_path,),
                     )
                 requested = trimmed
                 include_canonical = True
@@ -275,16 +298,20 @@ def register_query_tools(
             if record is not None:
                 # A proven live record can still answer when the index is absent,
                 # but the response says so instead of pretending they agree.
-                return _overlay_only_response(
-                    asset_path,
-                    record,
-                    include_canonical=True,
-                    state=overlay_state,
-                    degraded_reason=f"index-unavailable: {type(exc).__name__}",
+                return _attach_memory_hints(
+                    _overlay_only_response(
+                        asset_path,
+                        record,
+                        include_canonical=True,
+                        state=overlay_state,
+                        degraded_reason=f"index-unavailable: {type(exc).__name__}",
+                    ),
+                    memory_service,
+                    (asset_path,),
                 )
             return error_response("ue_get_asset", exc, read_only=True)
         if record is None:
-            return response
+            return _attach_memory_hints(response, memory_service, (asset_path,))
         merged = dict(response) if isinstance(response, dict) else {"result": response}
         metadata = _overlay_metadata(record, overlay_state)
         if wants_overlay and include_canonical and not overlay_state["overlayStale"]:
@@ -294,7 +321,7 @@ def register_query_tools(
         merged["source"] = "index+overlay"
         merged["indexFresh"] = False
         merged["overlay"] = metadata
-        return merged
+        return _attach_memory_hints(merged, memory_service, (asset_path,))
 
     @server.tool(annotations=read_annotations)
     def ue_get_subprocess_ledger() -> dict[str, Any]:

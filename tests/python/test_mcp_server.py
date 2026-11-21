@@ -409,6 +409,24 @@ class FakeLiveEditorService:
             "dirtyPackageCount": 1,
         }
 
+    def call_method(self, method_name: str, params: dict[str, object] | None = None):
+        if not self.available:
+            raise LiveEditorError("live-editor-unavailable", "The fixed Editor is offline.")
+        normalized_params = params or {}
+        self.calls.append((method_name, normalized_params))
+        if method_name == "editor.getBlueprintGraphContext":
+            return {
+                "schemaVersion": "ueak.graphlayoutcontext/1.0",
+                "available": True,
+                "readOnly": True,
+                "assetPath": normalized_params.get("assetPath", ""),
+                "graphGuid": "11111111-1111-1111-1111-111111111111",
+                "graphName": "EventGraph",
+                "nodeCount": 1,
+                "nodes": [{"nodeGuid": "22222222-2222-2222-2222-222222222222"}],
+            }
+        raise KeyError(f"Unsupported FakeLiveEditorService method: {method_name}")
+
     def call_tool(self, tool_name: str, params: dict[str, object] | None = None):
         if not self.available:
             raise LiveEditorError("live-editor-unavailable", "The fixed Editor is offline.")
@@ -1636,6 +1654,125 @@ class McpServerTests(unittest.TestCase):
                     project_key="OtherProject",
                 ),
             )
+
+    @unittest.skipUnless(MCP_AVAILABLE, "optional mcp dependency is not installed")
+    def test_passive_memory_hints_piggyback_on_high_frequency_mcp_tools(self) -> None:
+        memory_path = self.temp_root / "memory" / "piggyback-memory.sqlite3"
+        memory_service = ProjectMemoryService(
+            database_path=memory_path,
+            project_key="测试项目",
+        )
+        live_service = FakeLiveEditorService()
+        server = create_mcp_server(
+            self.database_path,
+            memory_service=memory_service,
+            live_editor_service=live_service,
+        )
+
+        # 1. Zero hits -> memoryHints key is completely omitted (0 token noise).
+        _, get_miss = asyncio.run(
+            server.call_tool("ue_get_asset", {"asset_path": ASSET_A})
+        )
+        self.assertTrue(get_miss["ok"])
+        self.assertNotIn("memoryHints", get_miss)
+
+        _, inspect_miss = asyncio.run(
+            server.call_tool("ue_inspect_asset_live", {"asset_path": ASSET_A})
+        )
+        self.assertTrue(inspect_miss["ok"])
+        self.assertNotIn("memoryHints", inspect_miss)
+
+        _, graph_miss = asyncio.run(
+            server.call_tool("ue_get_blueprint_graph_context", {"asset_path": ASSET_A})
+        )
+        self.assertTrue(graph_miss["available"])
+        self.assertNotIn("memoryHints", graph_miss)
+
+        _, compile_miss = asyncio.run(
+            server.call_tool("ue_get_compile_errors", {"asset_path": ASSET_A})
+        )
+        self.assertTrue(compile_miss["ok"])
+        self.assertNotIn("memoryHints", compile_miss)
+
+        # 2. Add valid projectRule and knownIssue on ASSET_A, plus an ephemeral runtimeEvidence.
+        _, rule_res = asyncio.run(
+            server.call_tool(
+                "ue_memory_write",
+                {
+                    "action": "add_rule",
+                    "subject_key": "hint:rule-a",
+                    "title": "BP_TestA Damage Rule",
+                    "body": "Always validate damage multipliers.",
+                    "scopes": [{"scopeType": "asset", "scopeKey": ASSET_A}],
+                },
+            )
+        )
+        rule_id = rule_res["record"]["recordId"]
+        _, issue_res = asyncio.run(
+            server.call_tool(
+                "ue_memory_write",
+                {
+                    "action": "record_finding",
+                    "record_type": "knownIssue",
+                    "subject_key": "hint:issue-a",
+                    "title": "BP_TestA Replicated Var Issue",
+                    "body": "Known replication timing issue.",
+                    "source_kind": "user-confirmed",
+                    "scopes": [{"scopeType": "asset", "scopeKey": ASSET_A}],
+                },
+            )
+        )
+        issue_id = issue_res["record"]["recordId"]
+        asyncio.run(
+            server.call_tool(
+                "ue_memory_write",
+                {
+                    "action": "record_finding",
+                    "record_type": "runtimeEvidence",
+                    "subject_key": "hint:runtime-a",
+                    "title": "Ephemeral Runtime Log",
+                    "body": "Must not appear in memoryHints.",
+                    "source_kind": "user-confirmed",
+                    "scopes": [{"scopeType": "asset", "scopeKey": ASSET_A}],
+                },
+            )
+        )
+
+        # 3. Verify ue_get_asset, ue_inspect_asset_live, ue_get_blueprint_graph_context, ue_get_compile_errors attach memoryHints.
+        for tool_name in (
+            "ue_get_asset",
+            "ue_inspect_asset_live",
+            "ue_get_blueprint_graph_context",
+            "ue_get_compile_errors",
+        ):
+            with self.subTest(tool=tool_name):
+                _, res = asyncio.run(
+                    server.call_tool(tool_name, {"asset_path": ASSET_A})
+                )
+                self.assertIn("memoryHints", res)
+                hints = res["memoryHints"]
+                self.assertLessEqual(len(hints), 3)
+                self.assertEqual([h["id"] for h in hints], [rule_id, issue_id])
+                for h in hints:
+                    self.assertEqual(set(h.keys()), {"id", "type", "title"})
+
+        # 4. Memory failure never breaks the host tool.
+        def _broken_hints(*args, **kwargs):
+            raise RuntimeError("Simulated Memory database failure")
+
+        memory_service.get_hints_for_paths = _broken_hints  # type: ignore[method-assign]
+        for tool_name in (
+            "ue_get_asset",
+            "ue_inspect_asset_live",
+            "ue_get_blueprint_graph_context",
+            "ue_get_compile_errors",
+        ):
+            with self.subTest(tool_resilience=tool_name):
+                _, res = asyncio.run(
+                    server.call_tool(tool_name, {"asset_path": ASSET_A})
+                )
+                self.assertNotIn("memoryHints", res)
+                self.assertNotEqual(res.get("ok"), False)
 
     @unittest.skipUnless(MCP_AVAILABLE, "optional mcp dependency is not installed")
     def test_fastmcp_progressive_memory_tools_manage_tree_work_and_evidence(self) -> None:

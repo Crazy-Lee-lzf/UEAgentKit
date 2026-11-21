@@ -814,6 +814,104 @@ class ProjectMemoryServiceTests(unittest.TestCase):
         self.assertEqual(second.similar_existing_records[0]["recordId"], first.record_id)
         self.assertIn("1500", second.length_warning)
 
+    def test_get_hints_for_paths_prioritizes_exact_scope_and_type_and_increments_hits(self) -> None:
+        target_asset = "/Game/Characters/Genmech/BP_Genmech.BP_Genmech"
+        parent_dir = "/Game/Characters/Genmech"
+
+        # Exact asset knownIssue vs exact asset projectRule vs parent dir projectRule vs exact projectFact
+        exact_fact = self.service.add_record(
+            self.draft(
+                record_type=MemoryRecordType.PROJECT_FACT,
+                subject_key="genmech:fact",
+                title="Genmech fact",
+                body="Genmech uses skeletal mesh.",
+                scopes=(MemoryScope(MemoryScopeType.ASSET, target_asset),),
+            )
+        )
+        exact_issue = self.service.add_record(
+            self.draft(
+                record_type=MemoryRecordType.KNOWN_ISSUE,
+                subject_key="genmech:issue",
+                title="Genmech known issue",
+                body="Genmech socket offset bug.",
+                scopes=(MemoryScope(MemoryScopeType.ASSET, target_asset),),
+            )
+        )
+        exact_rule = self.service.add_record(
+            self.draft(
+                record_type=MemoryRecordType.PROJECT_RULE,
+                subject_key="genmech:rule",
+                title="Genmech exact rule",
+                body="Genmech rule body.",
+                scopes=(MemoryScope(MemoryScopeType.ASSET, target_asset),),
+            )
+        )
+        parent_rule = self.service.add_record(
+            self.draft(
+                record_type=MemoryRecordType.PROJECT_RULE,
+                subject_key="genmech:parent-rule",
+                title="Genmech folder rule",
+                body="All Genmech assets follow folder convention.",
+                scopes=(MemoryScope(MemoryScopeType.ASSET, parent_dir),),
+            )
+        )
+        # Ephemeral runtimeEvidence and archived records must be excluded.
+        ephemeral = self.service.add_record(
+            self.draft(
+                record_type=MemoryRecordType.RUNTIME_EVIDENCE,
+                subject_key="genmech:runtime",
+                title="Ephemeral log",
+                body="Should not appear in hints.",
+                scopes=(MemoryScope(MemoryScopeType.ASSET, target_asset),),
+            )
+        )
+        archived_rule = self.service.add_record(
+            self.draft(
+                record_type=MemoryRecordType.PROJECT_RULE,
+                subject_key="genmech:archived-rule",
+                title="Archived rule",
+                body="Archived rule should not appear.",
+                scopes=(MemoryScope(MemoryScopeType.ASSET, target_asset),),
+            )
+        )
+        with open_project_memory_database(self.memory_path) as connection:
+            connection.execute(
+                "UPDATE memory_records SET archived_at_utc = '2026-11-21T00:00:00Z' WHERE record_id = ?",
+                (archived_rule.record_id,),
+            )
+            connection.commit()
+
+        hints = self.service.get_hints_for_paths((target_asset,), max_hints=3)
+        self.assertEqual(len(hints), 3)
+        for hint in hints:
+            self.assertEqual(set(hint.keys()), {"id", "type", "title"})
+        # Exact matches (rule > issue > fact) rank ahead of parent folder rule.
+        self.assertEqual(
+            [h["id"] for h in hints],
+            [exact_rule.record_id, exact_issue.record_id, exact_fact.record_id],
+        )
+        self.assertNotIn(ephemeral.record_id, [h["id"] for h in hints])
+        self.assertNotIn(archived_rule.record_id, [h["id"] for h in hints])
+
+        # Parent folder match works when querying another asset under the same folder.
+        sibling_hints = self.service.get_hints_for_paths(
+            ("/Game/Characters/Genmech/BP_Other.BP_Other",),
+            max_hints=3,
+        )
+        self.assertEqual([h["id"] for h in sibling_hints], [parent_rule.record_id])
+
+        # Unrelated path returns empty list.
+        self.assertEqual(
+            self.service.get_hints_for_paths(("/Game/UI/WBP_Main.WBP_Main",)),
+            [],
+        )
+
+        # Returned hint records had their hit_count incremented.
+        self.assertEqual(
+            self.service.get_record(exact_rule.record_id, record_hit=False).hit_count,
+            1,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

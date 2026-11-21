@@ -61,6 +61,7 @@ from .project_memory import (
     confirm_memory_record,
     create_memory_record,
     delete_memory_alias,
+    get_memory_hints_for_paths,
     get_memory_record,
     increment_memory_record_hits,
     invalidate_memory_revisions,
@@ -722,6 +723,20 @@ class ProjectMemoryService:
                 connection,
                 project_key=self.project_key,
                 text=text,
+            )
+
+    def get_hints_for_paths(
+        self,
+        paths: Sequence[str],
+        *,
+        max_hints: int = 3,
+    ) -> list[dict[str, str]]:
+        with open_project_memory_database(self.database_path) as connection:
+            return get_memory_hints_for_paths(
+                connection,
+                project_key=self.project_key,
+                paths=paths,
+                max_hints=max_hints,
             )
 
     def validate_against_index(self, index_database_path: Path) -> ProjectMemoryIndexValidation:

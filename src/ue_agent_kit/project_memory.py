@@ -2326,3 +2326,170 @@ def match_memory_aliases(
         if item.alias_lower and item.alias_lower in normalized_text:
             matched.append(item)
     return tuple(matched)
+
+
+_HINT_TYPE_PRIORITY: dict[str, int] = {
+    MemoryRecordType.PROJECT_RULE.value: 0,
+    MemoryRecordType.KNOWN_ISSUE.value: 1,
+    MemoryRecordType.DECISION_RECORD.value: 2,
+    MemoryRecordType.PROJECT_FACT.value: 3,
+}
+
+
+def get_memory_hints_for_paths(
+    connection: sqlite3.Connection,
+    *,
+    project_key: str,
+    paths: Sequence[str],
+    max_hints: int = 3,
+    record_hit: bool = True,
+) -> list[dict[str, str]]:
+    """Fast exact/parent-prefix scope lookup on active unarchived ``valid`` records.
+
+    Ordering priority:
+    1. Exact asset/file scope match over parent directory prefix match.
+    2. ``projectRule > knownIssue > decisionRecord > projectFact`` (excludes ``taskRecord`` and ``runtimeEvidence``).
+    3. ``updated_at_utc DESC, record_id ASC``.
+
+    Returns at most ``max_hints`` compact entries of shape ``{"id", "type", "title"}``.
+    """
+    normalized_project = _require_text(project_key, "project_key")
+    if isinstance(max_hints, bool) or not isinstance(max_hints, int) or max_hints < 1:
+        return []
+    if isinstance(paths, str):
+        raw_paths: Sequence[str] = (paths,)
+    elif isinstance(paths, Sequence):
+        raw_paths = paths
+    else:
+        return []
+
+    exact_keys: set[str] = set()
+    parent_keys: set[str] = set()
+    for raw in raw_paths:
+        if not isinstance(raw, str):
+            continue
+        cleaned = raw.strip()
+        if not cleaned:
+            continue
+        lowered = cleaned.casefold()
+        pkg = lowered.split(".", 1)[0].rstrip("/")
+        if not pkg:
+            continue
+        exact_keys.add(lowered)
+        exact_keys.add(pkg)
+        if pkg.startswith("/game/"):
+            parts = pkg.split("/")
+            # parts: ["", "game", "dir1", ..., "asset"] -> exclude bare "/game"
+            for depth in range(3, len(parts)):
+                parent_keys.add("/".join(parts[:depth]))
+        elif pkg.startswith("source/"):
+            parts = pkg.split("/")
+            for depth in range(2, len(parts)):
+                parent_keys.add("/".join(parts[:depth]))
+
+    if not exact_keys:
+        return []
+
+    rows = connection.execute(
+        """
+        SELECT
+            r.record_id,
+            r.record_type,
+            r.title,
+            r.updated_at_utc
+        FROM memory_records AS r
+        WHERE r.project_key = ?
+          AND r.status = 'valid'
+          AND COALESCE(r.archived_at_utc, '') = ''
+          AND r.record_type IN ('projectRule', 'knownIssue', 'decisionRecord', 'projectFact')
+        ORDER BY r.updated_at_utc DESC, r.record_id ASC
+        """,
+        (normalized_project,),
+    ).fetchall()
+    if not rows:
+        return []
+
+    candidate_ids = [str(row[0]) for row in rows]
+    placeholders = ",".join("?" for _ in candidate_ids)
+    scope_rows = connection.execute(
+        f"""
+        SELECT record_id, scope_type, scope_key
+        FROM memory_scopes
+        WHERE record_id IN ({placeholders})
+        """,
+        candidate_ids,
+    ).fetchall()
+    revision_rows = connection.execute(
+        f"""
+        SELECT record_id, asset_path
+        FROM memory_revisions
+        WHERE record_id IN ({placeholders})
+        """,
+        candidate_ids,
+    ).fetchall()
+
+    paths_by_record: dict[str, set[str]] = {}
+    for srow in scope_rows:
+        rid = str(srow[0])
+        stype = str(srow[1])
+        skey = str(srow[2]).strip().casefold()
+        if not skey:
+            continue
+        if stype in {"asset", "file"} or skey.startswith("/game/") or skey.startswith("source/"):
+            bucket = paths_by_record.setdefault(rid, set())
+            bucket.add(skey)
+            bucket.add(skey.split(".", 1)[0].rstrip("/"))
+    for rrow in revision_rows:
+        rid = str(rrow[0])
+        apath = str(rrow[1]).strip().casefold()
+        if not apath:
+            continue
+        bucket = paths_by_record.setdefault(rid, set())
+        bucket.add(apath)
+        bucket.add(apath.split(".", 1)[0].rstrip("/"))
+
+    # Order rows by updated_at_utc DESC, record_id ASC first so recency index is deterministic.
+    scored: list[tuple[tuple[int, int, int], dict[str, str]]] = []
+    for recency_index, row in enumerate(rows):
+        rid = str(row[0])
+        rtype = str(row[1])
+        title = str(row[2])
+        rec_paths = paths_by_record.get(rid)
+        if not rec_paths:
+            continue
+        if rec_paths & exact_keys:
+            match_tier = 2
+        elif rec_paths & parent_keys:
+            match_tier = 1
+        else:
+            continue
+        sort_key = (
+            -match_tier,
+            _HINT_TYPE_PRIORITY.get(rtype, 99),
+            recency_index,
+        )
+        scored.append(
+            (
+                sort_key,
+                {
+                    "id": rid,
+                    "type": rtype,
+                    "title": title,
+                },
+            )
+        )
+
+    if not scored:
+        return []
+    scored.sort(key=lambda item: item[0])
+    selected = [item[1] for item in scored[:max_hints]]
+    if record_hit and selected:
+        try:
+            increment_memory_record_hits(
+                connection,
+                [item["id"] for item in selected],
+                project_key=normalized_project,
+            )
+        except Exception:
+            pass
+    return selected

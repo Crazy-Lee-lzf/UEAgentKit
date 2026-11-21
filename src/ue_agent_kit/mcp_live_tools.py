@@ -23,6 +23,76 @@ _MAX_CONTEXT_OFFSET = 1000000
 _MAX_CONTEXT_LIMIT = 500
 
 
+def _attach_live_memory_hints(
+    response: Any,
+    memory_service: Any,
+    paths: tuple[str, ...] | list[str],
+) -> Any:
+    if memory_service is None or not isinstance(response, dict):
+        return response
+    if response.get("ok") is False:
+        return response
+    try:
+        hints = memory_service.get_hints_for_paths(paths, max_hints=3)
+        if hints:
+            response = dict(response)
+            response["memoryHints"] = hints
+    except Exception:
+        pass
+    return response
+
+
+def _extract_compile_error_paths(response: Any, requested_asset_path: str) -> list[str]:
+    if not isinstance(response, dict):
+        return []
+    inner = response.get("result") if isinstance(response.get("result"), dict) else response
+    if not isinstance(inner, dict):
+        return []
+    paths: list[str] = []
+    loaded_bps = inner.get("loadedBlueprints")
+    if isinstance(loaded_bps, list):
+        for item in loaded_bps:
+            if not isinstance(item, dict):
+                continue
+            status = str(item.get("status", "")).strip().casefold()
+            has_issue = (
+                status not in {"uptodate", "up_to_date", "up-to-date", "ok", "clean"}
+                or int(item.get("errorCount", 0) or 0) > 0
+                or int(item.get("warningCount", 0) or 0) > 0
+                or item.get("hasErrors") is True
+            )
+            if not has_issue:
+                continue
+            for key in ("assetPath", "blueprintPath", "objectPath", "packageName"):
+                val = item.get(key)
+                if isinstance(val, str) and val.startswith("/Game/") and val not in paths:
+                    paths.append(val)
+    diagnostics = inner.get("diagnostics") or inner.get("items")
+    if isinstance(diagnostics, list):
+        for diag in diagnostics:
+            if not isinstance(diag, dict):
+                continue
+            for key in ("assetPath", "blueprintPath", "objectPath"):
+                val = diag.get(key)
+                if isinstance(val, str) and val.startswith("/Game/") and val not in paths:
+                    paths.append(val)
+            msg = diag.get("message")
+            if isinstance(msg, str) and "/Game/" in msg:
+                for match in re.findall(r"/Game/[A-Za-z0-9_./]+", msg):
+                    cleaned = match.rstrip(".")
+                    if cleaned not in paths:
+                        paths.append(cleaned)
+    diag_count = int(inner.get("diagnosticCount", 0) or 0) + int(inner.get("matchedDiagnosticCount", 0) or 0)
+    if (
+        isinstance(requested_asset_path, str)
+        and requested_asset_path.startswith("/Game/")
+        and (diag_count > 0 or bool(paths))
+        and requested_asset_path not in paths
+    ):
+        paths.insert(0, requested_asset_path)
+    return paths
+
+
 def register_live_read_tools(
     *,
     server: Any,
@@ -33,6 +103,7 @@ def register_live_read_tools(
     tool_annotations_type: Any,
     error_response: Any,
     pure_live: bool = False,
+    memory_service: Any = None,
 ) -> None:
     @server.tool(annotations=read_annotations)
     def ue_editor_status() -> dict[str, Any]:
@@ -314,7 +385,7 @@ def register_live_read_tools(
     ) -> dict[str, Any]:
         """Return captured compiler-related warnings/errors plus current loaded Blueprint compile status."""
         try:
-            return live_editor_service.call_tool(
+            response = live_editor_service.call_tool(
                 "ue_get_compile_errors",
                 {
                     "assetPath": asset_path,
@@ -323,6 +394,10 @@ def register_live_read_tools(
                     "limit": limit,
                 },
             )
+            error_paths = _extract_compile_error_paths(response, asset_path)
+            if error_paths:
+                response = _attach_live_memory_hints(response, memory_service, error_paths)
+            return response
         except (LiveEditorError, FileNotFoundError, OSError, ValueError, RuntimeError) as exc:
             return error_response("ue_get_compile_errors", exc, read_only=True)
 
@@ -330,10 +405,11 @@ def register_live_read_tools(
     def ue_inspect_asset_live(asset_path: str) -> dict[str, Any]:
         """Inspect one exact /Game asset in Asset Registry and current Editor memory without loading or modifying it."""
         try:
-            return live_editor_service.call_tool(
+            response = live_editor_service.call_tool(
                 "ue_inspect_asset_live",
                 {"assetPath": asset_path},
             )
+            return _attach_live_memory_hints(response, memory_service, (asset_path,))
         except (LiveEditorError, FileNotFoundError, OSError, ValueError, RuntimeError) as exc:
             return error_response("ue_inspect_asset_live", exc, read_only=True)
 
@@ -518,7 +594,7 @@ def register_live_read_tools(
             payload["writeAuthorized"] = False
             payload["editorVerified"] = False
             payload["contextOnly"] = True
-            return payload
+            return _attach_live_memory_hints(payload, memory_service, (asset_path,))
         except (LiveEditorError, FileNotFoundError, OSError, ValueError, RuntimeError) as exc:
             response = error_response("ue_get_blueprint_graph_context", exc, read_only=True)
             response["writeAuthorized"] = False

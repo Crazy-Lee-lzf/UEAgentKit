@@ -2089,6 +2089,7 @@ def create_mcp_server(
             read_annotations=read_annotations,
             tool_annotations_type=ToolAnnotations,
             error_response=_error_response,
+            memory_service=memory_service,
         )
         # Phase A read surface: one thin wrapper over native.invoke +
         # graph.nodeRegistry.catalog.  Registered whenever a live Editor is
