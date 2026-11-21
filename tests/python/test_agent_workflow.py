@@ -1542,7 +1542,8 @@ class AgentWorkflowTests(unittest.TestCase):
         self.assertEqual(saved_change_set["status"], "saved")
         self.assertTrue(saved_change_set["operations"][0]["receipt"].startswith("apply_"))
         self.assertEqual(applied["afterRevision"], AFTER_REVISION)
-        self.assertEqual(applied["nextActions"][0]["tool"], "ue_verify_asset")
+        self.assertEqual(applied["nextActions"][0]["tool"], "ue_patch")
+        self.assertEqual(applied["nextActions"][0]["arguments"]["action"], "verify")
         self.assertEqual(applied["indexFreshness"]["state"], "stale")
         lifecycle = self.service.status()["indexLifecycle"]
         self.assertTrue(lifecycle["sessionStale"])
@@ -2967,7 +2968,8 @@ class AgentWorkflowTests(unittest.TestCase):
             f"LIVE APPLY {plan['planId']}",
             change_set_id=change_set_id,
         )
-        self.assertEqual(applied["nextActions"][0]["tool"], "ue_save_authorized_asset")
+        self.assertEqual(applied["nextActions"][0]["tool"], "ue_blueprint_edit")
+        self.assertEqual(applied["nextActions"][0]["arguments"]["action"], "save")
         self.assertEqual(applied["nextActions"][0]["arguments"]["verification_mode"], "checkpoint")
         preview = service.save_authorized_asset(ASSET_PATH, change_set_id=change_set_id)
         saved = service.save_authorized_asset(

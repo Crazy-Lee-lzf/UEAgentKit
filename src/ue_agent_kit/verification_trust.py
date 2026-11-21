@@ -341,7 +341,11 @@ def _build_assertions(
                 if real_operations else "The expected no-op performed no write, so persistence is not applicable."
             ),
             next_action=(
-                _next_action("ue_verify_asset", {}, "Complete independent persisted verification, then retry.")
+                _next_action(
+                    "ue_patch",
+                    {"action": "verify"},
+                    "Complete independent persisted verification, then retry.",
+                )
                 if real_operations else {}
             ),
         ))

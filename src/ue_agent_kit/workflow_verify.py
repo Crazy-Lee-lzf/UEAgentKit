@@ -424,7 +424,7 @@ class WorkflowVerifyMixin:
                 "saved": False,
                 "verified": False,
                 "commitToolsEnabled": self.config.commit_enabled,
-                "nextStep": f"To save exactly this checkpoint, call ue_save_authorized_asset with mode=Commit, verification_mode=checkpoint, confirmation 'SAVE {receipt}', and the same change_set_id.",
+                "nextStep": f'To save exactly this checkpoint, call ue_blueprint_edit(action="save") with mode=Commit, verification_mode=checkpoint, confirmation \'SAVE {receipt}\', and the same change_set_id.',
             }
 
         if not self.config.commit_enabled:
@@ -602,7 +602,7 @@ class WorkflowVerifyMixin:
             "changeSetUpdated": change_set_updated,
             "bridge": _safe_report(bridge_result, configured_paths=self.configured_paths),
             "indexFreshness": freshness_after,
-            "nextStep": "Call ue_verify_live_write_checkpoint with this checkpointId to perform exactly one independent export and verify all effective operations.",
+            "nextStep": 'Call ue_live_write(action="verify_checkpoint") with this checkpointId to perform exactly one independent export and verify all effective operations.',
             "nextActions": [
                 {
                     "tool": "ue_live_write",
@@ -866,7 +866,7 @@ class WorkflowVerifyMixin:
                     "saved": False,
                     "commitToolsEnabled": self.config.commit_enabled,
                     "nextStep": (
-                        f"To save exactly this asset, call ue_save_authorized_asset with mode=Commit, "
+                        f'To save exactly this asset, call ue_blueprint_edit(action="save") with mode=Commit, '
                         f"verification_mode={verification_mode}, and confirmation 'SAVE {receipt}'."
                     ),
                 }

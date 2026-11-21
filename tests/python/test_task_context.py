@@ -497,7 +497,11 @@ class TaskContextTests(unittest.TestCase):
         kinds = [risk["kind"] for risk in context["risks"]]
         self.assertNotIn("change-set-not-found", kinds)
         expansion_tools = [item["tool"] for item in context["nextExpansions"]]
-        self.assertIn("ue_get_change_set", expansion_tools)
+        self.assertIn("ue_change_set", expansion_tools)
+        change_set_expansion = next(
+            item for item in context["nextExpansions"] if item["tool"] == "ue_change_set"
+        )
+        self.assertEqual(change_set_expansion["arguments"]["action"], "get")
         self.assertIn("ue_analyze_semantic_diff", expansion_tools)
         self.assertIn("ue_build_verification_plan", expansion_tools)
         self.assertIn("ue_evaluate_trust_verdict", expansion_tools)

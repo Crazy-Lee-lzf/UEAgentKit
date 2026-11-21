@@ -785,8 +785,8 @@ class BoundedBatchService:
             "savePerformed": False,
             "nextActions": [
                 {
-                    "tool": "ue_get_change_set",
-                    "arguments": {"change_set_id": exec_payload["changeSetId"]},
+                    "tool": "ue_change_set",
+                    "arguments": {"action": "get", "change_set_id": exec_payload["changeSetId"]},
                     "reason": "Confirm all successful operations are bound to the exact Change Set.",
                 }
             ],
@@ -1011,5 +1011,5 @@ class BoundedBatchService:
             "bounds": payload["bounds"],
             "commitAllowedByPolicy": payload["commitAllowedByPolicy"],
             "confirmationRequired": payload["confirmationRequired"],
-            "nextStep": "Call ue_apply_live_write_batch after W4-2 is available.",
+            "nextStep": 'Call ue_live_write(action="apply_batch") after W4-2 is available.',
         }

@@ -2237,7 +2237,7 @@ class McpServerTests(unittest.TestCase):
         self.assertTrue(memory_contract["workflowEvidenceHandoff"])
         self.assertEqual(
             memory_contract["workflowEvidenceSourceTools"],
-            ["ue_verify_asset", "ue_rollback_patch"],
+            ['ue_patch(action="verify")', 'ue_patch(action="rollback")'],
         )
         self.assertEqual(memory_contract["workflowEvidenceTargetTool"], "ue_memory_write")
         self.assertEqual(memory_contract["workflowEvidenceTargetAction"], "record_task")
@@ -2332,10 +2332,17 @@ class McpServerTests(unittest.TestCase):
         self.assertTrue(postprocess["requiresUserReview"])
         self.assertTrue(postprocess["requiresRetargetOutputIndexRefreshBeforeP2Plan"])
         self.assertFalse(postprocess["referenceAssetMutationImplemented"])
+        self.assertEqual(postprocess["indexRefreshTool"], "ue_animation_retarget")
+        self.assertEqual(postprocess["actions"]["refreshIndex"], "refresh_postprocess_index")
         change_sets = capabilities["liveEditor"]["liveWriteChangeSets"]
         self.assertTrue(change_sets["available"])
-        self.assertEqual(change_sets["createTool"], "ue_create_change_set")
-        self.assertEqual(change_sets["getTool"], "ue_get_change_set")
+        self.assertEqual(change_sets["createTool"], "ue_change_set")
+        self.assertEqual(change_sets["getTool"], "ue_change_set")
+        self.assertEqual(change_sets["actions"]["create"], "create")
+        self.assertEqual(change_sets["actions"]["get"], "get")
+        authorized_save = capabilities["liveEditor"]["authorizedSave"]
+        self.assertEqual(authorized_save["tool"], "ue_blueprint_edit")
+        self.assertEqual(authorized_save["action"], "save")
         trust_contract = capabilities["verificationTrust"]
         self.assertTrue(trust_contract["available"])
         self.assertTrue(trust_contract["workflowEvidenceAvailable"])
@@ -2497,6 +2504,8 @@ class McpServerTests(unittest.TestCase):
         self.assertIn("ue_asset_property", capabilities["highLevelChanges"]["tools"])
         self.assertNotIn("ue_set_datatable_cell", capabilities["highLevelChanges"]["tools"])
         self.assertTrue(capabilities["assetState"]["available"])
+        self.assertEqual(capabilities["assetState"]["tool"], "ue_patch")
+        self.assertEqual(capabilities["assetState"]["action"], "state")
         self.assertEqual(
             capabilities["assetState"]["sources"],
             ["editor-memory", "disk-package", "revision-export", "sqlite"],
@@ -2504,6 +2513,8 @@ class McpServerTests(unittest.TestCase):
         self.assertFalse(capabilities["assetState"]["memoryRevisionAvailable"])
         self.assertFalse(capabilities["assetState"]["memoryCleanIsRevisionProof"])
         self.assertTrue(capabilities["snapshotRefresh"]["available"])
+        self.assertEqual(capabilities["snapshotRefresh"]["tool"], "ue_patch")
+        self.assertEqual(capabilities["snapshotRefresh"]["action"], "refresh_index")
         self.assertEqual(capabilities["snapshotRefresh"]["modes"], ["Preview", "Apply"])
         self.assertTrue(capabilities["snapshotRefresh"]["pairedGeneration"])
         self.assertTrue(capabilities["snapshotRefresh"]["restartRequiredAfterApply"])
@@ -2736,7 +2747,7 @@ class McpServerTests(unittest.TestCase):
             change_sets["bindableTools"],
             [
                 "ue_asset_property",
-                "ue_save_authorized_asset",
+                "ue_blueprint_edit",
                 "ue_live_write",
             ],
         )
@@ -2906,6 +2917,38 @@ class McpServerTests(unittest.TestCase):
         self.assertIn("-Database", config["args"])
         self.assertNotIn("-ProjectPath", config["args"])
         self.assertNotIn("-Policy", config["args"])
+
+    @unittest.skipUnless(MCP_AVAILABLE, "optional mcp dependency is not installed")
+    def test_capabilities_and_instructions_never_advertise_replaced_tool_names(self) -> None:
+        from ue_agent_kit.tool_registry import CONSOLIDATED_REPLACED_TOOLS
+
+        replaced = sorted({name for names in CONSOLIDATED_REPLACED_TOOLS.values() for name in names})
+        memory_service = ProjectMemoryService(
+            database_path=self.temp_root / "memory-invariant.sqlite3",
+            project_key="测试项目",
+        )
+        server = create_mcp_server(
+            self.database_path,
+            workflow_service=FakeWorkflowService(),
+            live_editor_service=FakeLiveEditorService(),
+            memory_service=memory_service,
+            tool_profile="full",
+        )
+        _, capabilities = asyncio.run(server.call_tool("ue_get_capabilities", {}))
+        capabilities_blob = json.dumps(capabilities, ensure_ascii=False)
+        instructions_blob = str(getattr(server, "instructions", "") or "")
+        import re
+
+        for old_name in replaced:
+            pattern = re.compile(rf"\b{re.escape(old_name)}\b")
+            self.assertIsNone(
+                pattern.search(capabilities_blob),
+                f"replaced tool {old_name} leaked into ue_get_capabilities",
+            )
+            self.assertIsNone(
+                pattern.search(instructions_blob),
+                f"replaced tool {old_name} leaked into server instructions",
+            )
 
 
 if __name__ == "__main__":

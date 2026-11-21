@@ -686,7 +686,7 @@ class WorkflowBatchMixin:
                                 "applyReceiptCount": len(self._applies),
                                 "rollbackReceiptCount": len(self._rollback_dry_runs),
                             },
-                            "nextStep": "Review the target Revision, then call ue_refresh_asset_index with mode=Apply. No active snapshot changed.",
+                            "nextStep": 'Review the target Revision, then call ue_patch(action="refresh_index") with mode=Apply. No active snapshot changed.',
                         }
                     )
                     return base

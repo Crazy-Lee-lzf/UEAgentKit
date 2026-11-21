@@ -1609,9 +1609,12 @@ class TaskContextService:
         if change_set_section.get("requested") and change_set_section.get("found"):
             expansions.append(
                 {
-                    "tool": "ue_get_change_set",
+                    "tool": "ue_change_set",
                     "reason": "change-set-detail",
-                    "arguments": {"change_set_id": change_set_section.get("changeSetId", "")},
+                    "arguments": {
+                        "action": "get",
+                        "change_set_id": change_set_section.get("changeSetId", ""),
+                    },
                 }
             )
             expansions.append(
@@ -1693,9 +1696,12 @@ class TaskContextService:
             self._add_expansion(
                 response,
                 {
-                    "tool": "ue_get_change_set",
+                    "tool": "ue_change_set",
                     "reason": "change-set-operations-omitted-by-budget",
-                    "arguments": {"change_set_id": change_set.get("changeSetId", "")},
+                    "arguments": {
+                        "action": "get",
+                        "change_set_id": change_set.get("changeSetId", ""),
+                    },
                 },
             )
             return self._record_reason(reasons, "change-set-operations")

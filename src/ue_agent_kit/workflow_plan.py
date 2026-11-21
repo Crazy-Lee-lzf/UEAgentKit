@@ -201,7 +201,7 @@ class WorkflowPlanMixin:
                 "risk": OPERATION_REGISTRY[operation].risk,
                 "commitAllowedByPolicy": bool(validation.get("commitAllowedByPolicy")),
                 "commitToolsEnabled": self.config.commit_enabled,
-                "nextStep": "Call ue_dry_run_patch with this planId.",
+                "nextStep": 'Call ue_patch(action="dry_run") with this planId.',
             }
             if reference_impact is not None:
                 response["referenceImpact"] = reference_impact
@@ -334,7 +334,7 @@ class WorkflowPlanMixin:
                 "gates": gates,
                 "report": _safe_report(report, configured_paths=self.configured_paths),
                 "validationSummary": validation.get("summary", {}),
-                "nextStep": f"To commit, call ue_apply_patch with confirmation 'COMMIT {plan_id}'.",
+                "nextStep": f'To commit, call ue_patch(action="apply") with confirmation \'COMMIT {plan_id}\'.',
             }
 
 
@@ -447,11 +447,12 @@ class WorkflowPlanMixin:
                 "reportId": _report_id("patch-commit", report_path),
                 "indexFreshness": freshness,
                 "report": _safe_report(report, configured_paths=self.configured_paths),
-                "nextStep": "Call ue_verify_asset with this applyReceipt. The fixed index remains stale until refreshed or rolled back.",
+                "nextStep": 'Call ue_patch(action="verify") with this applyReceipt. The fixed index remains stale until refreshed or rolled back.',
                 "nextActions": [
                     {
-                        "tool": "ue_verify_asset",
+                        "tool": "ue_patch",
                         "arguments": {
+                            "action": "verify",
                             "apply_receipt": receipt,
                             **({"change_set_id": change_set_id} if change_set_id else {}),
                         },
@@ -642,7 +643,7 @@ class WorkflowPlanMixin:
                     "rollbackDryRunReceipt": receipt,
                     "reportId": _report_id("rollback-dry-run", report_path),
                     "report": _safe_report(report, configured_paths=self.configured_paths),
-                    "nextStep": f"To restore, call ue_rollback_patch with mode Commit and confirmation 'ROLLBACK {apply_receipt}'.",
+                    "nextStep": f'To restore, call ue_patch(action="rollback") with mode Commit and confirmation \'ROLLBACK {apply_receipt}\'.',
                 }
 
             if not self.config.commit_enabled:
@@ -954,11 +955,11 @@ class WorkflowPlanMixin:
                     "changeSetIdArgument": "change_set_id",
                     "sameIdRequired": True,
                     "passToApplicableTools": [
-                        "ue_asset_property(action=\"apply\")",
-                        "ue_apply_patch",
-                        "ue_save_authorized_asset",
-                        "ue_live_write(action=\"verify\")",
-                        "ue_verify_asset",
+                        'ue_asset_property(action="apply")',
+                        'ue_patch(action="apply")',
+                        'ue_blueprint_edit(action="save")',
+                        'ue_live_write(action="verify")',
+                        'ue_patch(action="verify")',
                         "ue_analyze_semantic_diff",
                         "ue_build_verification_plan",
                         "ue_evaluate_trust_verdict",
@@ -1068,11 +1069,11 @@ class WorkflowPlanMixin:
             return "This Change Set is terminal; create a new Change Set for further writes."
         status = derive_change_set_status(record.operations)
         if status == "planned":
-            return "Bind a confirmed live write with ue_apply_asset_property_live."
+            return 'Bind a confirmed live write with ue_asset_property(action="apply").'
         if status in {"applied", "partially_applied"}:
             return "Save and verify the remaining applied operations, or undo/discard them."
         if status == "saved":
-            return "Run ue_verify_live_write for each saved operation that is not yet verified."
+            return 'Run ue_live_write(action="verify") for each saved operation that is not yet verified.'
         if status == "unknown":
             return "Inspect the Editor session and affected assets; do not assume the missing in-memory state is still valid."
         return "Review the remaining non-terminal operations before continuing."

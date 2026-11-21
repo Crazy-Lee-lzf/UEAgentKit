@@ -321,7 +321,7 @@ class BoundedBatchTests(unittest.TestCase):
         self.assertTrue(result["batchPlanDigest"].startswith("sha256:"))
         self.assertTrue(result["requestDigest"].startswith("sha256:"))
         self.assertEqual(result["confirmationRequired"], f"APPLY LIVE WRITE BATCH {result['batchPlanId']}")
-        self.assertEqual(result["nextStep"], "Call ue_apply_live_write_batch after W4-2 is available.")
+        self.assertEqual(result["nextStep"], 'Call ue_live_write(action="apply_batch") after W4-2 is available.')
         self.assertEqual(result["bounds"]["hard"]["maxAssets"], 4)
         self.assertEqual(result["bounds"]["effective"]["maxAssets"], 4)
         ops = [

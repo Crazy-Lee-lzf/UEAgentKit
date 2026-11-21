@@ -269,14 +269,14 @@ def _server_instructions(
         else "Live Editor access is not configured. "
     )
     memory_text = (
-        "The ue_memory_* tools use one persistent database and Project Key fixed at server startup; "
+        "The ue_memory / ue_memory_write tools use one persistent database and Project Key fixed at server startup; "
         "Tool arguments cannot select another database or project. Query valid Project Memory before "
         "planning related work and never treat stale or superseded records as current facts. "
         if memory_enabled
         else "Persistent Project Memory is not configured. "
     )
     memory_workflow_text = (
-        "After ue_verify_asset succeeds or ue_rollback_patch completes a verified Commit, call "
+        'After ue_patch(action="verify") succeeds or ue_patch(action="rollback") completes a verified Commit, call '
         "ue_memory_write with memoryTaskEvidence.arguments unchanged; never invent or edit "
         "its Patch, Backup Manifest, Validation Evidence, or Revision references. "
         if memory_enabled and write_tools_enabled
@@ -301,11 +301,11 @@ def _server_instructions(
         + base
         + live_text
         + memory_text
-        + "Prefer the ue_set_* tools for common Blueprint, asset, Material Instance, and DataTable changes. "
-        "They create a strict Plan by default and may run Plan plus Dry Run, but never Commit. Use ue_apply_patch only "
+        + "Prefer ue_set_property, ue_asset_property, and ue_datatable for common Blueprint, asset, Material Instance, and DataTable changes. "
+        "They create a strict Plan by default and may run Plan plus Dry Run, but never Commit. Use ue_patch(action=\"apply\") only "
         "with the returned planId and one-time Dry Run receipt. When a request contains multiple W4 operations "
         "(setAssetProperty, setVariableDefault, setComponentProperty, setPinDefault), prefer the read-only "
-        "ue_live_write(action=\"plan_batch\") planner. The low-level ue_plan_patch remains available for "
+        "ue_live_write(action=\"plan_batch\") planner. The low-level ue_patch(action=\"plan\") remains available for "
         "registered Operations not covered by a high-level Tool. Tool arguments cannot choose filesystem paths, policies, projects, "
         "engines, databases, Editor Bridge endpoints, or arbitrary Unreal commands. "
         + memory_workflow_text
@@ -384,8 +384,7 @@ def _capabilities_response(
         memory_enabled
         and write_tools_enabled
         and tool_group_is_allowed(tool_selection, "ue_memory_write")
-        and tool_group_is_allowed(tool_selection, "ue_verify_asset")
-        and tool_group_is_allowed(tool_selection, "ue_rollback_patch")
+        and tool_group_is_allowed(tool_selection, "ue_patch")
     )
     experimental_registered = bool(live_editor_enabled and experimental_graph_layout_apply)
     observed_capabilities = (
@@ -682,7 +681,8 @@ def _capabilities_response(
             },
             "authorizedSave": {
                 "available": bool(live_editor_enabled and write_tools_enabled),
-                "tool": "ue_save_authorized_asset" if write_tools_enabled else "",
+                "tool": "ue_blueprint_edit" if write_tools_enabled else "",
+                "action": "save" if write_tools_enabled else "",
                 "commitEnabled": bool(live_editor_enabled and commit_enabled),
                 "modes": ["Preview", "Commit"],
                 "singleExactLoadedAssetOnly": True,
@@ -964,6 +964,7 @@ def _capabilities_response(
                     "status": "get_postprocess",
                     "plan": "plan_postprocess",
                     "reopen": "reopen_postprocess",
+                    "refreshIndex": "refresh_postprocess_index",
                 }
                 if live_editor_enabled and write_tools_enabled
                 else {},
@@ -978,7 +979,7 @@ def _capabilities_response(
                 "referenceOutputTypes": ["BlendSpace", "AimOffset", "AnimMontage"],
                 "referenceAssetMutationImplemented": False,
                 "requiresRetargetOutputIndexRefreshBeforeP2Plan": True,
-                "indexRefreshTool": "ue_refresh_animation_retarget_postprocess_index"
+                "indexRefreshTool": "ue_animation_retarget"
                 if live_editor_enabled and write_tools_enabled
                 else "",
                 "indexRefreshModes": ["Preview", "Apply"],
@@ -1010,15 +1011,23 @@ def _capabilities_response(
             },
             "liveWriteChangeSets": {
                 "available": bool(live_editor_enabled and write_tools_enabled),
-                "createTool": "ue_create_change_set" if live_editor_enabled and write_tools_enabled else "",
-                "getTool": "ue_get_change_set" if live_editor_enabled and write_tools_enabled else "",
+                "createTool": "ue_change_set" if live_editor_enabled and write_tools_enabled else "",
+                "getTool": "ue_change_set" if live_editor_enabled and write_tools_enabled else "",
+                "actions": {
+                    "create": "create",
+                    "get": "get",
+                    "saveCheckpoint": "save_checkpoint",
+                    "verifyCheckpoint": "verify_checkpoint",
+                }
+                if live_editor_enabled and write_tools_enabled
+                else {},
                 "maxChangeSets": 50,
                 "maxReceiptsPerChangeSet": 100,
                 "journaled": True,
                 "workRootBound": True,
                 "bindableTools": [
                     "ue_asset_property",
-                    "ue_save_authorized_asset",
+                    "ue_blueprint_edit",
                     "ue_live_write",
                 ],
             },
@@ -1061,7 +1070,9 @@ def _capabilities_response(
             "revisionAware": True,
             "workflowEvidenceHandoff": memory_handoff,
             "workflowEvidenceSourceTools": (
-                ["ue_verify_asset", "ue_rollback_patch"] if memory_handoff else []
+                ['ue_patch(action="verify")', 'ue_patch(action="rollback")']
+                if memory_handoff
+                else []
             ),
             "workflowEvidenceTargetTool": ("ue_memory_write" if memory_handoff else ""),
             "workflowEvidenceTargetAction": ("record_task" if memory_handoff else ""),
@@ -1138,7 +1149,8 @@ def _capabilities_response(
         },
         "assetState": {
             "available": write_tools_enabled,
-            "tool": "ue_get_asset_state" if write_tools_enabled else "",
+            "tool": "ue_patch" if write_tools_enabled else "",
+            "action": "state" if write_tools_enabled else "",
             "sources": ["editor-memory", "disk-package", "revision-export", "sqlite"],
             "memoryOptional": True,
             "memoryRevisionAvailable": False,
@@ -1148,7 +1160,8 @@ def _capabilities_response(
         },
         "snapshotRefresh": {
             "available": write_tools_enabled,
-            "tool": "ue_refresh_asset_index" if write_tools_enabled else "",
+            "tool": "ue_patch" if write_tools_enabled else "",
+            "action": "refresh_index" if write_tools_enabled else "",
             "modes": ["Preview", "Apply"],
             "singleExactAsset": True,
             "policyAuthorized": True,
@@ -1675,8 +1688,8 @@ _INDETERMINATE_WRITE_ERROR_CODES = frozenset(
 
 _INDETERMINATE_WRITE_SUGGESTION = (
     "Do not repeat this write. The Editor may have applied it before the transport failed: "
-    "read the current asset state (ue_get_dirty_assets, ue_get_asset_state, "
-    "ue_live_write(action=\"verify_fast\")) and undo or discard the transaction before retrying."
+    'read the current asset state (ue_get_dirty_assets, ue_patch(action="state"), '
+    'ue_live_write(action="verify_fast")) and undo or discard the transaction before retrying.'
 )
 
 
@@ -1716,8 +1729,8 @@ def _suggested_action(code: str) -> str:
         "live-editor-batch-task-world-invalidated": "Restart the Batch Task after the World or session stabilized.",
         "live-editor-batch-task-timeout": "Restart the Batch Task with a larger timeoutSeconds or a smaller scan bound.",
         "live-editor-batch-task-failed": "Retry with a smaller bounded scan after reviewing the sanitized task error.",
-        "change-set-invalid": "Use the exact changeSetId returned by ue_create_change_set.",
-        "change-set-not-found": "Create a fresh Change Set with ue_create_change_set and use its exact changeSetId.",
+        "change-set-invalid": 'Use the exact changeSetId returned by ue_change_set(action="create").',
+        "change-set-not-found": 'Create a fresh Change Set with ue_change_set(action="create") and use its exact changeSetId.',
         "change-set-full": "Finish or revert the Change Set first; a Change Set holds at most 100 bound receipts.",
         "change-set-transaction-not-member": "Bind the live write to the Change Set at apply time before reverting, saving, or verifying it.",
         "snapshot-refresh-restart-required": "Restart the MCP server so the new paired snapshot generation becomes the frozen session snapshot.",
