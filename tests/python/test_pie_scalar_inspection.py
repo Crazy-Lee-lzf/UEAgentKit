@@ -35,6 +35,7 @@ from ue_agent_kit.tool_registry import (  # noqa: E402
 
 PLUGIN_PRIVATE = TOOL_ROOT / "Plugin" / "UEAgentKit" / "Source" / "UEAgentKitEditor" / "Private"
 PLUGIN_PUBLIC = TOOL_ROOT / "Plugin" / "UEAgentKit" / "Source" / "UEAgentKitEditor" / "Public"
+TESTS_PRIVATE = TOOL_ROOT / "Plugin" / "UEAgentKit" / "Source" / "UEAgentKitEditorTests" / "Private"
 SCALAR_TOOL = "ue_get_pie_scalars"
 SCALAR_METHOD = "editor.getPieScalars"
 SCALAR_PATH = "/Game/Maps/P0Pie.P0Pie:PersistentLevel.ApiFixture"
@@ -380,9 +381,9 @@ class PieScalarRegistryAndSourceTests(unittest.TestCase):
 
     def test_cpp_handler_contract(self) -> None:
         handler = (PLUGIN_PRIVATE / "EditorBridgePieHandlers.cpp").read_text(encoding="utf-8")
-        header = (PLUGIN_PRIVATE / "PieRuntimeInspection.h").read_text(encoding="utf-8")
+        header = (PLUGIN_PUBLIC / "PieRuntimeInspection.h").read_text(encoding="utf-8")
         bridge = (PLUGIN_PRIVATE / "EditorBridge.cpp").read_text(encoding="utf-8")
-        bridge_header = (PLUGIN_PRIVATE / "EditorBridge.h").read_text(encoding="utf-8")
+        bridge_header = (PLUGIN_PUBLIC / "EditorBridge.h").read_text(encoding="utf-8")
         for token in (
             "TryReadPieScalars",
             "ResolvePieActorExact",
@@ -474,7 +475,7 @@ class PieScalarRegistryAndSourceTests(unittest.TestCase):
         self.assertIn("EP0PieScalarMode", fixture)
 
     def test_scalar_caps_are_declared_and_documented(self) -> None:
-        header = (PLUGIN_PRIVATE / "PieRuntimeInspection.h").read_text(encoding="utf-8")
+        header = (PLUGIN_PUBLIC / "PieRuntimeInspection.h").read_text(encoding="utf-8")
         for token in (
             "MaxScalarProperties = 8",
             "MaxScalarPropertyNameChars = 64",
@@ -486,7 +487,7 @@ class PieScalarRegistryAndSourceTests(unittest.TestCase):
             self.assertIn(token, header)
 
     def test_native_origin_tests_are_prepared(self) -> None:
-        native = (PLUGIN_PRIVATE / "P0PieRuntimeInspectionTest.cpp").read_text(encoding="utf-8")
+        native = (TESTS_PRIVATE / "P0PieRuntimeInspectionTest.cpp").read_text(encoding="utf-8")
         for token in (
             "declaringClassPath",
             "declaringClassKind",

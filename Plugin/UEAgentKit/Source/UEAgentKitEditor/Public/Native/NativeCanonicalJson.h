@@ -17,7 +17,7 @@ class FNativeCanonicalValue;
 
 using FNativeCanonicalValueRef = TSharedRef<FNativeCanonicalValue>;
 
-class FNativeCanonicalValue
+class UEAGENTKITEDITOR_API FNativeCanonicalValue
 {
 public:
 	enum class EType : uint8
@@ -70,19 +70,19 @@ private:
 namespace UEAgentKitCanonical
 {
 	/** Strict JSON -> canonical conversion; fails on floats, NaN and non-scalar strings. */
-	bool FromJsonValue(const TSharedPtr<FJsonValue>& Value, FNativeCanonicalValueRef& OutValue, FString& OutError);
+	UEAGENTKITEDITOR_API bool FromJsonValue(const TSharedPtr<FJsonValue>& Value, FNativeCanonicalValueRef& OutValue, FString& OutError);
 
-	bool FromJsonObject(const TSharedPtr<FJsonObject>& Object, FNativeCanonicalValueRef& OutValue, FString& OutError);
+	UEAGENTKITEDITOR_API bool FromJsonObject(const TSharedPtr<FJsonObject>& Object, FNativeCanonicalValueRef& OutValue, FString& OutError);
 
 	/** Byte-exact canonical JSON text (see canonical.py). */
-	bool Serialize(const FNativeCanonicalValueRef& Value, FString& OutText, FString& OutError);
+	UEAGENTKITEDITOR_API bool Serialize(const FNativeCanonicalValueRef& Value, FString& OutText, FString& OutError);
 
 	/** sha256("<domain>\n" + canonical_json(value)) with the ``sha256:`` prefix. */
-	bool DomainHash(const FNativeCanonicalValueRef& Value, const FString& Domain, FString& OutHash, FString& OutError);
+	UEAGENTKITEDITOR_API bool DomainHash(const FNativeCanonicalValueRef& Value, const FString& Domain, FString& OutHash, FString& OutError);
 
 	/** ``sha256:`` + first ``Length`` hex characters of the domain hash. */
-	bool Fingerprint(const FNativeCanonicalValueRef& Value, const FString& Domain, int32 Length, FString& OutHash, FString& OutError);
+	UEAGENTKITEDITOR_API bool Fingerprint(const FNativeCanonicalValueRef& Value, const FString& Domain, int32 Length, FString& OutHash, FString& OutError);
 
 	/** UTF-8 byte ordering (identical to Python's code point ordering for valid strings). */
-	int32 CompareUtf8(const FString& A, const FString& B);
+	UEAGENTKITEDITOR_API int32 CompareUtf8(const FString& A, const FString& B);
 }

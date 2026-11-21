@@ -3,7 +3,7 @@
 #include "CoreMinimal.h"
 
 /** Immutable-at-runtime M3.0 feature settings, read once during module startup. */
-struct FUEAgentKitNativePreviewSettings
+struct UEAGENTKITEDITOR_API FUEAgentKitNativePreviewSettings
 {
 	bool bNativeLayoutPreview = false;
 	bool bLegacyLayoutPreviewFallback = true;

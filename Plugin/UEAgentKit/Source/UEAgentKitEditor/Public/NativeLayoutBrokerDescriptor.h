@@ -9,7 +9,7 @@
  * Nothing here starts a listener, spawns a process, or connects at module load.
  * A descriptor that cannot prove a current-user-only DACL is rejected.
  */
-struct FUEAgentKitLayoutBrokerDescriptor
+struct UEAGENTKITEDITOR_API FUEAgentKitLayoutBrokerDescriptor
 {
 	FString Address;
 	int32 Port = 0;

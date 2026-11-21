@@ -67,7 +67,7 @@ namespace UEAgentKitBlueprintVariableExperimental
 	 * as Preview, records whether the name already exists (including parent classes)
 	 * and refuses the operation when it does.  No mutation, no transaction.
 	 */
-	bool TryResolveAtomicVariableOperation(
+	UEAGENTKITEDITOR_API bool TryResolveAtomicVariableOperation(
 		UBlueprint* Blueprint,
 		FAtomicVariableOperation& InOutOperation,
 		FString& OutErrorCode,
@@ -83,7 +83,7 @@ namespace UEAgentKitBlueprintVariableExperimental
 	 * created is removed again and OutCreatedGuids is emptied, so an empty result
 	 * always means "this call wrote nothing".
 	 */
-	bool TryApplyAtomicVariableOperations(
+	UEAGENTKITEDITOR_API bool TryApplyAtomicVariableOperations(
 		UBlueprint* Blueprint,
 		const TArray<FAtomicVariableOperation>& Operations,
 		TArray<FGuid>& OutCreatedGuids,
@@ -94,7 +94,7 @@ namespace UEAgentKitBlueprintVariableExperimental
 	 * Read every operation's variable back; bExpectAfter selects "exists with the
 	 * requested type/default" or "does not exist because it did not exist before".
 	 */
-	bool TryCheckAtomicVariableOperations(
+	UEAGENTKITEDITOR_API bool TryCheckAtomicVariableOperations(
 		UBlueprint* Blueprint,
 		const TArray<FAtomicVariableOperation>& Operations,
 		bool bExpectAfter,
@@ -108,7 +108,7 @@ namespace UEAgentKitBlueprintVariableExperimental
 	 * create (bExistedBefore) is never deleted.  Returns false when a variable
 	 * survives its own removal, which means the caller cannot claim a clean restore.
 	 */
-	bool TryRestoreAtomicVariableOperations(
+	UEAGENTKITEDITOR_API bool TryRestoreAtomicVariableOperations(
 		UBlueprint* Blueprint,
 		const TArray<FAtomicVariableOperation>& Operations,
 		int32 AppliedCount,
@@ -120,5 +120,5 @@ namespace UEAgentKitBlueprintVariableExperimental
 	 * property flags, in declaration order).  The atomic patch reports it as
 	 * `variablesFingerprint`; it is part of the public seam.
 	 */
-	FString ComputeAtomicVariableStateFingerprint(UBlueprint* Blueprint);
+	UEAGENTKITEDITOR_API FString ComputeAtomicVariableStateFingerprint(UBlueprint* Blueprint);
 }

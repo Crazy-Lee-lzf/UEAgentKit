@@ -30,9 +30,11 @@ from ue_agent_kit.tool_registry import (  # noqa: E402
 )
 
 PLUGIN_PRIVATE = TOOL_ROOT / "Plugin" / "UEAgentKit" / "Source" / "UEAgentKitEditor" / "Private"
+PLUGIN_PUBLIC = TOOL_ROOT / "Plugin" / "UEAgentKit" / "Source" / "UEAgentKitEditor" / "Public"
+TESTS_PRIVATE = TOOL_ROOT / "Plugin" / "UEAgentKit" / "Source" / "UEAgentKitEditorTests" / "Private"
 PIE_HANDLER = PLUGIN_PRIVATE / "EditorBridgePieHandlers.cpp"
-PIE_HEADER = PLUGIN_PRIVATE / "PieRuntimeInspection.h"
-PIE_NATIVE_TEST = PLUGIN_PRIVATE / "P0PieRuntimeInspectionTest.cpp"
+PIE_HEADER = PLUGIN_PUBLIC / "PieRuntimeInspection.h"
+PIE_NATIVE_TEST = TESTS_PRIVATE / "P0PieRuntimeInspectionTest.cpp"
 
 WORLD_CONTEXT_METHOD = "editor.getPieWorldContexts"
 INSPECT_ACTOR_METHOD = "editor.inspectPieActor"

@@ -11,7 +11,8 @@ public class UEAgentKitEditor : ModuleRules
 			{
 				"Core",
 				"CoreUObject",
-				"Engine"
+				"Engine",
+				"Json"
 			});
 
 		PrivateDependencyModuleNames.AddRange(
@@ -29,7 +30,6 @@ public class UEAgentKitEditor : ModuleRules
 				"EditorWidgets",
 				"GraphEditor",
 				"InputCore",
-				"Json",
 				"JsonUtilities",
 				"Kismet",
 				"LevelSequence",

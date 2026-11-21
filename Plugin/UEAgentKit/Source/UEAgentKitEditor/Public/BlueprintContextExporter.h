@@ -45,7 +45,7 @@ struct FBlueprintContextExportResult
 	int32 ReferenceCount = 0;
 };
 
-class FBlueprintContextExporter
+class UEAGENTKITEDITOR_API FBlueprintContextExporter
 {
 public:
 	static bool ParseProfile(const FString& Value, EBlueprintContextProfile& OutProfile);

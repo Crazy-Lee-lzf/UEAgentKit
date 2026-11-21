@@ -19,30 +19,30 @@ namespace UEAgentKit::StructuredPropertyJson
 		Map
 	};
 
-	EKind GetKind(const FProperty* Property);
-	FString KindName(EKind Kind);
+	UEAGENTKITEDITOR_API EKind GetKind(const FProperty* Property);
+	UEAGENTKITEDITOR_API FString KindName(EKind Kind);
 
-	bool BuildSchema(
+	UEAGENTKITEDITOR_API bool BuildSchema(
 		const FProperty* Property,
 		TSharedPtr<FJsonValue>& OutSchema,
 		FString& OutError);
 
-	bool ExportValue(
+	UEAGENTKITEDITOR_API bool ExportValue(
 		const FProperty* Property,
 		const void* ValueAddress,
 		TSharedPtr<FJsonValue>& OutValue,
 		FString& OutError);
 
-	bool ImportValue(
+	UEAGENTKITEDITOR_API bool ImportValue(
 		const FProperty* Property,
 		void* ValueAddress,
 		const TSharedPtr<FJsonValue>& JsonValue,
 		FString& OutError);
 
-	FString CanonicalJson(const TSharedPtr<FJsonValue>& Value);
-	bool JsonEqual(const TSharedPtr<FJsonValue>& Left, const TSharedPtr<FJsonValue>& Right);
+	UEAGENTKITEDITOR_API FString CanonicalJson(const TSharedPtr<FJsonValue>& Value);
+	UEAGENTKITEDITOR_API bool JsonEqual(const TSharedPtr<FJsonValue>& Left, const TSharedPtr<FJsonValue>& Right);
 
-	void BuildDiff(
+	UEAGENTKITEDITOR_API void BuildDiff(
 		const TSharedPtr<FJsonValue>& Before,
 		const TSharedPtr<FJsonValue>& After,
 		TArray<TSharedPtr<FJsonValue>>& OutDiff,

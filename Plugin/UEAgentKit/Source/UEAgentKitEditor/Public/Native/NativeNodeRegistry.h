@@ -131,7 +131,7 @@ struct FNativeNodeDescriptorRecord
 	FString DescriptorProjectionHash;
 };
 
-struct FNativeCatalogResult
+struct UEAGENTKITEDITOR_API FNativeCatalogResult
 {
 	bool bOk = false;
 	FString ErrorCode;
@@ -240,7 +240,7 @@ struct FNativeContextActionRecord
  * graph/node/pin context (engine FBlueprintActionFilter); the catalog remains a
  * broader, non-contextual description channel.
  */
-struct FNativeContextResult
+struct UEAGENTKITEDITOR_API FNativeContextResult
 {
 	bool bOk = false;
 	FString ErrorCode;

@@ -47,7 +47,7 @@ namespace UEAgentKitBlueprintPinDefaultExperimental
 	 * node/pin identity, and records the live BeforeValue.  No mutation, no
 	 * transaction.
 	 */
-	bool TryResolveAtomicOperation(
+	UEAGENTKITEDITOR_API bool TryResolveAtomicOperation(
 		UEdGraph* Graph,
 		FAtomicOperation& InOutOperation,
 		FString& OutErrorCode,
@@ -63,7 +63,7 @@ namespace UEAgentKitBlueprintPinDefaultExperimental
 	 * failure is returned, and OutAppliedCount reports how many were applied
 	 * (0 when this call restored everything itself).
 	 */
-	bool TryApplyAtomicOperations(
+	UEAGENTKITEDITOR_API bool TryApplyAtomicOperations(
 		UEdGraph* Graph,
 		const TArray<FAtomicOperation>& Operations,
 		int32& OutAppliedCount,
@@ -71,7 +71,7 @@ namespace UEAgentKitBlueprintPinDefaultExperimental
 		FString& OutErrorMessage);
 
 	/** Read every operation's pin back; bExpectAfter selects Value or BeforeValue. */
-	bool TryCheckAtomicOperations(
+	UEAGENTKITEDITOR_API bool TryCheckAtomicOperations(
 		UEdGraph* Graph,
 		const TArray<FAtomicOperation>& Operations,
 		bool bExpectAfter,
@@ -84,7 +84,7 @@ namespace UEAgentKitBlueprintPinDefaultExperimental
 	 * pin) when a pin can no longer be resolved, which means the caller cannot
 	 * claim the graph was restored.
 	 */
-	bool TryRestoreAtomicOperations(
+	UEAGENTKITEDITOR_API bool TryRestoreAtomicOperations(
 		UEdGraph* Graph,
 		const TArray<FAtomicOperation>& Operations,
 		int32 AppliedCount,
@@ -97,5 +97,5 @@ namespace UEAgentKitBlueprintPinDefaultExperimental
 	 * The atomic patch reports it as `stateFingerprint` and uses it as the
 	 * before/after proof of a patch, so it is part of the public seam.
 	 */
-	FString ComputeAtomicStateFingerprint(UEdGraph* Graph);
+	UEAGENTKITEDITOR_API FString ComputeAtomicStateFingerprint(UEdGraph* Graph);
 }

@@ -39,7 +39,7 @@ namespace UEAgentKitBlueprintGraphLayout
 	};
 
 	/** Read-only snapshot of the exact live graph used to build a LayoutPlan. */
-	bool BuildPreflight(
+	UEAGENTKITEDITOR_API bool BuildPreflight(
 		UBlueprint* Blueprint,
 		UEdGraph* Graph,
 		TSharedPtr<FJsonObject>& OutPreflight,
@@ -57,7 +57,7 @@ namespace UEAgentKitBlueprintGraphLayout
 	 * computed over the whole graph so a client can prove that the concatenated
 	 * pages are complete and unchanged.
 	 */
-	bool BuildLayoutProjection(
+	UEAGENTKITEDITOR_API bool BuildLayoutProjection(
 		UBlueprint* Blueprint,
 		UEdGraph* Graph,
 		int32 Offset,
@@ -73,7 +73,7 @@ namespace UEAgentKitBlueprintGraphLayout
 	 * It does not resolve a graph, so missing/unknown nodes remain a graph-level
 	 * check performed by TryApply...().
 	 */
-	bool ValidatePlanShape(
+	UEAGENTKITEDITOR_API bool ValidatePlanShape(
 		const TSharedPtr<FJsonObject>& Plan,
 		TArray<FString>& OutErrorCodes);
 
@@ -82,7 +82,7 @@ namespace UEAgentKitBlueprintGraphLayout
 	 * Shared with the Editor automation contract so the test proves the same
 	 * canonicalisation the apply gate uses instead of duplicating hashing code.
 	 */
-	bool ComputeLayoutHash(
+	UEAGENTKITEDITOR_API bool ComputeLayoutHash(
 		const TSharedPtr<FJsonObject>& Plan,
 		FString& OutHash);
 
@@ -93,7 +93,7 @@ namespace UEAgentKitBlueprintGraphLayout
 	 * editor.getBlueprintGraphLayoutPreflight method; it never opens, focuses,
 	 * loads, saves or mutates anything.
 	 */
-	bool BuildFocusedEditorPreflight(
+	UEAGENTKITEDITOR_API bool BuildFocusedEditorPreflight(
 		TSharedPtr<FJsonObject>& OutPreflight,
 		FString& OutErrorCode,
 		FString& OutErrorMessage);
@@ -107,10 +107,10 @@ namespace UEAgentKitBlueprintGraphLayout
 	 * the layout projection already uses, so an edit session can bind a batch
 	 * to content rather than to an asset path plus a Dirty bool.
 	 */
-	FString ComputeGraphContentFingerprint(UEdGraph* Graph);
+	UEAGENTKITEDITOR_API FString ComputeGraphContentFingerprint(UEdGraph* Graph);
 
 	/** Resolve exact loaded Blueprint + exact graph by GUID; no mutation. */
-	bool ResolveExactTarget(
+	UEAGENTKITEDITOR_API bool ResolveExactTarget(
 		const FString& AssetPath,
 		const FString& GraphGuidText,
 		UBlueprint*& OutBlueprint,
@@ -125,14 +125,14 @@ namespace UEAgentKitBlueprintGraphLayout
 	 * between RPCs this explicit record is the fail-closed fallback, and it is
 	 * only accepted for the Blueprint that owns the graph.
 	 */
-	void SetExplicitFocusedGraph(UEdGraph* Graph);
+	UEAGENTKITEDITOR_API void SetExplicitFocusedGraph(UEdGraph* Graph);
 
 	/**
 	 * Apply a LayoutPlan request to an already-resolved graph.  The caller must
 	 * still pass the exact request identity; this function re-checks revision and
 	 * live graph fingerprint immediately before the transaction.
 	 */
-	bool ApplyToGraph(
+	UEAGENTKITEDITOR_API bool ApplyToGraph(
 		UBlueprint* Blueprint,
 		UEdGraph* Graph,
 		const TSharedPtr<FJsonObject>& Request,
@@ -144,7 +144,7 @@ namespace UEAgentKitBlueprintGraphLayout
 	 * Full internal handler: resolve asset + graph from the request, verify the
 	 * exact Blueprint editor is showing that graph and is editable, then apply.
 	 */
-	bool TryApply(
+	UEAGENTKITEDITOR_API bool TryApply(
 		const TSharedPtr<FJsonObject>& Request,
 		TSharedPtr<FJsonObject>& OutResult,
 		FString& OutErrorCode,

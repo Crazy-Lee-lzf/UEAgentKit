@@ -22,6 +22,7 @@ from ue_agent_kit.mcp_live_tools import register_live_read_tools  # noqa: E402
 from ue_agent_kit.tool_registry import TOOL_DEFINITIONS_BY_NAME, tool_names_for_mode  # noqa: E402
 
 PRIVATE = ROOT / "Plugin" / "UEAgentKit" / "Source" / "UEAgentKitEditor" / "Private"
+PUBLIC = ROOT / "Plugin" / "UEAgentKit" / "Source" / "UEAgentKitEditor" / "Public"
 ASSET = "/Game/UEAgentKitWriteTests/ScalarRegression/DA_ScalarPatchTarget.DA_ScalarPatchTarget"
 GUID = "3a5d0f7c-4364-7f33-2b52-0d9d5c864b40"
 
@@ -175,7 +176,7 @@ class LiveGraphContextToolTests(unittest.TestCase):
 class LiveGraphContextSourceContractTests(unittest.TestCase):
     def setUp(self) -> None:
         self.bridge = (PRIVATE / "EditorBridge.cpp").read_text(encoding="utf-8")
-        self.header = (PRIVATE / "EditorBridge.h").read_text(encoding="utf-8")
+        self.header = (PUBLIC / "EditorBridge.h").read_text(encoding="utf-8")
         self.handlers = (PRIVATE / "EditorBridgeGraphHandlers.cpp").read_text(
             encoding="utf-8"
         )

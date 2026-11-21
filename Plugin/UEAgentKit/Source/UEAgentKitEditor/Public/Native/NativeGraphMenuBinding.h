@@ -27,7 +27,7 @@ enum class ENativeRegistryMode : uint8;
  * The P11 NativeLayoutPreview flag is independent: this class reads only
  * NativeToolRegistry.
  */
-class FUEAgentKitNativeGraphMenu final : public TSharedFromThis<FUEAgentKitNativeGraphMenu>
+class UEAGENTKITEDITOR_API FUEAgentKitNativeGraphMenu final : public TSharedFromThis<FUEAgentKitNativeGraphMenu>
 {
 public:
 	FUEAgentKitNativeGraphMenu();

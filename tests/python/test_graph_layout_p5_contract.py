@@ -5,9 +5,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 PRIVATE = ROOT / "Plugin" / "UEAgentKit" / "Source" / "UEAgentKitEditor" / "Private"
-P5_TEST = PRIVATE / "BlueprintGraphLayoutP5Test.cpp"
+PUBLIC = ROOT / "Plugin" / "UEAgentKit" / "Source" / "UEAgentKitEditor" / "Public"
+TESTS_PRIVATE = ROOT / "Plugin" / "UEAgentKit" / "Source" / "UEAgentKitEditorTests" / "Private"
+P5_TEST = TESTS_PRIVATE / "BlueprintGraphLayoutP5Test.cpp"
 APPLY = PRIVATE / "BlueprintGraphLayoutApply.cpp"
-APPLY_HEADER = PRIVATE / "BlueprintGraphLayoutApply.h"
+APPLY_HEADER = PUBLIC / "BlueprintGraphLayoutApply.h"
 BRIDGE = PRIVATE / "EditorBridge.cpp"
 MCP_LIVE_TOOLS = ROOT / "src" / "ue_agent_kit" / "mcp_live_tools.py"
 TOOL_REGISTRY = ROOT / "src" / "ue_agent_kit" / "tool_registry.py"

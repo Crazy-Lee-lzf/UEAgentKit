@@ -133,7 +133,7 @@ namespace UEAgentKitBlueprintPatchExperimental
 	const TCHAR* const SaveConfirmationPrefix = TEXT("SAVE EXPERIMENTAL BLUEPRINT PATCH ");
 
 	/** True only when the current project set the experimental opt-in flag. */
-	bool IsExperimentalWriteAvailable();
+	UEAGENTKITEDITOR_API bool IsExperimentalWriteAvailable();
 
 	/**
 	 * Second, independent opt-in for the Action Registry node-spawn path.
@@ -143,7 +143,7 @@ namespace UEAgentKitBlueprintPatchExperimental
 	 * not widen the primitive nodeTypes.  Read-only catalog/search does not depend
 	 * on it.
 	 */
-	bool IsNodeSpawnWriteAvailable();
+	UEAGENTKITEDITOR_API bool IsNodeSpawnWriteAvailable();
 
 	/**
 	 * Read-only preview.
@@ -153,7 +153,7 @@ namespace UEAgentKitBlueprintPatchExperimental
 	 * confirmation.  Nothing is written and no transaction is opened.  On failure
 	 * the error details still carry one entry per operation.
 	 */
-	bool TryPreviewExperimental(
+	UEAGENTKITEDITOR_API bool TryPreviewExperimental(
 		const TSharedPtr<FJsonObject>& Params,
 		TSharedPtr<FJsonObject>& OutResult,
 		FString& OutErrorCode,
@@ -168,7 +168,7 @@ namespace UEAgentKitBlueprintPatchExperimental
 	 * package Dirty bit and Blueprint status are put back, and OutResult carries
 	 * the per-operation results (used as the bridge error details).
 	 */
-	bool TryApplyExperimental(
+	UEAGENTKITEDITOR_API bool TryApplyExperimental(
 		const TSharedPtr<FJsonObject>& Params,
 		TSharedPtr<FJsonObject>& OutResult,
 		FString& OutErrorCode,
@@ -181,7 +181,7 @@ namespace UEAgentKitBlueprintPatchExperimental
 	 * the Apply receipt recorded in this Editor session plus the live graph state
 	 * it describes.
 	 */
-	bool TrySaveExperimental(
+	UEAGENTKITEDITOR_API bool TrySaveExperimental(
 		const TSharedPtr<FJsonObject>& Params,
 		TSharedPtr<FJsonObject>& OutResult,
 		FString& OutErrorCode,
@@ -199,14 +199,14 @@ namespace UEAgentKitBlueprintPatchExperimental
 	 * reachable from MCP/socket parameters, the environment or the project config,
 	 * and the armed index is consumed once.
 	 */
-	void SetNextApplyFaultForTest(int32 OperationIndex);
+	UEAGENTKITEDITOR_API void SetNextApplyFaultForTest(int32 OperationIndex);
 #endif
 
 	/** Automation-only seam; never used by the bridge or MCP. */
-	void SetExperimentalWriteEnabledForTest(bool bEnabled);
-	void ResetExperimentalWriteForTest();
+	UEAGENTKITEDITOR_API void SetExperimentalWriteEnabledForTest(bool bEnabled);
+	UEAGENTKITEDITOR_API void ResetExperimentalWriteForTest();
 
 	/** Automation-only seam for the second (node-spawn) key. */
-	void SetNodeSpawnEnabledForTest(bool bEnabled);
-	void ResetNodeSpawnForTest();
+	UEAGENTKITEDITOR_API void SetNodeSpawnEnabledForTest(bool bEnabled);
+	UEAGENTKITEDITOR_API void ResetNodeSpawnForTest();
 }

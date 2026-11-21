@@ -5,8 +5,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 PRIVATE = ROOT / "Plugin" / "UEAgentKit" / "Source" / "UEAgentKitEditor" / "Private"
+PUBLIC = ROOT / "Plugin" / "UEAgentKit" / "Source" / "UEAgentKitEditor" / "Public"
 APPLY = PRIVATE / "BlueprintGraphLayoutApply.cpp"
-HEADER = PRIVATE / "BlueprintGraphLayoutApply.h"
+HEADER = PUBLIC / "BlueprintGraphLayoutApply.h"
 
 
 class GraphLayoutApplySourceContractTests(unittest.TestCase):
@@ -15,7 +16,7 @@ class GraphLayoutApplySourceContractTests(unittest.TestCase):
         cls.source = APPLY.read_text(encoding="utf-8")
         cls.header = HEADER.read_text(encoding="utf-8")
         cls.bridge = (PRIVATE / "EditorBridge.cpp").read_text(encoding="utf-8")
-        cls.bridge_header = (PRIVATE / "EditorBridge.h").read_text(encoding="utf-8")
+        cls.bridge_header = (PUBLIC / "EditorBridge.h").read_text(encoding="utf-8")
 
     def test_handler_is_internal_and_not_registered_on_bridge_dispatch(self) -> None:
         self.assertNotIn('TEXT("editor.applyBlueprintGraphLayout")', self.bridge)

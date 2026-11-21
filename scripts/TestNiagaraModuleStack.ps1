@@ -51,7 +51,13 @@ Assert-UeakPath -Path $CompiledBinaries -Description "Compiled plugin binaries" 
 
 $TargetBinaries = Join-Path $ProjectPluginRoot "Binaries\Win64"
 New-Item -ItemType Directory -Force -Path $TargetBinaries | Out-Null
-foreach ($FileName in @("UnrealEditor-UEAgentKitEditor.dll", "UnrealEditor-UEAgentKitEditor.pdb", "UnrealEditor.modules"))
+foreach ($FileName in @(
+    "UnrealEditor-UEAgentKitEditor.dll",
+    "UnrealEditor-UEAgentKitEditor.pdb",
+    "UnrealEditor-UEAgentKitEditorTests.dll",
+    "UnrealEditor-UEAgentKitEditorTests.pdb",
+    "UnrealEditor.modules"
+))
 {
     $Source = Join-Path $CompiledBinaries $FileName
     if (Test-Path -LiteralPath $Source -PathType Leaf)

@@ -83,13 +83,13 @@ namespace UEAgentKitPieRuntime
 	};
 
 	/** Stable wire code for one lookup status; Matched has no code. */
-	const TCHAR* LookupStatusCode(ELookupStatus Status);
+	UEAGENTKITEDITOR_API const TCHAR* LookupStatusCode(ELookupStatus Status);
 
 	/** Stable wire code for one failure class; None has no code. */
-	const TCHAR* FailureCode(EFailure Failure);
+	UEAGENTKITEDITOR_API const TCHAR* FailureCode(EFailure Failure);
 
 	/** True when the failure belongs to the STALE family. */
-	bool IsStaleFailure(EFailure Failure);
+	UEAGENTKITEDITOR_API bool IsStaleFailure(EFailure Failure);
 
 	/**
 	 * Deterministic instance classification.
@@ -98,7 +98,7 @@ namespace UEAgentKitPieRuntime
 	 *  - With nothing live and no history, PIE is not running.
 	 *  - Otherwise the requested instance is simply not found.
 	 */
-	ELookupStatus ClassifyInstanceLookup(
+	UEAGENTKITEDITOR_API ELookupStatus ClassifyInstanceLookup(
 		int32 RequestedInstanceId,
 		const TArray<int32>& LiveInstanceIds,
 		const TArray<int32>& RetiredInstanceIds);
@@ -108,9 +108,9 @@ namespace UEAgentKitPieRuntime
 	 * PIE instance ids that were observed running earlier in this process and
 	 * have since disappeared, so "ended" and "never existed" stay distinct.
 	 */
-	void ObserveLivePieInstances(const TArray<int32>& LiveInstanceIds);
-	void GetRetiredPieInstances(TArray<int32>& OutRetiredInstanceIds);
-	void ResetPieInstanceHistoryForTests();
+	UEAGENTKITEDITOR_API void ObserveLivePieInstances(const TArray<int32>& LiveInstanceIds);
+	UEAGENTKITEDITOR_API void GetRetiredPieInstances(TArray<int32>& OutRetiredInstanceIds);
+	UEAGENTKITEDITOR_API void ResetPieInstanceHistoryForTests();
 
 	struct FWorldContextSnapshot
 	{
@@ -139,12 +139,12 @@ namespace UEAgentKitPieRuntime
 	};
 
 	/** One bounded pass over GEditor's live PIE world contexts. */
-	void CollectPieWorldContexts(TArray<FWorldContextSnapshot>& OutContexts, bool& bOutTruncated);
+	UEAGENTKITEDITOR_API void CollectPieWorldContexts(TArray<FWorldContextSnapshot>& OutContexts, bool& bOutTruncated);
 
-	TSharedRef<FJsonObject> DescribeWorldContext(const FWorldContextSnapshot& Snapshot);
+	UEAGENTKITEDITOR_API TSharedRef<FJsonObject> DescribeWorldContext(const FWorldContextSnapshot& Snapshot);
 
 	/** Bounded listing; MaxContexts is clamped to [1, MaxPieWorldContexts]. */
-	TSharedRef<FJsonObject> BuildWorldContextsJson(int32 MaxContexts = DefaultMaxContexts);
+	UEAGENTKITEDITOR_API TSharedRef<FJsonObject> BuildWorldContextsJson(int32 MaxContexts = DefaultMaxContexts);
 
 	/**
 	 * Resolve one exact live PIE world.
@@ -156,7 +156,7 @@ namespace UEAgentKitPieRuntime
 	 * bounded snapshot list so a caller can place a referenced object in its own
 	 * world without a second scan.
 	 */
-	EFailure ResolvePieWorldExact(
+	UEAGENTKITEDITOR_API EFailure ResolvePieWorldExact(
 		int32 PieInstanceId,
 		const FString& WorldPath,
 		FWorldContextSnapshot& OutSnapshot,
@@ -182,7 +182,7 @@ namespace UEAgentKitPieRuntime
 	 * Exact-world Actor inspection.  Returns false with OutErrorCode set to one
 	 * of the stable EFailure codes; nothing is guessed and nothing is mutated.
 	 */
-	bool TryDescribePieActor(
+	UEAGENTKITEDITOR_API bool TryDescribePieActor(
 		const FActorInspectionRequest& Request,
 		TSharedPtr<FJsonObject>& OutResult,
 		FString& OutErrorCode,
@@ -200,7 +200,7 @@ namespace UEAgentKitPieRuntime
 	 * Validates the instance id, duplicate live contexts, optional world path,
 	 * exactly one Actor identity, ambiguity, destruction and optional class path.
 	 */
-	EFailure ResolvePieActorExact(
+	UEAGENTKITEDITOR_API EFailure ResolvePieActorExact(
 		const FActorInspectionRequest& Request,
 		FResolvedPieActor& OutResolved,
 		FString& OutErrorMessage);
@@ -224,7 +224,7 @@ namespace UEAgentKitPieRuntime
 	 * Component).  Missing / non-exposed / unsupported properties are reported
 	 * per property; nothing is fabricated and no UObject graph is traversed.
 	 */
-	bool TryReadPieScalars(
+	UEAGENTKITEDITOR_API bool TryReadPieScalars(
 		const FScalarInspectionRequest& Request,
 		TSharedPtr<FJsonObject>& OutResult,
 		FString& OutErrorCode,
@@ -253,7 +253,7 @@ namespace UEAgentKitPieRuntime
 		FString TagContains;
 	};
 
-	bool TryListPieActors(
+	UEAGENTKITEDITOR_API bool TryListPieActors(
 		const FActorListRequest& Request,
 		TSharedPtr<FJsonObject>& OutResult,
 		FString& OutErrorCode,

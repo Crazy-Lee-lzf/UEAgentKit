@@ -23,7 +23,7 @@ class UEdGraph;
 namespace UEAgentKitBlueprintRewireExperimental
 {
 	/** Live canonical edge-set hash used by the patch plan contract. */
-	bool TryComputeLiveEdgeSetHash(UEdGraph* Graph, FString& OutHash);
+	UEAGENTKITEDITOR_API bool TryComputeLiveEdgeSetHash(UEdGraph* Graph, FString& OutHash);
 
 	/**
 	 * One single-edge replacement resolved against the live graph (0-3.4 slice 12).
@@ -64,7 +64,7 @@ namespace UEAgentKitBlueprintRewireExperimental
 	 * break the new source's own links, insert a conversion node or is disallowed
 	 * is refused).
 	 */
-	bool TryResolveAtomicRewireOperation(
+	UEAGENTKITEDITOR_API bool TryResolveAtomicRewireOperation(
 		UEdGraph* Graph,
 		FAtomicRewireOperation& InOutOperation,
 		FString& OutErrorCode,
@@ -76,7 +76,7 @@ namespace UEAgentKitBlueprintRewireExperimental
 	 * On failure the graph is left as it was (the old edge is re-created) and the
 	 * operation reports the writer's own code.
 	 */
-	bool TryApplyAtomicRewireOperation(
+	UEAGENTKITEDITOR_API bool TryApplyAtomicRewireOperation(
 		UBlueprint* Blueprint,
 		UEdGraph* Graph,
 		const FAtomicRewireOperation& Operation,
@@ -87,7 +87,7 @@ namespace UEAgentKitBlueprintRewireExperimental
 	 * Read one replacement back: bExpectAfter selects "new source is the target's
 	 * only link" (after Apply) or "old source is" (after Undo/rollback).
 	 */
-	bool TryCheckAtomicRewireOperation(
+	UEAGENTKITEDITOR_API bool TryCheckAtomicRewireOperation(
 		UEdGraph* Graph,
 		const FAtomicRewireOperation& Operation,
 		bool bExpectAfter,
@@ -95,7 +95,7 @@ namespace UEAgentKitBlueprintRewireExperimental
 		FString& OutErrorMessage);
 
 	/** Put the old edge back, which is the inverse of Apply. */
-	bool TryRestoreAtomicRewireOperation(
+	UEAGENTKITEDITOR_API bool TryRestoreAtomicRewireOperation(
 		UBlueprint* Blueprint,
 		UEdGraph* Graph,
 		const FAtomicRewireOperation& Operation,

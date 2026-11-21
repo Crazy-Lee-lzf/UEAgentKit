@@ -515,6 +515,14 @@ class EditSessionSourceContractTests(unittest.TestCase):
             / "UEAgentKitEditor"
             / "Private"
         )
+        self.public_root = (
+            ROOT
+            / "Plugin"
+            / "UEAgentKit"
+            / "Source"
+            / "UEAgentKitEditor"
+            / "Public"
+        )
 
     def test_wrapper_never_spawns_or_invokes_unreal(self) -> None:
         source = (
@@ -624,7 +632,7 @@ class EditSessionSourceContractTests(unittest.TestCase):
             encoding="utf-8"
         )
         bridge = (self.private_root / "EditorBridge.cpp").read_text(encoding="utf-8")
-        bridge_header = (self.private_root / "EditorBridge.h").read_text(
+        bridge_header = (self.public_root / "EditorBridge.h").read_text(
             encoding="utf-8"
         )
         batch_header = (self.private_root / "BlueprintEditBatch.h").read_text(

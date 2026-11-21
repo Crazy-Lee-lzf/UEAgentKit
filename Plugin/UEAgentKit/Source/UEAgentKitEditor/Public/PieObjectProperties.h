@@ -97,10 +97,10 @@ namespace UEAgentKitPieRuntime
 	};
 
 	/** Stable `typeKind` wire name; never localized, never renamed. */
-	const TCHAR* PropertyKindName(EPropertyKind Kind);
+	UEAGENTKITEDITOR_API const TCHAR* PropertyKindName(EPropertyKind Kind);
 
 	/** Pure reflection classification of one property; no object instance needed. */
-	EPropertyKind ClassifyProperty(const FProperty* Property);
+	UEAGENTKITEDITOR_API EPropertyKind ClassifyProperty(const FProperty* Property);
 
 	/** Per-property value status. `not-exposed` is part of the family vocabulary. */
 	enum class EPropertyValueStatus : uint8
@@ -111,7 +111,7 @@ namespace UEAgentKitPieRuntime
 		NotExposed,
 	};
 
-	const TCHAR* PropertyValueStatusCode(EPropertyValueStatus Status);
+	UEAGENTKITEDITOR_API const TCHAR* PropertyValueStatusCode(EPropertyValueStatus Status);
 
 	/** Type-level verdict for one property: can this tool decode it at all? */
 	struct FPropertySupport
@@ -128,10 +128,10 @@ namespace UEAgentKitPieRuntime
 	 * itself a container.  Nothing is guessed: unsupported shapes come back
 	 * with a stable reason code.
 	 */
-	FPropertySupport EvaluatePropertySupport(const FProperty* Property);
+	UEAGENTKITEDITOR_API FPropertySupport EvaluatePropertySupport(const FProperty* Property);
 
 	/** One descriptor row: name, declared type, kind flags and support verdict. */
-	TSharedRef<FJsonObject> DescribePropertyDescriptor(const FProperty* Property);
+	UEAGENTKITEDITOR_API TSharedRef<FJsonObject> DescribePropertyDescriptor(const FProperty* Property);
 
 	/** Target of a property request: one exact PIE Actor plus an optional owned Component. */
 	struct FPropertyTargetRequest
@@ -173,7 +173,7 @@ namespace UEAgentKitPieRuntime
 	 * resolver, so identity, ambiguity, cross-world and stale handling stay one
 	 * implementation instead of one per hop.
 	 */
-	EFailure ResolvePiePropertyTarget(
+	UEAGENTKITEDITOR_API EFailure ResolvePiePropertyTarget(
 		const FPropertyTargetRequest& Request,
 		FResolvedPropertyTarget& OutResolved,
 		FString& OutErrorMessage);
@@ -193,7 +193,7 @@ namespace UEAgentKitPieRuntime
 	 * deterministic order (declared name, ordinal), regardless of whether it is
 	 * Edit visible, Blueprint visible or native-private.
 	 */
-	bool TryListPieObjectProperties(
+	UEAGENTKITEDITOR_API bool TryListPieObjectProperties(
 		const FObjectPropertyListRequest& Request,
 		TSharedPtr<FJsonObject>& OutResult,
 		FString& OutErrorCode,
@@ -215,7 +215,7 @@ namespace UEAgentKitPieRuntime
 	 * Returned values are real values or explicit refusals.  Containers are
 	 * paged by `offset` / `limit`; object references return identity only.
 	 */
-	bool TryReadPieObjectProperties(
+	UEAGENTKITEDITOR_API bool TryReadPieObjectProperties(
 		const FObjectPropertyReadRequest& Request,
 		TSharedPtr<FJsonObject>& OutResult,
 		FString& OutErrorCode,
@@ -226,7 +226,7 @@ namespace UEAgentKitPieRuntime
 	 * Shared by `editor.getPieScalars` (P1) and the P2 property readers so
 	 * Component identity, ambiguity and stale reporting stay one behaviour.
 	 */
-	EFailure ResolvePieComponentExact(
+	UEAGENTKITEDITOR_API EFailure ResolvePieComponentExact(
 		AActor* Actor,
 		int32 PieInstanceId,
 		const FString& ComponentPath,

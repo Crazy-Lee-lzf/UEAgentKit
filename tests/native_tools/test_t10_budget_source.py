@@ -14,7 +14,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 CPP = ROOT / "Plugin/UEAgentKit/Source/UEAgentKitEditor/Private/Native/NativeNodeRegistry.cpp"
 HEADER = ROOT / "Plugin/UEAgentKit/Source/UEAgentKitEditor/Public/Native/NativeNodeRegistry.h"
-TEST = ROOT / "Plugin/UEAgentKit/Source/UEAgentKitEditor/Private/Native/NativeNodeRegistryTests.cpp"
+TEST = ROOT / "Plugin/UEAgentKit/Source/UEAgentKitEditorTests/Private/Native/NativeNodeRegistryTests.cpp"
 
 
 class T10BudgetSourceGuards(unittest.TestCase):

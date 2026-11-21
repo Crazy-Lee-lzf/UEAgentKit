@@ -25,7 +25,7 @@ class UEdGraphNode;
 namespace UEAgentKitBlueprintNodeRemoveExperimental
 {
 	/** Live canonical edge-set hash used by the patch plan contract. */
-	bool TryComputeLiveEdgeSetHash(UEdGraph* Graph, FString& OutHash);
+	UEAGENTKITEDITOR_API bool TryComputeLiveEdgeSetHash(UEdGraph* Graph, FString& OutHash);
 
 	/**
 	 * The patch's per-node bounds: exactly one node per plan, at most this many
@@ -90,7 +90,7 @@ namespace UEAgentKitBlueprintNodeRemoveExperimental
 	 * "removedEdges must equal the live incident edges exactly" rule as Preview,
 	 * and fills the resolved class/title/pin count and pin kind tokens.
 	 */
-	bool TryResolveAtomicRemoveOperation(
+	UEAGENTKITEDITOR_API bool TryResolveAtomicRemoveOperation(
 		UBlueprint* Blueprint,
 		UEdGraph* Graph,
 		FAtomicRemoveOperation& InOutOperation,
@@ -104,7 +104,7 @@ namespace UEAgentKitBlueprintNodeRemoveExperimental
 	 * Same sequence as the writer's own Apply and the same codes.  On success the
 	 * operation holds the detached node object so the rollback can restore it.
 	 */
-	bool TryApplyAtomicRemoveOperation(
+	UEAGENTKITEDITOR_API bool TryApplyAtomicRemoveOperation(
 		UBlueprint* Blueprint,
 		UEdGraph* Graph,
 		FAtomicRemoveOperation& InOutOperation,
@@ -116,7 +116,7 @@ namespace UEAgentKitBlueprintNodeRemoveExperimental
 	 * are gone" or "the node is present with the resolved class and every
 	 * enumerated edge is linked again".
 	 */
-	bool TryCheckAtomicRemoveOperation(
+	UEAGENTKITEDITOR_API bool TryCheckAtomicRemoveOperation(
 		UEdGraph* Graph,
 		const FAtomicRemoveOperation& Operation,
 		bool bExpectAfter,
@@ -129,7 +129,7 @@ namespace UEAgentKitBlueprintNodeRemoveExperimental
 	 * This is the whole-point-of-the-seam rollback: a removed node takes its edges
 	 * with it, so a clean restore needs BOTH the node object and the edge links.
 	 */
-	bool TryRestoreAtomicRemoveOperation(
+	UEAGENTKITEDITOR_API bool TryRestoreAtomicRemoveOperation(
 		UBlueprint* Blueprint,
 		UEdGraph* Graph,
 		FAtomicRemoveOperation& InOutOperation,

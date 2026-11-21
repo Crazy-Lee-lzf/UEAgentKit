@@ -25,7 +25,10 @@ if ($LASTEXITCODE -ne 0)
     throw "UE plugin build failed with exit code $LASTEXITCODE"
 }
 $BuiltDll = Join-Path $CompiledPlugin "Binaries\\Win64\\UnrealEditor-UEAgentKitEditor.dll"
+$BuiltTestsDll = Join-Path $CompiledPlugin "Binaries\\Win64\\UnrealEditor-UEAgentKitEditorTests.dll"
 Assert-UeakPath -Path $BuiltDll -Description "Compiled plugin DLL" -PathType File
+Assert-UeakPath -Path $BuiltTestsDll -Description "Compiled plugin tests DLL" -PathType File
 Write-Host "BUILD SUCCEEDED"
 Write-Host "Compiled plugin: $CompiledPlugin"
 Write-Host "DLL            : $BuiltDll"
+Write-Host "Tests DLL      : $BuiltTestsDll"

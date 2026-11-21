@@ -13,9 +13,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 BINDING = ROOT / "Plugin/UEAgentKit/Source/UEAgentKitEditor/Private/Native/NativeGraphMenuBinding.cpp"
-HEADER = ROOT / "Plugin/UEAgentKit/Source/UEAgentKitEditor/Private/Native/NativeGraphMenuBinding.h"
+HEADER = ROOT / "Plugin/UEAgentKit/Source/UEAgentKitEditor/Public/Native/NativeGraphMenuBinding.h"
 MODULE = ROOT / "Plugin/UEAgentKit/Source/UEAgentKitEditor/Private/UEAgentKitEditorModule.cpp"
-TEST = ROOT / "Plugin/UEAgentKit/Source/UEAgentKitEditor/Private/Native/NativeGraphMenuTests.cpp"
+TEST = ROOT / "Plugin/UEAgentKit/Source/UEAgentKitEditorTests/Private/Native/NativeGraphMenuTests.cpp"
 
 
 class T7MenuSourceGuardTests(unittest.TestCase):

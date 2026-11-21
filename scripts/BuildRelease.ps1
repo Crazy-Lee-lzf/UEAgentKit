@@ -114,6 +114,7 @@ foreach ($DirectoryName in $TransientPluginDirectories)
 $RequiredPluginFiles = @(
     "UEAgentKit.uplugin",
     "Binaries\Win64\UnrealEditor-UEAgentKitEditor.dll",
+    "Binaries\Win64\UnrealEditor-UEAgentKitEditorTests.dll",
     "Binaries\Win64\UnrealEditor.modules",
     "LICENSE",
     "RELEASE_NOTES.md",

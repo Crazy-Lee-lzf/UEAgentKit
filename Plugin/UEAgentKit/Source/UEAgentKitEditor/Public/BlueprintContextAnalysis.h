@@ -7,7 +7,7 @@ class FJsonValue;
 class UBlueprint;
 struct FBlueprintContextExportOptions;
 
-class FBlueprintContextAnalysis
+class UEAGENTKITEDITOR_API FBlueprintContextAnalysis
 {
 public:
 	static TSharedRef<FJsonObject> BuildAssetRevision(UBlueprint* Blueprint);

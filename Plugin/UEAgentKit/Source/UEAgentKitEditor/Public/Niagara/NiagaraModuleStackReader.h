@@ -39,7 +39,7 @@ namespace UEAgentKitNiagaraStack
 	};
 
 	/** Wire error code for a failure kind. */
-	const TCHAR* FailureCode(EReadFailure Failure);
+	UEAGENTKITEDITOR_API const TCHAR* FailureCode(EReadFailure Failure);
 
 	/**
 	 * Resolve a /Game path to a loaded UNiagaraSystem.
@@ -48,13 +48,13 @@ namespace UEAgentKitNiagaraStack
 	 * engine's post-load compile, so this waits for it (a readiness wait, not an
 	 * edit) and fails with SystemCompiling when it still has work outstanding.
 	 */
-	UNiagaraSystem* ResolveSystem(const FString& SystemPath, EReadFailure& OutFailure, FString& OutMessage);
+	UEAGENTKITEDITOR_API UNiagaraSystem* ResolveSystem(const FString& SystemPath, EReadFailure& OutFailure, FString& OutMessage);
 
 	/** Build the data-processing only view model used by both the reader and the writer. */
-	TSharedPtr<FNiagaraSystemViewModel> CreateStackViewModel(UNiagaraSystem& System);
+	UEAGENTKITEDITOR_API TSharedPtr<FNiagaraSystemViewModel> CreateStackViewModel(UNiagaraSystem& System);
 
 	/** Destroy a view model built by CreateStackViewModel. */
-	void ReleaseStackViewModel(TSharedPtr<FNiagaraSystemViewModel>& ViewModel);
+	UEAGENTKITEDITOR_API void ReleaseStackViewModel(TSharedPtr<FNiagaraSystemViewModel>& ViewModel);
 
 	/**
 	 * Read the module stack of one Niagara System.
@@ -62,7 +62,7 @@ namespace UEAgentKitNiagaraStack
 	 * On success OutResult holds the full payload and true is returned.
 	 * On failure OutFailure/OutMessage describe the reason and false is returned.
 	 */
-	bool ReadModuleStack(
+	UEAGENTKITEDITOR_API bool ReadModuleStack(
 		const FReadRequest& Request,
 		TSharedPtr<FJsonObject>& OutResult,
 		EReadFailure& OutFailure,

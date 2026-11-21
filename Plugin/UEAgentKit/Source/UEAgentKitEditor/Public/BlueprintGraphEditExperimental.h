@@ -126,7 +126,7 @@ namespace UEAgentKitBlueprintGraphEditExperimental
 	 * pin contract are the same ones the standalone graph edit tool applies.  That
 	 * is why this function needs the Blueprint and not only the graph.
 	 */
-	bool TryResolveAtomicNodeOperation(
+	UEAGENTKITEDITOR_API bool TryResolveAtomicNodeOperation(
 		UBlueprint* Blueprint,
 		UEdGraph* Graph,
 		FAtomicNodeOperation& InOutOperation,
@@ -143,7 +143,7 @@ namespace UEAgentKitBlueprintGraphEditExperimental
 	 * and OutCreatedGuids is emptied, so an empty result always means "this call
 	 * wrote nothing".
 	 */
-	bool TryApplyAtomicNodeOperations(
+	UEAGENTKITEDITOR_API bool TryApplyAtomicNodeOperations(
 		UBlueprint* Blueprint,
 		UEdGraph* Graph,
 		const TArray<FAtomicNodeOperation>& Operations,
@@ -155,7 +155,7 @@ namespace UEAgentKitBlueprintGraphEditExperimental
 	 * Read every operation's node back; bExpectAfter selects "exists with the
 	 * resolved class/position/pin contract" or "does not exist any more".
 	 */
-	bool TryCheckAtomicNodeOperations(
+	UEAGENTKITEDITOR_API bool TryCheckAtomicNodeOperations(
 		UEdGraph* Graph,
 		const TArray<FAtomicNodeOperation>& Operations,
 		bool bExpectAfter,
@@ -169,7 +169,7 @@ namespace UEAgentKitBlueprintGraphEditExperimental
 	 * restored.  Returns false when a node survives its own removal, which means
 	 * the caller cannot claim a clean restore.
 	 */
-	bool TryRestoreAtomicNodeOperations(
+	UEAGENTKITEDITOR_API bool TryRestoreAtomicNodeOperations(
 		UBlueprint* Blueprint,
 		UEdGraph* Graph,
 		const TArray<FAtomicNodeOperation>& Operations,
@@ -188,7 +188,7 @@ namespace UEAgentKitBlueprintGraphEditExperimental
 	 * the node position) and wider in exactly those two respects, so the two
 	 * together cover structure and defaults.  Pin defaults are NOT hashed here.
 	 */
-	FString ComputeAtomicNodeStateFingerprint(UEdGraph* Graph);
+	UEAGENTKITEDITOR_API FString ComputeAtomicNodeStateFingerprint(UEdGraph* Graph);
 
 	/**
 	 * One edge operation (create, or remove when `bDisconnect`) resolved against
@@ -277,7 +277,7 @@ namespace UEAgentKitBlueprintGraphEditExperimental
 	 * link on its target input; the K2 create-connection response is irrelevant
 	 * when nothing is created.
 	 */
-	bool TryResolveAtomicEdgeOperation(
+	UEAGENTKITEDITOR_API bool TryResolveAtomicEdgeOperation(
 		UEdGraph* Graph,
 		FAtomicEdgeOperation& InOutOperation,
 		FTempNodeResolver ResolveTempNode,
@@ -295,7 +295,7 @@ namespace UEAgentKitBlueprintGraphEditExperimental
 	 * before returning false.  No transaction is opened here and the package Dirty
 	 * bit is not touched here.
 	 */
-	bool TryApplyAtomicEdgeOperations(
+	UEAGENTKITEDITOR_API bool TryApplyAtomicEdgeOperations(
 		UBlueprint* Blueprint,
 		UEdGraph* Graph,
 		TArray<FAtomicEdgeOperation>& InOutOperations,
@@ -309,7 +309,7 @@ namespace UEAgentKitBlueprintGraphEditExperimental
 	 * a patch created still verifies.  A `bDisconnect` operation expects the
 	 * opposite: gone after Apply, present after Undo.
 	 */
-	bool TryCheckAtomicEdgeOperations(
+	UEAGENTKITEDITOR_API bool TryCheckAtomicEdgeOperations(
 		UEdGraph* Graph,
 		const TArray<FAtomicEdgeOperation>& Operations,
 		bool bExpectAfter,
@@ -324,7 +324,7 @@ namespace UEAgentKitBlueprintGraphEditExperimental
 	 * disconnect, already back) counts as restored.  Returns false when an edge
 	 * survives its own removal or fails to come back.
 	 */
-	bool TryRestoreAtomicEdgeOperations(
+	UEAGENTKITEDITOR_API bool TryRestoreAtomicEdgeOperations(
 		UBlueprint* Blueprint,
 		UEdGraph* Graph,
 		const TArray<FAtomicEdgeOperation>& Operations,
@@ -340,5 +340,5 @@ namespace UEAgentKitBlueprintGraphEditExperimental
 	 * the three hashes that identifies edge ENDPOINTS: the pin-default state hash
 	 * records only per-pin link COUNTS, and the node hash records no links at all.
 	 */
-	FString ComputeAtomicEdgeStateFingerprint(UEdGraph* Graph);
+	UEAGENTKITEDITOR_API FString ComputeAtomicEdgeStateFingerprint(UEdGraph* Graph);
 }

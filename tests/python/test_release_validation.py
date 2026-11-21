@@ -69,7 +69,7 @@ class ReleaseValidationTests(unittest.TestCase):
     def test_native_project_sources_do_not_claim_epic_copyright(self) -> None:
         # UEAgentKit's project-authored Native R1 files accidentally inherited
         # a file header from the UE plugin template. Root LICENSE covers them.
-        native_root = ROOT / "Plugin" / "UEAgentKit" / "Source" / "UEAgentKitEditor"
+        native_root = ROOT / "Plugin" / "UEAgentKit" / "Source"
         protected = "Copyright Epic Games, Inc. All Rights Reserved."
         sources = [
             path
@@ -115,6 +115,7 @@ class ReleaseValidationTests(unittest.TestCase):
         self.assertIn('Where-Object { $_.Extension -ieq ".pdb" }', script)
         self.assertIn("Debug symbol remains in plugin release package", script)
         self.assertIn('"Binaries\\Win64\\UnrealEditor-UEAgentKitEditor.dll"', script)
+        self.assertIn('"Binaries\\Win64\\UnrealEditor-UEAgentKitEditorTests.dll"', script)
         self.assertIn('"Binaries\\Win64\\UnrealEditor.modules"', script)
         self.assertIn("$AllowedTopLevelNames", script)
         self.assertIn("Unexpected top-level plugin package entries", script)

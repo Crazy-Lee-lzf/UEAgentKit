@@ -65,7 +65,7 @@ namespace UEAgentKitNiagaraStack
 		double CompileTimeoutSeconds = 30.0;
 	};
 
-	const TCHAR* WriteFailureCode(EWriteFailure Failure);
+	UEAGENTKITEDITOR_API const TCHAR* WriteFailureCode(EWriteFailure Failure);
 
 	/**
 	 * Set one Local module input value.
@@ -74,7 +74,7 @@ namespace UEAgentKitNiagaraStack
 	 * failure nothing is written, the package is not dirtied and no transaction is
 	 * left in the undo stack.
 	 */
-	bool SetModuleInput(
+	UEAGENTKITEDITOR_API bool SetModuleInput(
 		const FWriteRequest& Request,
 		TSharedPtr<FJsonObject>& OutResult,
 		EWriteFailure& OutFailure,

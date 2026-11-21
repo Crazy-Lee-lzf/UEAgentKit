@@ -5,9 +5,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 PRIVATE = ROOT / "Plugin" / "UEAgentKit" / "Source" / "UEAgentKitEditor" / "Private"
-P3_TEST = PRIVATE / "BlueprintGraphLayoutP3Test.cpp"
+PUBLIC = ROOT / "Plugin" / "UEAgentKit" / "Source" / "UEAgentKitEditor" / "Public"
+TESTS_PRIVATE = ROOT / "Plugin" / "UEAgentKit" / "Source" / "UEAgentKitEditorTests" / "Private"
+P3_TEST = TESTS_PRIVATE / "BlueprintGraphLayoutP3Test.cpp"
 APPLY = PRIVATE / "BlueprintGraphLayoutApply.cpp"
-HEADER = PRIVATE / "BlueprintGraphLayoutApply.h"
+HEADER = PUBLIC / "BlueprintGraphLayoutApply.h"
 
 
 class GraphLayoutP3SourceContractTests(unittest.TestCase):
@@ -17,7 +19,7 @@ class GraphLayoutP3SourceContractTests(unittest.TestCase):
         cls.apply = APPLY.read_text(encoding="utf-8")
         cls.header = HEADER.read_text(encoding="utf-8")
         cls.bridge = (PRIVATE / "EditorBridge.cpp").read_text(encoding="utf-8")
-        cls.bridge_header = (PRIVATE / "EditorBridge.h").read_text(encoding="utf-8")
+        cls.bridge_header = (PUBLIC / "EditorBridge.h").read_text(encoding="utf-8")
 
     def test_preflight_contract_is_a_real_editor_automation_test(self) -> None:
         self.assertIn('"UEAgentKit.GraphLayout.PreflightContract"', self.test)

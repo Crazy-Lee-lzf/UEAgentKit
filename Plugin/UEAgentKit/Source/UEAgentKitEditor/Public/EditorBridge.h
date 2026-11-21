@@ -20,7 +20,7 @@ namespace UEAgentKitBlueprintEdit
 	class FBlueprintEditSessionManager;
 }
 
-class FUEAgentKitEditorBridge final
+class UEAGENTKITEDITOR_API FUEAgentKitEditorBridge final
 {
 public:
 	FUEAgentKitEditorBridge();

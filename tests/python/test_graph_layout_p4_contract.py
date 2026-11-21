@@ -27,7 +27,8 @@ from p4_algorithm_handoff import (  # noqa: E402
 )
 
 PRIVATE = ROOT / "Plugin" / "UEAgentKit" / "Source" / "UEAgentKitEditor" / "Private"
-P4_TEST = PRIVATE / "BlueprintGraphLayoutP4Test.cpp"
+TESTS_PRIVATE = ROOT / "Plugin" / "UEAgentKit" / "Source" / "UEAgentKitEditorTests" / "Private"
+P4_TEST = TESTS_PRIVATE / "BlueprintGraphLayoutP4Test.cpp"
 BRIDGE = PRIVATE / "EditorBridge.cpp"
 FIXTURE = ROOT / "tests" / "fixtures" / "graph_contracts" / "bpctx_export_linear.json"
 # Real UE 5.6.1 full export from the disposable P4 host fixture.  The two

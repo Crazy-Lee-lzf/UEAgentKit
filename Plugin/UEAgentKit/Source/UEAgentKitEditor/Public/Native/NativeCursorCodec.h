@@ -33,13 +33,13 @@ namespace UEAgentKitNativeCursor
 	constexpr int32 CursorTtlSeconds = 900;
 	constexpr int32 MacBytes = 16;
 
-	bool Encode(
+	UEAGENTKITEDITOR_API bool Encode(
 		const FNativeCursorPayload& Payload,
 		const TArray<uint8>& Key,
 		FString& OutToken,
 		FString& OutErrorCode);
 
-	bool Decode(
+	UEAGENTKITEDITOR_API bool Decode(
 		const FString& Token,
 		const TArray<uint8>& Key,
 		int64 NowUnix,
@@ -47,7 +47,7 @@ namespace UEAgentKitNativeCursor
 		FString& OutErrorCode,
 		FString& OutErrorMessage);
 
-	FString Base64UrlEncode(const uint8* Data, int64 Length);
+	UEAGENTKITEDITOR_API FString Base64UrlEncode(const uint8* Data, int64 Length);
 
-	bool Base64UrlDecode(const FString& Text, TArray<uint8>& OutBytes, FString& OutErrorCode);
+	UEAGENTKITEDITOR_API bool Base64UrlDecode(const FString& Text, TArray<uint8>& OutBytes, FString& OutErrorCode);
 }

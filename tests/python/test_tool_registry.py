@@ -443,8 +443,9 @@ class ToolRegistryTests(unittest.TestCase):
         self.assertIn("RegisterPropertyLiveWriteOperations", live_registry)
         self.assertIn("RegisterMaterialLiveWriteOperations", live_registry)
         self.assertIn("RegisterDataTableLiveWriteOperations", live_registry)
+        public_root = ROOT / "Plugin" / "UEAgentKit" / "Source" / "UEAgentKitEditor" / "Public"
         registry_header = (private_root / "LiveWriteOperationRegistry.h").read_text(encoding="utf-8")
-        bridge_header = (private_root / "EditorBridge.h").read_text(encoding="utf-8")
+        bridge_header = (public_root / "EditorBridge.h").read_text(encoding="utf-8")
         bridge_core = (private_root / "EditorBridge.cpp").read_text(encoding="utf-8")
         self.assertIn("TSharedPtr<FJsonObject> Target", registry_header)
         self.assertIn("TArray<FString> RequiredTargetFields", registry_header)

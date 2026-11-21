@@ -6,7 +6,7 @@ class FJsonObject;
 class FUEAgentKitEditorBridge;
 class FUEAgentKitLayoutBrokerClient;
 
-struct FUEAgentKitNativeLayoutPreviewConfig
+struct UEAGENTKITEDITOR_API FUEAgentKitNativeLayoutPreviewConfig
 {
 	bool bNativeLayoutPreview = false;
 	bool bNativeToolRegistry = false;
@@ -30,7 +30,7 @@ struct FUEAgentKitNativeLayoutPreviewOutcome
  * and has no menu.  Callers opt in explicitly (future M3); the automation test
  * uses the test seam with a real P9 snapshot.
  */
-class FUEAgentKitNativeLayoutPreviewService final
+class UEAGENTKITEDITOR_API FUEAgentKitNativeLayoutPreviewService final
 {
 public:
 	explicit FUEAgentKitNativeLayoutPreviewService(FUEAgentKitEditorBridge* InBridge);
