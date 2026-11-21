@@ -59,6 +59,10 @@ class DoctorTests(unittest.TestCase):
             json.dumps({"FileVersion": 3, "VersionName": "0.9.0"}),
             encoding="utf-8",
         )
+        binaries_dir = plugin_dir / "Binaries" / "Win64"
+        binaries_dir.mkdir(parents=True)
+        (binaries_dir / "UnrealEditor-UEAgentKitEditor.dll").write_bytes(b"MZ")
+        (binaries_dir / "UnrealEditor-UEAgentKitEditorTests.dll").write_bytes(b"MZ")
         config_dir = self.project_dir / "Config"
         config_dir.mkdir()
         (config_dir / "DefaultEngine.ini").write_text(
@@ -107,6 +111,8 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual(by_id["index_database"]["status"], "ok")
         self.assertEqual(by_id["memory_database"]["status"], "ok")
         self.assertEqual(by_id["project_and_plugin"]["status"], "ok")
+        self.assertTrue(by_id["project_and_plugin"]["details"]["editorDllFound"])
+        self.assertTrue(by_id["project_and_plugin"]["details"]["editorTestsDllFound"])
         self.assertEqual(by_id["default_engine_ini"]["status"], "ok")
         self.assertTrue(by_id["default_engine_ini"]["details"]["switches"]["ExperimentalGraphPatchEdit"])
         self.assertFalse(by_id["default_engine_ini"]["details"]["switches"]["SubprocessWorkflow"])
@@ -160,6 +166,27 @@ class DoctorTests(unittest.TestCase):
         fail_payload, fail_exit = cli.run(fail_args)
         self.assertEqual(fail_exit, 1)
         self.assertFalse(fail_payload["ok"])
+
+    def test_doctor_warns_when_plugin_dlls_are_missing(self) -> None:
+        dll_path = (
+            self.project_dir
+            / "Plugins"
+            / "UEAgentKit"
+            / "Binaries"
+            / "Win64"
+            / "UnrealEditor-UEAgentKitEditor.dll"
+        )
+        dll_path.unlink()
+        report = run_doctor(
+            project_path=self.uproject,
+            database=self.db_path,
+            memory_database=self.memory_db_path,
+            policy_path=self.policy_path,
+        )
+        by_id = {item["id"]: item for item in report["checks"]}
+        self.assertEqual(by_id["project_and_plugin"]["status"], "warn")
+        self.assertFalse(by_id["project_and_plugin"]["details"]["editorDllFound"])
+        self.assertTrue(by_id["project_and_plugin"]["fix"])
 
 
 if __name__ == "__main__":

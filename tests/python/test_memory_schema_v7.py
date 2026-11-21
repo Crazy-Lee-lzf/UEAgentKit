@@ -757,6 +757,30 @@ class FailClosedTests(_V6Fixture):
             self.assertEqual(get_schema_version(connection), CURRENT_MEMORY_SCHEMA_VERSION)
             self.assertEqual(self._ids(connection, "\u62a4\u7532"), [RECORD_IDS["han"]])
 
+    def test_corrupted_v7_database_fails_closed_without_bumping_user_version(self) -> None:
+        corrupted = self.root / "corrupted-v7.sqlite3"
+        with open_project_memory_database(corrupted) as connection:
+            self.assertEqual(get_schema_version(connection), CURRENT_MEMORY_SCHEMA_VERSION)
+        raw = sqlite3.connect(corrupted)
+        try:
+            raw.execute("DROP TABLE memory_aliases")
+            raw.execute("DROP TRIGGER memory_records_ai")
+            raw.execute("DELETE FROM memory_schema_migrations WHERE version = 8")
+            raw.execute("PRAGMA user_version = 7")
+            raw.commit()
+        finally:
+            raw.close()
+
+        with self.assertRaisesRegex(RuntimeError, "schema 7 is incomplete"):
+            with open_project_memory_database(corrupted):
+                pass
+
+        check = sqlite3.connect(corrupted)
+        try:
+            self.assertEqual(int(check.execute("PRAGMA user_version").fetchone()[0]), 7)
+        finally:
+            check.close()
+
 
 class FreshSchemaV7Tests(unittest.TestCase):
     def setUp(self) -> None:

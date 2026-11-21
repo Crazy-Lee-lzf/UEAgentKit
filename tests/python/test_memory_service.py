@@ -906,11 +906,35 @@ class ProjectMemoryServiceTests(unittest.TestCase):
             [],
         )
 
-        # Returned hint records had their hit_count incremented.
+        # R0 read-only piggyback hints must NOT mutate SQLite hit_count.
         self.assertEqual(
             self.service.get_record(exact_rule.record_id, record_hit=False).hit_count,
-            1,
+            0,
         )
+
+    def test_get_injection_context_enforces_recall_deadline(self) -> None:
+        from ue_agent_kit.memory_context import get_injection_context
+        from ue_agent_kit.project_memory import open_project_memory_database
+
+        self.service.add_record(
+            self.draft(
+                record_type=MemoryRecordType.PROJECT_RULE,
+                subject_key="rule:deadline-check",
+                title="Deadline test rule",
+                body="Always bound recall.",
+            )
+        )
+        with open_project_memory_database(self.service.database_path, readonly=True) as conn:
+            result = get_injection_context(
+                conn,
+                project_key=self.service.project_key,
+                query="deadline",
+                deadline_ms=0,
+            )
+        self.assertFalse(result["available"])
+        self.assertEqual(result["reason"], "recall-deadline-exceeded")
+        self.assertTrue(result["truncated"])
+        self.assertTrue(result["budgetExhausted"])
 
 
 if __name__ == "__main__":

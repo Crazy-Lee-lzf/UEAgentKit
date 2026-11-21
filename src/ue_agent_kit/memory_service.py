@@ -733,12 +733,15 @@ class ProjectMemoryService:
         *,
         max_hints: int = 3,
     ) -> list[dict[str, str]]:
-        with open_project_memory_database(self.database_path) as connection:
+        if not self.database_path.is_file():
+            return []
+        with open_project_memory_database(self.database_path, readonly=True) as connection:
             return get_memory_hints_for_paths(
                 connection,
                 project_key=self.project_key,
                 paths=paths,
                 max_hints=max_hints,
+                record_hit=False,
             )
 
     def maintain(

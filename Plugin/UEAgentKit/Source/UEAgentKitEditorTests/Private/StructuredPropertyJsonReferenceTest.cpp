@@ -1,4 +1,7 @@
 #include "CoreMinimal.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
+
 #include "Dom/JsonObject.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/ScopeExit.h"
@@ -246,3 +249,5 @@ bool FUEAgentKitStructuredObjectReferenceTest::RunTest(const FString& Parameters
 
 	return true;
 }
+
+#endif // WITH_DEV_AUTOMATION_TESTS

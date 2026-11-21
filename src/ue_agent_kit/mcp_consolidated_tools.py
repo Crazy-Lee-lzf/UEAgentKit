@@ -763,7 +763,7 @@ def register_memory_read_tool(
 
         try:
             handler_name, params = _memory_read_call(locals(), action)
-            return handlers[handler_name](**params)
+            return _normalize_facade_result(handlers[handler_name](**params), "ue_memory", action)
         except (TypeError, ValueError, RuntimeError) as exc:
             return error_response("ue_memory", exc, read_only=True)
 
@@ -814,7 +814,7 @@ def register_memory_write_tool(
 
         try:
             handler_name, params = _memory_write_call(locals(), action)
-            return handlers[handler_name](**params)
+            return _normalize_facade_result(handlers[handler_name](**params), "ue_memory_write", action)
         except (TypeError, ValueError, RuntimeError) as exc:
             return error_response("ue_memory_write", exc, read_only=False)
 
@@ -909,7 +909,7 @@ def register_asset_property_tool(
 
         try:
             handler_name, params = _asset_property_call(locals(), action)
-            return handlers[handler_name](**params)
+            return _normalize_facade_result(handlers[handler_name](**params), "ue_asset_property", action)
         except (TypeError, ValueError, RuntimeError) as exc:
             return error_response("ue_asset_property", exc, read_only=False)
 
@@ -990,7 +990,7 @@ def register_live_write_tool(
 
         try:
             handler_name, params = _live_write_call(locals(), action)
-            return handlers[handler_name](**params)
+            return _normalize_facade_result(handlers[handler_name](**params), "ue_live_write", action)
         except (TypeError, ValueError, RuntimeError) as exc:
             return error_response("ue_live_write", exc, read_only=False)
 
@@ -1058,7 +1058,7 @@ def register_change_set_tool(
 
         try:
             handler_name, params = _change_set_call(locals(), action)
-            return handlers[handler_name](**params)
+            return _normalize_facade_result(handlers[handler_name](**params), "ue_change_set", action)
         except (TypeError, ValueError, RuntimeError) as exc:
             return error_response("ue_change_set", exc, read_only=False)
 
@@ -1120,7 +1120,7 @@ def register_patch_tool(
 
         try:
             handler_name, params = _patch_call(locals(), action)
-            return handlers[handler_name](**params)
+            return _normalize_facade_result(handlers[handler_name](**params), "ue_patch", action)
         except (TypeError, ValueError, RuntimeError) as exc:
             return error_response("ue_patch", exc, read_only=False)
 
@@ -1192,6 +1192,17 @@ BLUEPRINT_EDIT_REQUIRED: dict[str, tuple[str, ...]] = {
 }
 
 
+def _normalize_facade_result(result: Any, facade_tool: str, action: str) -> Any:
+    """Ensure facade responses always advertise the public facade tool name and action."""
+    if isinstance(result, dict):
+        normalized = dict(result)
+        if "tool" in normalized:
+            normalized["tool"] = facade_tool
+        normalized.setdefault("action", action)
+        return normalized
+    return result
+
+
 def _dispatch_with_required(
     raw: dict[str, Any],
     action: str,
@@ -1242,7 +1253,7 @@ def register_set_property_tool(
             handler_name, params = _dispatch_with_required(
                 locals(), action, SET_PROPERTY_ACTIONS, SET_PROPERTY_REQUIRED, "ue_set_property"
             )
-            return handlers[handler_name](**params)
+            return _normalize_facade_result(handlers[handler_name](**params), "ue_set_property", action)
         except (TypeError, ValueError, RuntimeError) as exc:
             return error_response("ue_set_property", exc, read_only=False)
 
@@ -1282,7 +1293,7 @@ def register_blueprint_edit_tool(
             handler_name, params = _dispatch_with_required(
                 locals(), action, BLUEPRINT_EDIT_ACTIONS, BLUEPRINT_EDIT_REQUIRED, "ue_blueprint_edit"
             )
-            return handlers[handler_name](**params)
+            return _normalize_facade_result(handlers[handler_name](**params), "ue_blueprint_edit", action)
         except (TypeError, ValueError, RuntimeError) as exc:
             return error_response("ue_blueprint_edit", exc, read_only=False)
 

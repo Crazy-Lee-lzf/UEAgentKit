@@ -344,20 +344,30 @@ def _assert_migration_start_state(connection: sqlite3.Connection, current_versio
             "Project Memory database has tables but no schema version; refusing to initialize "
             "over a partial database. Restore a backup instead."
         )
-    if current_version != 6:
+    if current_version not in {6, 7}:
         return
     missing_tables = sorted(_V6_REQUIRED_TABLES - tables)
     record_columns = set(_table_columns(connection, "memory_records"))
-    missing_columns = sorted(_V6_REQUIRED_RECORD_COLUMNS - record_columns)
+    required_record_columns = (
+        _V6_REQUIRED_RECORD_COLUMNS | {"search_text"}
+        if current_version == 7
+        else _V6_REQUIRED_RECORD_COLUMNS
+    )
+    missing_columns = sorted(required_record_columns - record_columns)
     triggers = _sqlite_object_names(connection, "trigger")
     missing_triggers = sorted(_V6_REQUIRED_FTS_TRIGGERS - triggers)
     applied_versions = {
         int(row[0])
         for row in connection.execute("SELECT version FROM memory_schema_migrations")
     }
-    missing_versions = sorted(set(range(1, 7)) - applied_versions)
-    if "search_text" in record_columns:
+    missing_versions = sorted(set(range(1, current_version + 1)) - applied_versions)
+    if current_version == 6 and "search_text" in record_columns:
         missing_columns.append("unexpected-column:search_text")
+    if current_version == 7:
+        fts_columns = set(_table_columns(connection, "memory_records_fts"))
+        for col in _MEMORY_FTS_COLUMNS:
+            if col not in fts_columns:
+                missing_columns.append(f"fts-column:{col}")
     missing = [
         *(f"table:{name}" for name in missing_tables),
         *(f"column:{name}" for name in missing_columns),
@@ -366,10 +376,10 @@ def _assert_migration_start_state(connection: sqlite3.Connection, current_versio
     ]
     if missing:
         raise RuntimeError(
-            "Project Memory schema 6 is incomplete; refusing to migrate. "
+            f"Project Memory schema {current_version} is incomplete; refusing to migrate. "
             "Missing or inconsistent objects: "
             + ", ".join(missing)
-            + ". Restore the v6 backup and re-run the migration."
+            + f". Restore the v{current_version} backup and re-run the migration."
         )
 
 
@@ -2410,9 +2420,16 @@ def get_memory_hints_for_paths(
     project_key: str,
     paths: Sequence[str],
     max_hints: int = 3,
-    record_hit: bool = True,
+    record_hit: bool = False,
+    candidate_limit: int = 128,
+    deadline_ms: float = 150.0,
 ) -> list[dict[str, str]]:
     """Fast exact/parent-prefix scope lookup on active unarchived ``valid`` records.
+
+    Purely read-only by default (``record_hit=False``) so R0 read tools never mutate the
+    SQLite memory database. Candidate discovery is bounded by SQL pre-filtering on
+    ``memory_scopes`` / ``memory_revisions``, ``candidate_limit``, and a monotonic
+    ``deadline_ms`` budget.
 
     Ordering priority:
     1. Exact asset/file scope match over parent directory prefix match.
@@ -2421,6 +2438,8 @@ def get_memory_hints_for_paths(
 
     Returns at most ``max_hints`` compact entries of shape ``{"id", "type", "title"}``.
     """
+    import time
+
     normalized_project = _require_text(project_key, "project_key")
     if isinstance(max_hints, bool) or not isinstance(max_hints, int) or max_hints < 1:
         return []
@@ -2433,6 +2452,7 @@ def get_memory_hints_for_paths(
 
     exact_keys: set[str] = set()
     parent_keys: set[str] = set()
+    pkg_prefixes: set[str] = set()
     for raw in raw_paths:
         if not isinstance(raw, str):
             continue
@@ -2445,6 +2465,7 @@ def get_memory_hints_for_paths(
             continue
         exact_keys.add(lowered)
         exact_keys.add(pkg)
+        pkg_prefixes.add(pkg)
         if pkg.startswith("/game/"):
             parts = pkg.split("/")
             # parts: ["", "game", "dir1", ..., "asset"] -> exclude bare "/game"
@@ -2458,8 +2479,24 @@ def get_memory_hints_for_paths(
     if not exact_keys:
         return []
 
+    deadline = time.monotonic() + max(0.0, float(deadline_ms)) / 1000.0
+    effective_limit = max(1, min(int(candidate_limit), 512))
+    lookup_keys = sorted(exact_keys | parent_keys)
+    key_placeholders = ",".join("?" for _ in lookup_keys)
+    sorted_prefixes = sorted(pkg_prefixes)
+    like_clauses_scope = " OR ".join("LOWER(TRIM(s.scope_key)) LIKE ?" for _ in sorted_prefixes)
+    like_clauses_rev = " OR ".join("LOWER(TRIM(rv.asset_path)) LIKE ?" for _ in sorted_prefixes)
+    like_params = [f"{prefix}.%" for prefix in sorted_prefixes]
+
+    scope_where = f"LOWER(TRIM(s.scope_key)) IN ({key_placeholders})"
+    if like_clauses_scope:
+        scope_where = f"({scope_where} OR {like_clauses_scope})"
+    rev_where = f"LOWER(TRIM(rv.asset_path)) IN ({key_placeholders})"
+    if like_clauses_rev:
+        rev_where = f"({rev_where} OR {like_clauses_rev})"
+
     rows = connection.execute(
-        """
+        f"""
         SELECT
             r.record_id,
             r.record_type,
@@ -2470,11 +2507,31 @@ def get_memory_hints_for_paths(
           AND r.status = 'valid'
           AND COALESCE(r.archived_at_utc, '') = ''
           AND r.record_type IN ('projectRule', 'knownIssue', 'decisionRecord', 'projectFact')
+          AND (
+              EXISTS (
+                  SELECT 1 FROM memory_scopes AS s
+                  WHERE s.record_id = r.record_id
+                    AND {scope_where}
+              )
+              OR EXISTS (
+                  SELECT 1 FROM memory_revisions AS rv
+                  WHERE rv.record_id = r.record_id
+                    AND {rev_where}
+              )
+          )
         ORDER BY r.updated_at_utc DESC, r.record_id ASC
+        LIMIT ?
         """,
-        (normalized_project,),
+        (
+            normalized_project,
+            *lookup_keys,
+            *like_params,
+            *lookup_keys,
+            *like_params,
+            effective_limit,
+        ),
     ).fetchall()
-    if not rows:
+    if not rows or time.monotonic() >= deadline:
         return []
 
     candidate_ids = [str(row[0]) for row in rows]

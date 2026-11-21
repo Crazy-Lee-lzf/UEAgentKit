@@ -294,6 +294,13 @@ def _check_project_and_plugin(
     repo_version = _read_uplugin_version(repo_uplugin)
     plugin_version = _read_uplugin_version(found_uplugin) if found_uplugin is not None else ""
 
+    editor_dll_found = False
+    editor_tests_dll_found = False
+    if found_uplugin is not None:
+        binaries_win64 = found_uplugin.parent / "Binaries" / "Win64"
+        editor_dll_found = (binaries_win64 / "UnrealEditor-UEAgentKitEditor.dll").is_file()
+        editor_tests_dll_found = (binaries_win64 / "UnrealEditor-UEAgentKitEditorTests.dll").is_file()
+
     details: dict[str, Any] = {
         "projectPath": str(resolved_project),
         "projectName": resolved_project.stem,
@@ -302,6 +309,8 @@ def _check_project_and_plugin(
         "repoPluginVersion": repo_version,
         "listedInUproject": listed_in_uproject,
         "enabledInUproject": enabled_in_uproject,
+        "editorDllFound": editor_dll_found,
+        "editorTestsDllFound": editor_tests_dll_found,
     }
     if resolved_engine is not None:
         cmd_exe = resolved_engine / "Engine" / "Binaries" / "Win64" / "UnrealEditor-Cmd.exe"
@@ -338,6 +347,19 @@ def _check_project_and_plugin(
             "warn",
             f"Project plugin version {plugin_version} differs from repo version {repo_version}.",
             fix="Re-sync and rebuild the UEAgentKit plugin (`scripts\\BuildPluginDirect.cmd`) so C++ bridge matches Python MCP.",
+            details=details,
+        )
+    if found_uplugin is not None and (not editor_dll_found or not editor_tests_dll_found):
+        missing_dlls = []
+        if not editor_dll_found:
+            missing_dlls.append("UnrealEditor-UEAgentKitEditor.dll")
+        if not editor_tests_dll_found:
+            missing_dlls.append("UnrealEditor-UEAgentKitEditorTests.dll")
+        return _check_entry(
+            "project_and_plugin",
+            "warn",
+            f"UEAgentKit plugin manifest is present, but compiled binary missing: {', '.join(missing_dlls)}.",
+            fix="Build the dual-module plugin via `scripts\\BuildPluginDirect.cmd` and copy/install into the project Plugins/UEAgentKit directory.",
             details=details,
         )
     return _check_entry(

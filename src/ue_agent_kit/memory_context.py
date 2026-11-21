@@ -1346,6 +1346,7 @@ def get_injection_context(
     index_snapshot_id: str = "",
     max_chars: int = INJECTION_MAX_CONTENT_CHARS,
     max_estimated_tokens: int = INJECTION_MAX_ESTIMATED_TOKENS,
+    deadline_ms: int = RECALL_DEADLINE_MS,
 ) -> dict[str, Any]:
     """Direct real-time bounded query against live ``memory_records`` + ``memory_scopes``.
 
@@ -1354,8 +1355,8 @@ def get_injection_context(
     Excludes ephemeral ``taskRecord`` and ``runtimeEvidence`` by default, prioritizes
     scope matches (``asset_paths`` / parent directories / ``asset_classes``), record
     type priority (``projectRule`` / ``knownIssue`` / ``decisionRecord`` over
-    ``projectFact``), and FTS5/CJK query matches, and enforces a strict token/char
-    budget (~800 estimated tokens / 3200 chars).
+    ``projectFact``), and FTS5/CJK query matches, and enforces a strict time and
+    token/char budget (300ms / ~800 estimated tokens / 3200 chars).
     """
     _ = index_snapshot_id
     normalized_project = project_key.strip() if isinstance(project_key, str) else ""
@@ -1365,9 +1366,40 @@ def get_injection_context(
         raise ValueError("max_chars must be an integer.")
     if isinstance(max_estimated_tokens, bool) or not isinstance(max_estimated_tokens, int):
         raise ValueError("max_estimated_tokens must be an integer.")
+    if isinstance(deadline_ms, bool) or not isinstance(deadline_ms, int) or deadline_ms < 0:
+        raise ValueError("deadline_ms must be a non-negative integer.")
 
     effective_max_chars = max(0, min(max_chars, INJECTION_MAX_CONTENT_CHARS))
     effective_max_tokens = max(0, min(max_estimated_tokens, INJECTION_MAX_ESTIMATED_TOKENS))
+    effective_deadline_ms = min(deadline_ms, RECALL_DEADLINE_MS)
+    deadline = time.monotonic() + (effective_deadline_ms / 1000.0)
+    deadline_exceeded = False
+
+    def _time_exhausted() -> bool:
+        nonlocal deadline_exceeded
+        if effective_deadline_ms == 0 or time.monotonic() >= deadline:
+            deadline_exceeded = True
+            return True
+        return False
+
+    if _time_exhausted():
+        return {
+            "available": False,
+            "stale": False,
+            "reason": "recall-deadline-exceeded",
+            "snapshotId": "",
+            "injectionHash": "",
+            "text": "",
+            "l3Count": 0,
+            "l2Count": 0,
+            "totalL3Count": 0,
+            "totalL2Count": 0,
+            "contentChars": 0,
+            "estimatedTokens": 0,
+            "truncated": True,
+            "budgetExhausted": True,
+            "recordIds": [],
+        }
 
     exact_asset_keys: set[str] = set()
     parent_dir_prefixes: set[str] = set()
@@ -1534,6 +1566,8 @@ def get_injection_context(
     total_l2 = 0
 
     for row in rows:
+        if _time_exhausted():
+            break
         record_id = str(row["record_id"])
         record_type = str(row["record_type"])
         subject_key = str(row["subject_key"])
@@ -1673,9 +1707,12 @@ def get_injection_context(
     l3_count = 0
     l2_count = 0
     l2_chars = 0
-    truncated = False
+    truncated = deadline_exceeded
 
     for _, candidate in scored_candidates:
+        if _time_exhausted():
+            truncated = True
+            break
         layer = candidate["layer"]
         record_type = candidate["record_type"]
         body_limit = (
@@ -1751,6 +1788,7 @@ def get_injection_context(
         "contentChars": content_chars,
         "estimatedTokens": estimated_tokens,
         "truncated": truncated,
+        "budgetExhausted": deadline_exceeded,
         "recordIds": selected_record_ids,
     }
 
