@@ -143,7 +143,10 @@ class P6ReadToolContractTest(unittest.TestCase):
         self.assertIn("PluginBinaryHash", handler)
         self.assertNotIn('TEXT("editor.applyBlueprintGraphLayout")', bridge)
         self.assertNotIn('TEXT("editor.saveBlueprintGraphLayout")', bridge)
-        self.assertIn("editor.applyBlueprintGraphLayoutTestOnly", bridge)
+        self.assertNotIn("editor.applyBlueprintGraphLayoutTestOnly", bridge)
+        self.assertNotIn("editor.saveBlueprintGraphLayoutTestOnly", bridge)
+        self.assertNotIn("editor.applyBlueprintGraphLayoutP8TestOnly", bridge)
+        self.assertNotIn("editor.applyBlueprintGraphLayoutP9TestOnly", bridge)
         self.assertNotIn("UEAgentKitBlueprintGraphLayout::TryApply(", handler)
 
     def test_mcp_capability_contract_is_explicit(self) -> None:

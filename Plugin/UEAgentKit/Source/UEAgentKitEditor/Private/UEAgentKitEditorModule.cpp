@@ -1,8 +1,4 @@
 #include "EditorBridge.h"
-#include "BlueprintGraphLayoutP8Menu.h"
-#include "BlueprintGraphLayoutP8TestOnly.h"
-#include "BlueprintGraphLayoutP9Menu.h"
-#include "BlueprintGraphLayoutP9TestOnly.h"
 #include "NativePreviewMenuSettings.h"
 #include "Native/NativeGraphMenuBinding.h"
 #include "Native/NativeNodeRegistry.h"
@@ -30,16 +26,6 @@ public:
 
 			EditorBridge = MakeUnique<FUEAgentKitEditorBridge>();
 			EditorBridge->Start();
-			if (UEAgentKitBlueprintGraphLayoutP8::IsTestOnlyWriteAvailable())
-			{
-				GraphLayoutP8Menu = MakeShared<FUEAgentKitGraphLayoutP8Menu>(EditorBridge.Get());
-				GraphLayoutP8Menu->Startup();
-			}
-			if (UEAgentKitBlueprintGraphLayoutP9::IsTestOnlyWriteAvailable())
-			{
-				GraphLayoutP9Menu = MakeShared<FUEAgentKitGraphLayoutP9Menu>(EditorBridge.Get());
-				GraphLayoutP9Menu->Startup();
-			}
 			// T7 is opt-in only in active mode.  Shadow deliberately has no UI;
 			// its read-only registry remains available through native.invoke.
 			if (FUEAgentKitNativeGraphMenu::IsModeEligible(NativeRegistry.GetMode())
@@ -62,16 +48,6 @@ public:
 			NativeGraphMenu->Shutdown();
 			NativeGraphMenu.Reset();
 		}
-		if (GraphLayoutP9Menu.IsValid())
-		{
-			GraphLayoutP9Menu->Shutdown();
-			GraphLayoutP9Menu.Reset();
-		}
-		if (GraphLayoutP8Menu.IsValid())
-		{
-			GraphLayoutP8Menu->Shutdown();
-			GraphLayoutP8Menu.Reset();
-		}
 		if (EditorBridge.IsValid())
 		{
 			EditorBridge->Stop();
@@ -82,8 +58,6 @@ public:
 
 private:
 	TUniquePtr<FUEAgentKitEditorBridge> EditorBridge;
-	TSharedPtr<FUEAgentKitGraphLayoutP8Menu> GraphLayoutP8Menu;
-	TSharedPtr<FUEAgentKitGraphLayoutP9Menu> GraphLayoutP9Menu;
 	TSharedPtr<FUEAgentKitNativeGraphMenu> NativeGraphMenu;
 };
 

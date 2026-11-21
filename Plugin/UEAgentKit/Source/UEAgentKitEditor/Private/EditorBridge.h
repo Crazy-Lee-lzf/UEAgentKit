@@ -30,15 +30,8 @@ public:
 	void Stop();
 	bool IsRunning() const;
 
-	/** Exact, read-only inputs for the P8 disposable Editor-menu preview worker. */
-	bool BuildP8MenuPreviewInputs(
-		TSharedPtr<FJsonObject>& OutPreflight,
-		TSharedPtr<FJsonObject>& OutEnvelope,
-		FString& OutErrorCode,
-		FString& OutErrorMessage) const;
-
-	/** Exact, read-only inputs for the P9 disposable Editor-menu preview worker. */
-	bool BuildP9MenuPreviewInputs(
+	/** Exact, read-only preflight and context-envelope inputs for native layout preview. */
+	bool BuildNativePreviewInputs(
 		TSharedPtr<FJsonObject>& OutPreflight,
 		TSharedPtr<FJsonObject>& OutEnvelope,
 		FString& OutErrorCode,
@@ -179,16 +172,6 @@ private:
 		FString& OutErrorCode,
 		FString& OutErrorMessage) const;
 	bool TryBuildBlueprintGraphLayoutProjectionResult(
-		const TSharedPtr<FJsonObject>& Params,
-		TSharedPtr<FJsonObject>& OutResult,
-		FString& OutErrorCode,
-		FString& OutErrorMessage) const;
-	bool TryBuildBlueprintGraphLayoutApplyTestOnlyResult(
-		const TSharedPtr<FJsonObject>& Params,
-		TSharedPtr<FJsonObject>& OutResult,
-		FString& OutErrorCode,
-		FString& OutErrorMessage) const;
-	bool TryBuildBlueprintGraphLayoutSaveTestOnlyResult(
 		const TSharedPtr<FJsonObject>& Params,
 		TSharedPtr<FJsonObject>& OutResult,
 		FString& OutErrorCode,

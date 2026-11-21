@@ -4,9 +4,6 @@
 #include "EditorBridgeLogCapture.h"
 #include "BlueprintEditSession.h"
 #include "Native/NativeNodeRegistry.h"
-#include "BlueprintGraphLayoutP7TestOnly.h"
-#include "BlueprintGraphLayoutP8TestOnly.h"
-#include "BlueprintGraphLayoutP9TestOnly.h"
 #include "BlueprintGraphLayoutExperimental.h"
 #include "BlueprintPatchExperimental.h"
 
@@ -1043,162 +1040,6 @@ void FUEAgentKitEditorBridge::ProcessLine(FClientConnection& Client, const TArra
 			ErrorCode,
 			ErrorMessage);
 	}
-	else if (Method == TEXT("editor.applyBlueprintGraphLayoutTestOnly"))
-	{
-		if (!UEAgentKitBlueprintGraphLayoutP7::IsTestOnlyWriteAvailable())
-		{
-			SendError(
-				Client.Socket,
-				RequestId,
-				TEXT("graph-layout-test-only-disabled"),
-				TEXT("P7 test-only graph layout is disabled outside the exact hardcoded disposable P7 host."));
-		}
-		else
-		{
-			TSharedPtr<FJsonObject> Result;
-			FString ErrorCode;
-			FString ErrorMessage;
-			SendActionResult(
-				TryBuildBlueprintGraphLayoutApplyTestOnlyResult(
-					Params,
-					Result,
-					ErrorCode,
-					ErrorMessage),
-				Result,
-				ErrorCode,
-				ErrorMessage);
-		}
-	}
-	else if (Method == TEXT("editor.saveBlueprintGraphLayoutTestOnly"))
-	{
-		if (!UEAgentKitBlueprintGraphLayoutP7::IsTestOnlyWriteAvailable())
-		{
-			SendError(
-				Client.Socket,
-				RequestId,
-				TEXT("graph-layout-test-only-disabled"),
-				TEXT("P7 test-only Save is disabled outside the exact hardcoded disposable P7 host."));
-		}
-		else
-		{
-			TSharedPtr<FJsonObject> Result;
-			FString ErrorCode;
-			FString ErrorMessage;
-			SendActionResult(
-				TryBuildBlueprintGraphLayoutSaveTestOnlyResult(
-					Params,
-					Result,
-					ErrorCode,
-					ErrorMessage),
-				Result,
-				ErrorCode,
-				ErrorMessage);
-		}
-	}
-	else if (Method == TEXT("editor.applyBlueprintGraphLayoutP8TestOnly"))
-	{
-		if (!UEAgentKitBlueprintGraphLayoutP8::IsTestOnlyWriteAvailable())
-		{
-			SendError(
-				Client.Socket,
-				RequestId,
-				TEXT("graph-layout-test-only-disabled"),
-				TEXT("P8 test-only graph layout is disabled outside the exact hardcoded disposable P8 host."));
-		}
-		else
-		{
-			TSharedPtr<FJsonObject> Result;
-			FString ErrorCode;
-			FString ErrorMessage;
-			SendActionResult(
-				UEAgentKitBlueprintGraphLayoutP8::TryApplyTestOnly(
-					Params,
-					Result,
-					ErrorCode,
-					ErrorMessage),
-				Result,
-				ErrorCode,
-				ErrorMessage);
-		}
-	}
-	else if (Method == TEXT("editor.saveBlueprintGraphLayoutP8TestOnly"))
-	{
-		if (!UEAgentKitBlueprintGraphLayoutP8::IsTestOnlyWriteAvailable())
-		{
-			SendError(
-				Client.Socket,
-				RequestId,
-				TEXT("graph-layout-test-only-disabled"),
-				TEXT("P8 test-only Save is disabled outside the exact hardcoded disposable P8 host."));
-		}
-		else
-		{
-			TSharedPtr<FJsonObject> Result;
-			FString ErrorCode;
-			FString ErrorMessage;
-			SendActionResult(
-				UEAgentKitBlueprintGraphLayoutP8::TrySaveTestOnly(
-					Params,
-					Result,
-					ErrorCode,
-					ErrorMessage),
-				Result,
-				ErrorCode,
-				ErrorMessage);
-		}
-	}
-	else if (Method == TEXT("editor.applyBlueprintGraphLayoutP9TestOnly"))
-	{
-		if (!UEAgentKitBlueprintGraphLayoutP9::IsTestOnlyWriteAvailable())
-		{
-			SendError(
-				Client.Socket,
-				RequestId,
-				TEXT("graph-layout-test-only-disabled"),
-				TEXT("P9 test-only graph layout is disabled outside the exact hardcoded disposable P9 host."));
-		}
-		else
-		{
-			TSharedPtr<FJsonObject> Result;
-			FString ErrorCode;
-			FString ErrorMessage;
-			SendActionResult(
-				UEAgentKitBlueprintGraphLayoutP9::TryApplyTestOnly(
-					Params,
-					Result,
-					ErrorCode,
-					ErrorMessage),
-				Result,
-				ErrorCode,
-				ErrorMessage);
-		}
-	}
-	else if (Method == TEXT("editor.saveBlueprintGraphLayoutP9TestOnly"))
-	{
-		if (!UEAgentKitBlueprintGraphLayoutP9::IsTestOnlyWriteAvailable())
-		{
-			SendError(
-				Client.Socket,
-				RequestId,
-				TEXT("graph-layout-test-only-disabled"),
-				TEXT("P9 test-only Save is disabled outside the exact hardcoded disposable P9 host."));
-		}
-		else
-		{
-			TSharedPtr<FJsonObject> Result;
-			FString ErrorCode;
-			FString ErrorMessage;
-			SendActionResult(
-				UEAgentKitBlueprintGraphLayoutP9::TrySaveTestOnly(
-					Params,
-					Result,
-					ErrorCode,
-					ErrorMessage),
-				Result,
-				ErrorCode,
-				ErrorMessage);
-		}
-	}
 	else if (Method == TEXT("editor.applyBlueprintGraphLayoutExperimental"))
 	{
 		if (!UEAgentKitBlueprintGraphLayoutExperimental::IsExperimentalWriteAvailable())
@@ -1919,21 +1760,6 @@ TArray<TSharedPtr<FJsonValue>> FUEAgentKitEditorBridge::BuildCapabilityValues() 
 	for (const TCHAR* Capability : UEAgentKitEditorBridgePrivate::Capabilities)
 	{
 		Values.Add(MakeShared<FJsonValueString>(Capability));
-	}
-	if (UEAgentKitBlueprintGraphLayoutP7::IsTestOnlyWriteAvailable())
-	{
-		Values.Add(MakeShared<FJsonValueString>(UEAgentKitBlueprintGraphLayoutP7::ApplyMethod));
-		Values.Add(MakeShared<FJsonValueString>(UEAgentKitBlueprintGraphLayoutP7::SaveMethod));
-	}
-	if (UEAgentKitBlueprintGraphLayoutP8::IsTestOnlyWriteAvailable())
-	{
-		Values.Add(MakeShared<FJsonValueString>(UEAgentKitBlueprintGraphLayoutP8::ApplyMethod));
-		Values.Add(MakeShared<FJsonValueString>(UEAgentKitBlueprintGraphLayoutP8::SaveMethod));
-	}
-	if (UEAgentKitBlueprintGraphLayoutP9::IsTestOnlyWriteAvailable())
-	{
-		Values.Add(MakeShared<FJsonValueString>(UEAgentKitBlueprintGraphLayoutP9::ApplyMethod));
-		Values.Add(MakeShared<FJsonValueString>(UEAgentKitBlueprintGraphLayoutP9::SaveMethod));
 	}
 	if (UEAgentKitBlueprintGraphLayoutExperimental::IsExperimentalWriteAvailable())
 	{

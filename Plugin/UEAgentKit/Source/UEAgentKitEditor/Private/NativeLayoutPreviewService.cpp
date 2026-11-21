@@ -173,7 +173,7 @@ bool FUEAgentKitNativeLayoutPreviewService::StartPreview()
 	TSharedPtr<FJsonObject> Envelope;
 	FString ErrorCode;
 	FString ErrorMessage;
-	if (!Bridge->BuildP9MenuPreviewInputs(Preflight, Envelope, ErrorCode, ErrorMessage))
+	if (!Bridge->BuildNativePreviewInputs(Preflight, Envelope, ErrorCode, ErrorMessage))
 	{
 		Fail(ErrorCode.IsEmpty() ? TEXT("native-preview-worker-failed") : ErrorCode, ErrorMessage);
 		return false;
@@ -192,7 +192,7 @@ bool FUEAgentKitNativeLayoutPreviewService::StartPreviewForMenu()
 	TSharedPtr<FJsonObject> Envelope;
 	FString ErrorCode;
 	FString ErrorMessage;
-	if (!Bridge->BuildP9MenuPreviewInputs(Preflight, Envelope, ErrorCode, ErrorMessage))
+	if (!Bridge->BuildNativePreviewInputs(Preflight, Envelope, ErrorCode, ErrorMessage))
 	{
 		Fail(ErrorCode.IsEmpty() ? TEXT("native-preview-worker-failed") : ErrorCode, ErrorMessage);
 		return false;

@@ -3,7 +3,6 @@
 #include "BlueprintContextExporter.h"
 #include "BlueprintContextSha256.h"
 #include "BlueprintGraphLayoutApply.h"
-#include "BlueprintGraphLayoutP7TestOnly.h"
 
 #include "BlueprintEditor.h"
 #include "Dom/JsonObject.h"
@@ -536,7 +535,7 @@ bool FUEAgentKitEditorBridge::TryBuildBlueprintGraphLayoutProjectionResult(
 	return true;
 }
 
-bool FUEAgentKitEditorBridge::BuildP8MenuPreviewInputs(
+bool FUEAgentKitEditorBridge::BuildNativePreviewInputs(
 	TSharedPtr<FJsonObject>& OutPreflight,
 	TSharedPtr<FJsonObject>& OutEnvelope,
 	FString& OutErrorCode,
@@ -558,9 +557,9 @@ bool FUEAgentKitEditorBridge::BuildP8MenuPreviewInputs(
 		OutErrorMessage = Preflight->GetStringField(TEXT("reason"));
 		return false;
 	}
-	// The P6 preflight intentionally has no session/build transport metadata.
-	// The context response does; copy it into the worker's preflight object so
-	// build_preview can prove live-editor provenance rather than invent one.
+	// The preflight intentionally omits session/build transport metadata.
+	// The context response includes them; copy into the preview preflight
+	// so the native preview broker can verify live-editor provenance.
 	Preflight->SetStringField(
 		TEXT("sessionId"),
 		Context->GetStringField(TEXT("sessionId")));
@@ -593,48 +592,6 @@ bool FUEAgentKitEditorBridge::BuildP8MenuPreviewInputs(
 	OutErrorCode.Reset();
 	OutErrorMessage.Reset();
 	return true;
-}
-
-bool FUEAgentKitEditorBridge::BuildP9MenuPreviewInputs(
-	TSharedPtr<FJsonObject>& OutPreflight,
-	TSharedPtr<FJsonObject>& OutEnvelope,
-	FString& OutErrorCode,
-	FString& OutErrorMessage) const
-{
-	// The canonical read-only preflight/context envelope is host-agnostic.
-	// The P9 menu still gates startup and execution on its own exact project,
-	// marker, binary hash, asset, and GraphGuid policy.
-	return BuildP8MenuPreviewInputs(
-		OutPreflight,
-		OutEnvelope,
-		OutErrorCode,
-		OutErrorMessage);
-}
-
-bool FUEAgentKitEditorBridge::TryBuildBlueprintGraphLayoutApplyTestOnlyResult(
-	const TSharedPtr<FJsonObject>& Params,
-	TSharedPtr<FJsonObject>& OutResult,
-	FString& OutErrorCode,
-	FString& OutErrorMessage) const
-{
-	return UEAgentKitBlueprintGraphLayoutP7::TryApplyTestOnly(
-		Params,
-		OutResult,
-		OutErrorCode,
-		OutErrorMessage);
-}
-
-bool FUEAgentKitEditorBridge::TryBuildBlueprintGraphLayoutSaveTestOnlyResult(
-	const TSharedPtr<FJsonObject>& Params,
-	TSharedPtr<FJsonObject>& OutResult,
-	FString& OutErrorCode,
-	FString& OutErrorMessage) const
-{
-	return UEAgentKitBlueprintGraphLayoutP7::TrySaveTestOnly(
-		Params,
-		OutResult,
-		OutErrorCode,
-		OutErrorMessage);
 }
 
 bool FUEAgentKitEditorBridge::TryBuildBlueprintGraphContextResult(

@@ -240,7 +240,7 @@ bool FUEAgentKitNativeM2LayoutBrokerTest::RunTest(const FString& Parameters)
 	FString ErrorMessage;
 	if (!TestTrue(
 			TEXT("M2 real P9 snapshot builds"),
-			Bridge.BuildP9MenuPreviewInputs(Preflight, Envelope, ErrorCode, ErrorMessage)))
+			Bridge.BuildNativePreviewInputs(Preflight, Envelope, ErrorCode, ErrorMessage)))
 	{
 		AddError(FString::Printf(TEXT("%s: %s"), *ErrorCode, *ErrorMessage));
 		Bridge.Stop();
@@ -465,7 +465,7 @@ bool FUEAgentKitNativeM2LayoutBrokerNegativeTest::RunTest(const FString& Paramet
 	FString ErrorMessage;
 	if (!TestTrue(
 			TEXT("M2 negative snapshot builds"),
-			Bridge.BuildP9MenuPreviewInputs(Preflight, Envelope, ErrorCode, ErrorMessage)))
+			Bridge.BuildNativePreviewInputs(Preflight, Envelope, ErrorCode, ErrorMessage)))
 	{
 		AddError(FString::Printf(TEXT("%s: %s"), *ErrorCode, *ErrorMessage));
 		Bridge.Stop();
@@ -579,7 +579,7 @@ bool FUEAgentKitNativeM2LayoutBrokerStaleTest::RunTest(const FString& Parameters
 	FString ErrorMessage;
 	if (!TestTrue(
 			TEXT("M2 stale snapshot builds"),
-			Bridge.BuildP9MenuPreviewInputs(Preflight, Envelope, ErrorCode, ErrorMessage)))
+			Bridge.BuildNativePreviewInputs(Preflight, Envelope, ErrorCode, ErrorMessage)))
 	{
 		AddError(FString::Printf(TEXT("%s: %s"), *ErrorCode, *ErrorMessage));
 		Bridge.Stop();
@@ -721,7 +721,7 @@ bool FUEAgentKitNativeM2FingerprintCaptureTest::RunTest(const FString& Parameter
 	FString ErrorMessage;
 	if (!TestTrue(
 			TEXT("M2 fingerprint P9 snapshot builds"),
-			Bridge.BuildP9MenuPreviewInputs(Preflight, Envelope, ErrorCode, ErrorMessage)))
+			Bridge.BuildNativePreviewInputs(Preflight, Envelope, ErrorCode, ErrorMessage)))
 	{
 		AddError(FString::Printf(TEXT("%s: %s"), *ErrorCode, *ErrorMessage));
 		Bridge.Stop();
