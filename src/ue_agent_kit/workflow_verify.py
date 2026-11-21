@@ -1102,6 +1102,7 @@ class WorkflowVerifyMixin:
                     self.config.project_path,
                     self.config.backup_root,
                     commit=False,
+                    policy_data=self.config.inline_policy,
                 )
                 if validation.get("valid") is not True:
                     raise WorkflowError(
@@ -1150,6 +1151,7 @@ class WorkflowVerifyMixin:
                     commit_report_path,
                     self.config.backup_root,
                     output_path=rollback_manifest_path,
+                    policy_data=self.config.inline_policy,
                 )
             except (FileNotFoundError, OSError, ValueError) as exc:
                 raise WorkflowError(
@@ -1207,6 +1209,7 @@ class WorkflowVerifyMixin:
                         self.config.backup_root,
                         commit=False,
                         report_path=report_path,
+                        policy_data=self.config.inline_policy,
                     )
                 except (OSError, RuntimeError, ValueError) as exc:
                     raise WorkflowError(
@@ -1280,6 +1283,7 @@ class WorkflowVerifyMixin:
                     self.config.backup_root,
                     commit=True,
                     report_path=report_path,
+                    policy_data=self.config.inline_policy,
                 )
             except (OSError, RuntimeError, ValueError) as exc:
                 raise WorkflowError(

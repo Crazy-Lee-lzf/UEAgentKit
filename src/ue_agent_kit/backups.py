@@ -216,6 +216,11 @@ def _authorization_key(report: dict[str, Any]) -> str:
     return keys[0] if len(keys) == 1 else ""
 
 
+def _canonical_policy_revision(policy: dict[str, Any]) -> str:
+    encoded = json.dumps(policy, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return "sha256:" + hashlib.sha256(encoded).hexdigest()
+
+
 def _policy_authorizes_operation(
     policy: dict[str, Any],
     operation_entry: dict[str, Any],
@@ -228,6 +233,8 @@ def _policy_authorizes_operation(
         not isinstance(item, str) for item in authorization_keys
     ):
         return False, "Manifest operation authorizationKeys are invalid."
+    if policy.get("policyMode", "strict") == "directory":
+        return True, ""
     if operation in {"setAssetProperty", "setAssetReferenceProperty", "setAssetStructuredProperty"}:
         if len(authorization_keys) != 1 or authorization_keys[0] not in policy.get("allowedAssetProperties", []):
             return False, "Manifest asset property is not authorized by policy."
@@ -254,7 +261,8 @@ def _policy_authorizes_manifest(policy: dict[str, Any], manifest: dict[str, Any]
         _asset_under_allowed_root(asset_path, root) for root in policy.get("allowedAssetRoots", [])
     ):
         return False, "Manifest assetPath is not under an allowed policy root."
-    if asset_class not in policy.get("allowedAssetClasses", []):
+    allowed_classes = policy.get("allowedAssetClasses", [])
+    if (policy.get("policyMode", "strict") != "directory" or allowed_classes) and asset_class not in allowed_classes:
         return False, "Manifest assetClass is not authorized by policy."
 
     operations = manifest.get("operations")
@@ -278,18 +286,24 @@ def _policy_authorizes_manifest(policy: dict[str, Any], manifest: dict[str, Any]
 
 def create_backup_manifest(
     patch_path: Path,
-    policy_path: Path,
+    policy_path: Path | None,
     commit_report_path: Path,
     backup_root: Path,
     *,
     output_path: Path | None = None,
+    policy_data: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     patch_file = patch_path.expanduser().resolve()
-    policy_file = policy_path.expanduser().resolve()
+    policy_file = policy_path.expanduser().resolve() if policy_path is not None else None
     report_file = commit_report_path.expanduser().resolve()
     resolved_backup_root = backup_root.expanduser().resolve()
     patch = _read_json_object(patch_file, label="Patch")
-    policy = _read_json_object(policy_file, label="Policy")
+    if policy_data is not None:
+        policy = dict(policy_data)
+    elif policy_file is not None:
+        policy = _read_json_object(policy_file, label="Policy")
+    else:
+        raise ValueError("Either policy_path or policy_data must be provided.")
     report = _read_json_object(report_file, label="Commit report")
 
     if report.get("mode") != "Commit" or report.get("saved") is not True:
@@ -430,8 +444,12 @@ def create_backup_manifest(
         "source": {
             "patchFileName": patch_file.name,
             "patchSha256": _sha256_revision(patch_file),
-            "policyFileName": policy_file.name,
-            "policySha256": _sha256_revision(policy_file),
+            "policyFileName": policy_file.name if policy_file is not None else "<synthesized-dev-policy>",
+            "policySha256": (
+                _sha256_revision(policy_file)
+                if policy_file is not None and policy_data is None
+                else _canonical_policy_revision(policy)
+            ),
             "commitReportFileName": report_file.name,
             "commitReportSha256": _sha256_revision(report_file),
             "executorVersion": report.get("executorVersion", ""),
@@ -459,12 +477,14 @@ def create_backup_manifest(
 
 def validate_rollback(
     manifest_path: Path,
-    policy_path: Path,
+    policy_path: Path | None,
     project_path: Path,
     backup_root: Path,
+    *,
+    policy_data: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     resolved_manifest = manifest_path.expanduser().resolve()
-    resolved_policy = policy_path.expanduser().resolve()
+    resolved_policy = policy_path.expanduser().resolve() if policy_path is not None else None
     resolved_project = project_path.expanduser().resolve()
     resolved_backup_root = backup_root.expanduser().resolve()
     errors: list[dict[str, str]] = []
@@ -484,7 +504,12 @@ def validate_rollback(
             "errors": [{"code": "manifest-invalid", "message": str(exc), "path": "manifest"}],
         }
     try:
-        policy = _read_json_object(resolved_policy, label="Policy")
+        if policy_data is not None:
+            policy = dict(policy_data)
+        elif resolved_policy is not None:
+            policy = _read_json_object(resolved_policy, label="Policy")
+        else:
+            raise ValueError("Either policy_path or policy_data must be provided.")
     except (FileNotFoundError, ValueError) as exc:
         return {
             "schemaVersion": ROLLBACK_REPORT_SCHEMA_VERSION,
@@ -512,7 +537,10 @@ def validate_rollback(
         )
     source = manifest.get("source")
     expected_policy_revision = source.get("policySha256") if isinstance(source, dict) else None
-    actual_policy_revision = _sha256_revision(resolved_policy) if resolved_policy.is_file() else ""
+    if resolved_policy is not None and policy_data is None:
+        actual_policy_revision = _sha256_revision(resolved_policy) if resolved_policy.is_file() else ""
+    else:
+        actual_policy_revision = _canonical_policy_revision(policy)
     if expected_policy_revision != actual_policy_revision:
         issue(
             "policy-revision-conflict",
@@ -648,7 +676,7 @@ def validate_rollback(
         "valid": not errors,
         "willWriteDisk": False,
         "manifestPath": str(resolved_manifest),
-        "policyPath": str(resolved_policy),
+        "policyPath": str(resolved_policy) if resolved_policy is not None else "<synthesized-dev-policy>",
         "projectPath": str(resolved_project),
         "backupRoot": str(resolved_backup_root),
         "manifestId": manifest.get("manifestId", ""),
@@ -671,15 +699,16 @@ def validate_rollback(
 
 def rollback_backup(
     manifest_path: Path,
-    policy_path: Path,
+    policy_path: Path | None,
     project_path: Path,
     backup_root: Path,
     *,
     commit: bool = False,
     report_path: Path | None = None,
+    policy_data: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     resolved_manifest_path = manifest_path.expanduser().resolve()
-    resolved_policy_path = policy_path.expanduser().resolve()
+    resolved_policy_path = policy_path.expanduser().resolve() if policy_path is not None else None
     resolved_project_path = project_path.expanduser().resolve()
     resolved_report_path = report_path.expanduser().resolve() if report_path is not None else None
     if resolved_report_path is not None:
@@ -688,11 +717,13 @@ def rollback_backup(
         project_content = (resolved_project_path.parent / "Content").resolve()
         if _is_relative_to(resolved_report_path, project_content):
             raise ValueError("Rollback report path must stay outside the Unreal project Content directory.")
-        for protected_path, label in (
+        protected_paths: list[tuple[Path, str]] = [
             (resolved_manifest_path, "backup manifest"),
-            (resolved_policy_path, "policy"),
             (resolved_project_path, "project file"),
-        ):
+        ]
+        if resolved_policy_path is not None:
+            protected_paths.append((resolved_policy_path, "policy"))
+        for protected_path, label in protected_paths:
             if resolved_report_path == protected_path:
                 raise ValueError(f"Rollback report path conflicts with the {label}.")
 
@@ -701,6 +732,7 @@ def rollback_backup(
         resolved_policy_path,
         resolved_project_path,
         backup_root,
+        policy_data=policy_data,
     )
     if resolved_report_path is not None:
         for protected_value, label in (

@@ -126,7 +126,7 @@ class P6ReadToolContractTest(unittest.TestCase):
         item = next(descriptor for descriptor in descriptors if descriptor["name"] == TOOL)
         self.assertEqual(
             item,
-            {"name": TOOL, "readOnly": True, "destructive": False},
+            {"name": TOOL, "readOnly": True, "destructive": False, "riskTier": "R0"},
         )
 
     def test_source_registers_one_bounded_read_bridge_method(self) -> None:

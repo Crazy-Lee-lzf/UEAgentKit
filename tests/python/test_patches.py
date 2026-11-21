@@ -1470,6 +1470,78 @@ class PatchValidationTests(unittest.TestCase):
         self.assertFalse(result["valid"])
         self.assertIn("transaction-operation-not-supported", self.error_codes(result))
 
+    def test_strict_mode_accepts_blueprint_data_asset_subclass(self) -> None:
+        asset_path = "/Game/Data/DA_EnemyGoblin.DA_EnemyGoblin"
+        asset_class = "/Game/Data/DA_EnemyBase.DA_EnemyBase_C"
+        asset = self.patch["assets"][0]
+        asset["assetPath"] = asset_path
+        asset["expectedAssetClass"] = asset_class
+        asset["operations"] = [
+            {
+                "operationId": "set-hp",
+                "operation": "setAssetProperty",
+                "target": {"propertyPath": "MaxHealth"},
+                "value": 150.0,
+            }
+        ]
+        self.policy["allowedOperations"].append("setAssetProperty")
+        self.policy["allowedAssetRoots"] = ["/Game/Data"]
+        self.policy["allowedAssetClasses"].append(asset_class)
+        self.policy["allowedAssetProperties"] = [f"{asset_class}#MaxHealth"]
+        self.canonical["assetPath"] = asset_path
+        self.canonical["packageName"] = asset_path.rsplit(".", 1)[0]
+        self.canonical["assetClass"] = asset_class
+        self.flush()
+        result = self.validate()
+        self.assertTrue(result["valid"], result["errors"])
+
+    def test_directory_mode_authorizes_by_root_without_per_field_allowlists(self) -> None:
+        from ue_agent_kit.patches import synthesize_dev_policy
+
+        dev_policy = synthesize_dev_policy("我的项目", allow_roots=["/Game"], commit_enabled=True)
+        self.assertEqual(dev_policy["policyMode"], "directory")
+        self.policy.clear()
+        self.policy.update(dev_policy)
+        asset = self.patch["assets"][0]
+        asset["assetPath"] = "/Game/Data/MI_Test.MI_Test"
+        asset["expectedAssetClass"] = "/Script/Engine.MaterialInstanceConstant"
+        asset["operations"] = [
+            {
+                "operationId": "set-roughness",
+                "operation": "setMaterialInstanceScalarParameter",
+                "target": {"parameterName": "Roughness"},
+                "value": 0.25,
+            }
+        ]
+        self.canonical["assetPath"] = "/Game/Data/MI_Test.MI_Test"
+        self.canonical["packageName"] = "/Game/Data/MI_Test"
+        self.canonical["assetClass"] = "/Script/Engine.MaterialInstanceConstant"
+        self.flush()
+        result = self.validate()
+        self.assertTrue(result["valid"], result["errors"])
+        self.assertTrue(result["commitAllowedByPolicy"])
+
+        # Directory mode still rejects assets outside authorized /Game roots and over-limit values.
+        self.policy["allowedAssetRoots"] = ["/Game/AllowedOnly"]
+        self.policy["maxValueBytes"] = 4
+        asset["operations"][0]["value"] = "12345"
+        self.flush()
+        codes = self.error_codes(self.validate())
+        self.assertIn("asset-root-not-allowed", codes)
+        self.assertIn("operation-value", codes)
+
+    def test_synthesize_dev_policy_rejects_engine_and_external_roots(self) -> None:
+        from ue_agent_kit.patches import synthesize_dev_policy, validate_policy_document
+
+        policy = synthesize_dev_policy("MyGame", allow_roots=["/Game/Gameplay/"])
+        normalized, errors = validate_policy_document(policy)
+        self.assertEqual(errors, [])
+        self.assertEqual(normalized["allowedAssetRoots"], ["/Game/Gameplay"])
+        for bad_root in ("/Engine", "/Engine/Content", "/Script/Engine", "/Game/../Engine"):
+            with self.subTest(bad_root=bad_root):
+                with self.assertRaises(ValueError):
+                    synthesize_dev_policy("MyGame", allow_roots=[bad_root])
+
 
 if __name__ == "__main__":
     unittest.main()

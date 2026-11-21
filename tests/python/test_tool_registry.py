@@ -624,6 +624,23 @@ class ToolRegistryTests(unittest.TestCase):
             self.assertIn(code, workflow_service_module)
         self.assertIn("_load_change_set_journal", workflow_service_module)
 
+    def test_risk_tiers_are_valid_and_surfaced_in_descriptors(self) -> None:
+        for definition in TOOL_REGISTRY:
+            self.assertIn(definition.risk_tier, {"R0", "R1", "R2", "R3"}, definition.name)
+        descriptors = tool_descriptors_for_mode(
+            live_editor_enabled=True,
+            workflow_enabled=True,
+            memory_enabled=True,
+            source_control_enabled=True,
+        )
+        by_name = {item["name"]: item for item in descriptors}
+        self.assertEqual(by_name["ue_get_capabilities"]["riskTier"], "R0")
+        self.assertEqual(by_name["ue_asset_property"]["riskTier"], "R1")
+        self.assertEqual(by_name["ue_datatable"]["riskTier"], "R2")
+        self.assertEqual(by_name["ue_blueprint_edit"]["riskTier"], "R3")
+        self.assertEqual(by_name["ue_source_control_prepare_write"]["riskTier"], "R3")
+        self.assertEqual(TOOL_DEFINITIONS_BY_NAME["ue_save_authorized_asset"].risk_tier, "R3")
+
 
 if __name__ == "__main__":
     unittest.main()

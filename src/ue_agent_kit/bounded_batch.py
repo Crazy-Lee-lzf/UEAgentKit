@@ -749,8 +749,9 @@ class BoundedBatchService:
         if self.workflow_service.config is None:
             raise WorkflowError("live-write-batch-plan-rejected", "Batch planning requires a fixed workflow configuration.")
         policy_path = self.workflow_service.config.policy_path
+        inline_policy = getattr(self.workflow_service.config, "inline_policy", None)
         revision_export = self.workflow_service.config.revision_export
-        if policy_path is None or revision_export is None:
+        if (policy_path is None and inline_policy is None) or revision_export is None:
             raise WorkflowError("live-write-batch-plan-rejected", "Batch planning requires Policy and Revision Export paths.")
         patch = self._build_aggregate_patch(normalized, bindings)
         if self.work_root is None:
@@ -759,7 +760,12 @@ class BoundedBatchService:
         with tempfile.TemporaryDirectory(prefix="batch-aggregate-", dir=self.work_root) as temporary:
             patch_path = Path(temporary) / "patch.json"
             patch_path.write_bytes(_json_bytes(patch))
-            validation = validate_patch(patch_path, Path(policy_path), Path(revision_export))
+            validation = validate_patch(
+                patch_path,
+                Path(policy_path) if policy_path is not None else None,
+                Path(revision_export),
+                policy_data=inline_policy,
+            )
         if not validation.get("valid"):
             # W4 batches intentionally allow same-target repeated writes. The existing
             # single-patch validator treats those as duplicate-transaction-target errors,

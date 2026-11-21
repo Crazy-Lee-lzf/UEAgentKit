@@ -5,11 +5,12 @@ import math
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Iterable
+from typing import Any, Callable, Iterable, Sequence
 
 
 PATCH_SCHEMA_VERSION = "1.0"
 POLICY_SCHEMA_VERSION = "1.0"
+POLICY_MODES = ("strict", "directory")
 MAX_CONTROL_FILE_BYTES = 4 * 1024 * 1024
 MAX_CANONICAL_FILE_BYTES = 64 * 1024 * 1024
 REVISION_PATTERN = re.compile(r"^sha256:[0-9a-f]{64}$")
@@ -253,6 +254,7 @@ LIVE_WRITE_OPERATION_REGISTRY: dict[str, OperationSpec] = {
 
 POLICY_FIELDS = {
     "schemaVersion",
+    "policyMode",
     "validationEnabled",
     "commitEnabled",
     "allowedProjectNames",
@@ -362,15 +364,112 @@ def _normalize_asset_root(value: str) -> str:
     return value.rstrip("/")
 
 
+def _is_valid_ue_class_path(value: Any) -> bool:
+    """Accept both C++ /Script/Module.Class and Blueprint /Game/Package.Asset_C paths."""
+    if not isinstance(value, str) or not value or "\\" in value or "//" in value:
+        return False
+    if any(ord(character) <= 32 for character in value):
+        return False
+    if value.startswith("/Script/") and "." in value and not value.endswith("."):
+        module_part, _, class_part = value.partition(".")
+        return len(module_part) > len("/Script/") and bool(class_part) and "." not in class_part
+    if value.startswith("/Game/") and value.count(".") == 1:
+        package_name, object_name = value.rsplit(".", 1)
+        package_leaf = package_name.rsplit("/", 1)[-1]
+        segments = package_name.removeprefix("/").split("/")
+        return (
+            bool(package_leaf)
+            and object_name == package_leaf + "_C"
+            and all(segment not in {"", ".", ".."} for segment in segments)
+        )
+    return False
+
+
+def synthesize_dev_policy(
+    project_name: str,
+    *,
+    allow_roots: Sequence[str] = ("/Game",),
+    commit_enabled: bool = True,
+    max_assets_per_patch: int = 16,
+    max_operations_per_asset: int = 32,
+    max_value_bytes: int = 65536,
+) -> dict[str, Any]:
+    """Synthesize an in-memory directory-scoped Policy for ``--mode dev``."""
+    if not isinstance(project_name, str) or not project_name.strip() or project_name != project_name.strip():
+        raise ValueError("Synthesized dev Policy requires a non-empty project name.")
+    raw_roots = list(allow_roots) or ["/Game"]
+    normalized_roots: list[str] = []
+    for raw in raw_roots:
+        if not isinstance(raw, str):
+            raise ValueError("Allowed root must be a string.")
+        root = _normalize_asset_root(raw.strip())
+        if not root or (root != "/Game" and not root.startswith("/Game/")):
+            raise ValueError(
+                f"Invalid --allow-root {raw!r}: must stay under /Game (refuses /Engine and external mounts)."
+            )
+        if "." in root or "\\" in root or "//" in root or any(ord(ch) < 32 for ch in root):
+            raise ValueError(f"Invalid --allow-root {raw!r}: contains disallowed path characters.")
+        segments = root.removeprefix("/").split("/")
+        if any(segment in {"", ".", ".."} for segment in segments):
+            raise ValueError(f"Invalid --allow-root {raw!r}: contains empty or traversal segments.")
+        if root not in normalized_roots:
+            normalized_roots.append(root)
+    return {
+        "schemaVersion": POLICY_SCHEMA_VERSION,
+        "policyMode": "directory",
+        "validationEnabled": True,
+        "commitEnabled": bool(commit_enabled),
+        "allowedProjectNames": [project_name],
+        "allowedAssetRoots": normalized_roots,
+        "allowedReferenceRoots": normalized_roots,
+        "allowedReferenceClasses": [],
+        "allowedOperations": sorted(OPERATION_REGISTRY),
+        "allowedAssetClasses": [],
+        "allowedAssetProperties": [],
+        "allowedMaterialParameters": [],
+        "allowedDataTableFields": [],
+        "requireRevision": True,
+        "rejectDirtyPackages": True,
+        "maxAssetsPerPatch": max_assets_per_patch,
+        "maxOperationsPerAsset": max_operations_per_asset,
+        "maxValueBytes": max_value_bytes,
+    }
+
+
+def validate_policy_document(policy: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, str]]]:
+    """Validate an already-parsed Policy dictionary without touching disk."""
+    errors: list[dict[str, str]] = []
+    normalized = _validate_policy(policy, errors)
+    errors.sort(key=lambda item: (item["path"], item["code"], item["message"]))
+    return normalized, errors
+
+
 def _validate_policy(policy: dict[str, Any], errors: list[dict[str, str]]) -> dict[str, Any]:
     path = "policy"
     _check_unknown_fields(policy, POLICY_FIELDS, path=path, errors=errors)
-    required_fields = POLICY_FIELDS - {
+    raw_policy_mode = policy.get("policyMode", "strict")
+    if raw_policy_mode not in POLICY_MODES:
+        _issue(
+            errors,
+            "policy-mode",
+            "policyMode must be 'strict' or 'directory'.",
+            "policy.policyMode",
+        )
+        policy_mode = "strict"
+    else:
+        policy_mode = str(raw_policy_mode)
+    is_directory_mode = policy_mode == "directory"
+
+    optional_fields = {
+        "policyMode",
         "allowedMaterialParameters",
         "allowedDataTableFields",
         "allowedReferenceRoots",
         "allowedReferenceClasses",
     }
+    if is_directory_mode:
+        optional_fields.update({"allowedAssetClasses", "allowedAssetProperties"})
+    required_fields = POLICY_FIELDS - optional_fields
     _require_fields(policy, required_fields, path=path, errors=errors)
 
     schema_version = policy.get("schemaVersion")
@@ -417,14 +516,15 @@ def _validate_policy(policy: dict[str, Any], errors: list[dict[str, str]]) -> di
             assert isinstance(item, str)
             root = _normalize_asset_root(item)
             if root == "/Game":
-                _issue(
-                    errors,
-                    "policy-root-too-broad",
-                    "The entire /Game root cannot be authorized by the validation-only baseline.",
-                    f"policy.allowedAssetRoots[{index}]",
-                )
-                continue
-            if not root.startswith("/Game/") or "." in root or "\\" in root or "//" in root:
+                if not is_directory_mode:
+                    _issue(
+                        errors,
+                        "policy-root-too-broad",
+                        "The entire /Game root cannot be authorized by the validation-only baseline.",
+                        f"policy.allowedAssetRoots[{index}]",
+                    )
+                    continue
+            elif not root.startswith("/Game/") or "." in root or "\\" in root or "//" in root:
                 _issue(
                     errors,
                     "policy-root-format",
@@ -459,14 +559,15 @@ def _validate_policy(policy: dict[str, Any], errors: list[dict[str, str]]) -> di
                 continue
             root = _normalize_asset_root(item)
             if root == "/Game":
-                _issue(
-                    errors,
-                    "policy-reference-root-too-broad",
-                    "The entire /Game root cannot be authorized for referenced assets.",
-                    f"policy.allowedReferenceRoots[{index}]",
-                )
-                continue
-            if not root.startswith("/Game/") or "." in root or "\\" in root or "//" in root:
+                if not is_directory_mode:
+                    _issue(
+                        errors,
+                        "policy-reference-root-too-broad",
+                        "The entire /Game root cannot be authorized for referenced assets.",
+                        f"policy.allowedReferenceRoots[{index}]",
+                    )
+                    continue
+            elif not root.startswith("/Game/") or "." in root or "\\" in root or "//" in root:
                 _issue(
                     errors,
                     "policy-reference-root-format",
@@ -495,13 +596,7 @@ def _validate_policy(policy: dict[str, Any], errors: list[dict[str, str]]) -> di
                 "policy.allowedReferenceClasses",
             )
         for index, item in enumerate(allowed_reference_classes_value):
-            valid_script_class = isinstance(item, str) and item.startswith("/Script/") and "." in item
-            valid_generated_class = False
-            if isinstance(item, str) and item.startswith("/Game/") and item.count(".") == 1:
-                package_name, object_name = item.rsplit(".", 1)
-                package_leaf = package_name.rsplit("/", 1)[-1]
-                valid_generated_class = object_name == package_leaf + "_C"
-            if not valid_script_class and not valid_generated_class:
+            if not _is_valid_ue_class_path(item):
                 _issue(
                     errors,
                     "policy-reference-class-format",
@@ -532,23 +627,27 @@ def _validate_policy(policy: dict[str, Any], errors: list[dict[str, str]]) -> di
                     f"policy.allowedOperations[{index}]",
                 )
 
-    allowed_asset_classes = policy.get("allowedAssetClasses")
-    if not _valid_string_list(allowed_asset_classes):
+    allowed_asset_classes = policy.get("allowedAssetClasses", [] if is_directory_mode else None)
+    if is_directory_mode and isinstance(allowed_asset_classes, list) and not allowed_asset_classes:
+        normalized_asset_classes: list[str] = []
+    elif not _valid_string_list(allowed_asset_classes):
         _issue(
             errors,
             "policy-asset-classes",
             "allowedAssetClasses must be a non-empty unique string array.",
             "policy.allowedAssetClasses",
         )
+        normalized_asset_classes = []
         allowed_asset_classes = []
     else:
         assert isinstance(allowed_asset_classes, list)
+        normalized_asset_classes = list(allowed_asset_classes)
         for index, asset_class in enumerate(allowed_asset_classes):
-            if not isinstance(asset_class, str) or not asset_class.startswith("/Script/") or "." not in asset_class:
+            if not _is_valid_ue_class_path(asset_class):
                 _issue(
                     errors,
                     "policy-asset-class-format",
-                    "Asset classes must use /Script/Module.Class paths.",
+                    "Asset classes must use /Script/Module.Class or /Game/Package.Asset_C paths.",
                     f"policy.allowedAssetClasses[{index}]",
                 )
 
@@ -576,15 +675,17 @@ def _validate_policy(policy: dict[str, Any], errors: list[dict[str, str]]) -> di
                 _issue(
                     errors,
                     "policy-asset-property-format",
-                    "Asset property entries must use /Script/Module.Class#Property.Path form.",
+                    "Asset property entries must use /Script/Module.Class#Property.Path or /Game/Package.Asset_C#Property.Path form.",
                     f"policy.allowedAssetProperties[{index}]",
                 )
                 continue
             asset_class, property_path = item.split("#", 1)
+            class_allowed = (
+                is_directory_mode and not normalized_asset_classes
+            ) or asset_class in normalized_asset_classes
             if (
-                asset_class not in allowed_asset_classes
-                or not asset_class.startswith("/Script/")
-                or "." not in asset_class
+                not class_allowed
+                or not _is_valid_ue_class_path(asset_class)
                 or not _is_property_path(property_path)
             ):
                 _issue(
@@ -596,7 +697,7 @@ def _validate_policy(policy: dict[str, Any], errors: list[dict[str, str]]) -> di
                 continue
             normalized_asset_properties.append(item)
     asset_property_operations = {"setAssetProperty", "setAssetReferenceProperty", "setAssetStructuredProperty"}
-    if asset_property_operations.intersection(normalized_operations) and not normalized_asset_properties:
+    if not is_directory_mode and asset_property_operations.intersection(normalized_operations) and not normalized_asset_properties:
         _issue(
             errors,
             "policy-asset-properties",
@@ -632,8 +733,11 @@ def _validate_policy(policy: dict[str, Any], errors: list[dict[str, str]]) -> di
                 )
                 continue
             asset_class, parameter_type, parameter_name = item.split("#", 2)
+            class_allowed = (
+                is_directory_mode and not normalized_asset_classes
+            ) or asset_class in normalized_asset_classes
             if (
-                asset_class not in allowed_asset_classes
+                not class_allowed
                 or not asset_class.startswith("/Script/")
                 or "." not in asset_class
                 or asset_class != "/Script/Engine.MaterialInstanceConstant"
@@ -654,7 +758,7 @@ def _validate_policy(policy: dict[str, Any], errors: list[dict[str, str]]) -> di
         "setMaterialInstanceTextureParameter",
         "setMaterialInstanceStaticSwitchParameter",
     }
-    if material_operations.intersection(normalized_operations) and not normalized_material_parameters:
+    if not is_directory_mode and material_operations.intersection(normalized_operations) and not normalized_material_parameters:
         _issue(
             errors,
             "policy-material-parameters",
@@ -698,7 +802,7 @@ def _validate_policy(policy: dict[str, Any], errors: list[dict[str, str]]) -> di
             )
             if (
                 asset_class != "/Script/Engine.DataTable"
-                or asset_class not in allowed_asset_classes
+                or (not (is_directory_mode and not normalized_asset_classes) and asset_class not in normalized_asset_classes)
                 or not valid_row_struct
                 or not _is_nonempty_text(field_name, max_length=256)
                 or "." in field_name
@@ -716,7 +820,7 @@ def _validate_policy(policy: dict[str, Any], errors: list[dict[str, str]]) -> di
         "setDataTableRowFields",
         "addDataTableRow",
     }
-    if data_table_operations.intersection(normalized_operations) and not normalized_data_table_fields:
+    if not is_directory_mode and data_table_operations.intersection(normalized_operations) and not normalized_data_table_fields:
         _issue(
             errors,
             "policy-data-table-fields",
@@ -728,7 +832,7 @@ def _validate_policy(policy: dict[str, Any], errors: list[dict[str, str]]) -> di
         "setMaterialInstanceTextureParameter",
         "setAssetReferenceProperty",
     }
-    if reference_write_operations.intersection(normalized_operations):
+    if not is_directory_mode and reference_write_operations.intersection(normalized_operations):
         if not normalized_reference_roots:
             _issue(
                 errors,
@@ -778,6 +882,7 @@ def _validate_policy(policy: dict[str, Any], errors: list[dict[str, str]]) -> di
 
     return {
         "schemaVersion": schema_version,
+        "policyMode": policy_mode,
         "validationEnabled": validation_enabled is True,
         "commitEnabled": commit_enabled is True,
         "allowedProjectNames": list(allowed_project_names) if isinstance(allowed_project_names, list) else [],
@@ -785,7 +890,7 @@ def _validate_policy(policy: dict[str, Any], errors: list[dict[str, str]]) -> di
         "allowedReferenceRoots": sorted(set(normalized_reference_roots)),
         "allowedReferenceClasses": sorted(set(normalized_reference_classes)),
         "allowedOperations": sorted(set(normalized_operations)),
-        "allowedAssetClasses": sorted(set(allowed_asset_classes)) if isinstance(allowed_asset_classes, list) else [],
+        "allowedAssetClasses": sorted(set(normalized_asset_classes)),
         "allowedAssetProperties": sorted(set(normalized_asset_properties)),
         "allowedMaterialParameters": sorted(set(normalized_material_parameters)),
         "allowedDataTableFields": sorted(set(normalized_data_table_fields)),
@@ -1291,14 +1396,25 @@ def _transaction_target_keys(
 
 def validate_patch(
     patch_path: Path,
-    policy_path: Path,
+    policy_path: Path | None,
     export_root: Path,
+    *,
+    policy_data: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     errors: list[dict[str, str]] = []
     warnings: list[dict[str, str]] = []
-    policy_source = _load_json_object(policy_path, max_bytes=MAX_CONTROL_FILE_BYTES)
+    if policy_data is not None:
+        policy_source = dict(policy_data)
+    elif policy_path is not None:
+        policy_source = _load_json_object(policy_path, max_bytes=MAX_CONTROL_FILE_BYTES)
+    else:
+        raise ValueError("Either policy_path or policy_data must be provided.")
     patch = _load_json_object(patch_path, max_bytes=MAX_CONTROL_FILE_BYTES)
     policy = _validate_policy(policy_source, errors)
+    is_directory_mode = policy.get("policyMode") == "directory"
+    reference_roots = policy["allowedReferenceRoots"] or (
+        policy["allowedAssetRoots"] if is_directory_mode else []
+    )
     export_project_name, export_assets = _load_export_snapshot(export_root, errors)
 
     _check_unknown_fields(patch, PATCH_FIELDS, path="patch", errors=errors)
@@ -1417,15 +1533,11 @@ def validate_patch(
         expected_revision = expected_revision if isinstance(expected_revision, str) else ""
 
         expected_asset_class = asset_value.get("expectedAssetClass", "")
-        if expected_asset_class and (
-            not isinstance(expected_asset_class, str)
-            or not expected_asset_class.startswith("/Script/")
-            or "." not in expected_asset_class
-        ):
+        if expected_asset_class and not _is_valid_ue_class_path(expected_asset_class):
             _issue(
                 errors,
                 "expected-asset-class",
-                "expectedAssetClass must use /Script/Module.Class form.",
+                "expectedAssetClass must use /Script/Module.Class or /Game/Package.Asset_C form.",
                 f"{asset_path_pointer}.expectedAssetClass",
             )
             expected_asset_class = ""
@@ -1454,7 +1566,7 @@ def validate_patch(
                 f"Expected {expected_asset_class}, export reports {asset_class}.",
                 f"{asset_path_pointer}.expectedAssetClass",
             )
-        if asset_class not in policy["allowedAssetClasses"]:
+        if (not is_directory_mode or policy["allowedAssetClasses"]) and asset_class not in policy["allowedAssetClasses"]:
             _issue(
                 errors,
                 "asset-class-not-allowed",
@@ -1582,7 +1694,7 @@ def validate_patch(
                     authorization = (
                         f"{asset_class}#{property_path}" if isinstance(property_path, str) else ""
                     )
-                    if authorization not in policy["allowedAssetProperties"]:
+                    if not is_directory_mode and authorization not in policy["allowedAssetProperties"]:
                         _issue(
                             errors,
                             "asset-property-not-allowed",
@@ -1721,7 +1833,7 @@ def validate_patch(
                             if isinstance(field_name, str) and row_struct_path
                             else ""
                         )
-                        if authorization not in policy["allowedDataTableFields"]:
+                        if not is_directory_mode and authorization not in policy["allowedDataTableFields"]:
                             _issue(
                                 errors,
                                 "data-table-field-not-allowed",
@@ -1753,7 +1865,7 @@ def validate_patch(
                         if isinstance(parameter_name, str)
                         else ""
                     )
-                    if authorization not in policy["allowedMaterialParameters"]:
+                    if not is_directory_mode and authorization not in policy["allowedMaterialParameters"]:
                         _issue(
                             errors,
                             "material-parameter-not-allowed",
@@ -1853,7 +1965,7 @@ def validate_patch(
                         )
                     if value is not None and not _path_is_allowed(
                         reference_package,
-                        policy["allowedReferenceRoots"],
+                        reference_roots,
                     ):
                         _issue(
                             errors,
@@ -1894,7 +2006,7 @@ def validate_patch(
                         reference_package,
                         f"{operation_pointer}.value",
                     )
-                elif not _path_is_allowed(reference_package, policy["allowedReferenceRoots"]):
+                elif not _path_is_allowed(reference_package, reference_roots):
                     _issue(
                         errors,
                         "reference-not-allowed",

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import subprocess
@@ -22,6 +23,7 @@ from .freshness import (
 )
 from .patches import (
     LIVE_WRITE_OPERATION_REGISTRY,
+    validate_policy_document,
 )
 from .snapshot_lifecycle import (
     ActiveSnapshot,
@@ -144,9 +146,9 @@ ProcessRunner = Callable[[list[str], Path, int], ProcessResult]
 @dataclass(frozen=True)
 class PatchWorkflowConfig:
     tool_root: Path
-    engine_root: Path
+    engine_root: Path | None
     project_path: Path
-    policy_path: Path
+    policy_path: Path | None
     revision_export: Path | None
     work_root: Path
     backup_root: Path
@@ -156,6 +158,8 @@ class PatchWorkflowConfig:
     # 0-3.5: cold-starting UnrealEditor-Cmd.exe is default-off.  The caller must
     # prove both the CLI flag and the project ini gate before setting this.
     subprocess_enabled: bool = False
+    inline_policy: dict[str, Any] | None = None
+    require_engine_binaries: bool = True
 
 
 @dataclass
@@ -691,9 +695,17 @@ class WorkflowCommonBase:
         self.index_service = index_service
         self.config = PatchWorkflowConfig(
             tool_root=config.tool_root.expanduser().resolve(),
-            engine_root=config.engine_root.expanduser().resolve(),
+            engine_root=(
+                config.engine_root.expanduser().resolve()
+                if config.engine_root is not None
+                else None
+            ),
             project_path=config.project_path.expanduser().resolve(),
-            policy_path=config.policy_path.expanduser().resolve(),
+            policy_path=(
+                config.policy_path.expanduser().resolve()
+                if config.policy_path is not None
+                else None
+            ),
             revision_export=(
                 config.revision_export.expanduser().resolve()
                 if config.revision_export is not None
@@ -705,6 +717,8 @@ class WorkflowCommonBase:
             process_timeout_seconds=config.process_timeout_seconds,
             active_snapshot=config.active_snapshot,
             subprocess_enabled=config.subprocess_enabled,
+            inline_policy=copy.deepcopy(config.inline_policy) if config.inline_policy is not None else None,
+            require_engine_binaries=config.require_engine_binaries,
         )
         self._runner = process_runner or _default_process_runner
         self._lock = threading.RLock()
@@ -739,7 +753,7 @@ class WorkflowCommonBase:
 
     @property
     def configured_paths(self) -> tuple[Path, ...]:
-        paths = [
+        raw_paths: list[Path | None] = [
             self.config.tool_root,
             self.config.engine_root,
             self.config.project_path,
@@ -748,6 +762,7 @@ class WorkflowCommonBase:
             self.config.work_root,
             self.config.backup_root,
         ]
+        paths = [path for path in raw_paths if path is not None]
         if self.active_snapshot is not None:
             paths.extend(
                 [
@@ -776,23 +791,49 @@ class WorkflowCommonBase:
         # Name the offending file and, for the two paths the operator supplied,
         # echo it back: "A configured workflow file does not exist." told the
         # operator nothing about which of five files was wrong.
-        for path in (self.config.project_path, self.config.policy_path):
-            if not path.is_file():
+        if not self.config.project_path.is_file():
+            raise WorkflowError(
+                "workflow-config-invalid",
+                f"A configured workflow file does not exist: {self.config.project_path}",
+            )
+        if self.config.policy_path is not None:
+            if not self.config.policy_path.is_file():
                 raise WorkflowError(
                     "workflow-config-invalid",
-                    f"A configured workflow file does not exist: {path}",
+                    f"A configured workflow file does not exist: {self.config.policy_path}",
                 )
-        required_tool_files = (
-            self.config.engine_root / "Engine" / "Binaries" / "Win64" / "UnrealEditor-Cmd.exe",
-            self.config.tool_root / "scripts" / "RunAssetCatalog.ps1",
-        )
-        for path in required_tool_files:
-            if not path.is_file():
+        elif self.config.inline_policy is None:
+            raise WorkflowError(
+                "workflow-config-invalid",
+                "Workflow configuration requires either policy_path or inline_policy.",
+            )
+        else:
+            policy_source = self._read_policy_raw()
+            _, policy_errors = validate_policy_document(policy_source)
+            if policy_errors:
                 raise WorkflowError(
                     "workflow-config-invalid",
-                    f"The workflow installation is incomplete: {path.name} was not found"
-                    " (check --engine-root and that the tool tree is intact).",
+                    f"Synthesized inline Policy is invalid: {policy_errors[0].get('message', '')}",
                 )
+        raw_policy = self._read_policy_raw()
+        self.policy_mode = str(raw_policy.get("policyMode", "strict")) if isinstance(raw_policy, dict) else "strict"
+        if self.config.require_engine_binaries or self.config.subprocess_enabled:
+            if self.config.engine_root is None:
+                raise WorkflowError(
+                    "workflow-config-invalid",
+                    "The workflow configuration requires --engine-root when subprocess binaries are enabled.",
+                )
+            required_tool_files = (
+                self.config.engine_root / "Engine" / "Binaries" / "Win64" / "UnrealEditor-Cmd.exe",
+                self.config.tool_root / "scripts" / "RunAssetCatalog.ps1",
+            )
+            for path in required_tool_files:
+                if not path.is_file():
+                    raise WorkflowError(
+                        "workflow-config-invalid",
+                        f"The workflow installation is incomplete: {path.name} was not found"
+                        " (check --engine-root and that the tool tree is intact).",
+                    )
         if self.config.revision_export is not None and not self.config.revision_export.is_dir():
             raise WorkflowError(
                 "workflow-config-invalid",
@@ -842,12 +883,26 @@ class WorkflowCommonBase:
             if index_project_key != project_name:
                 raise WorkflowError("workflow-config-invalid", "SQLite projectKey does not match the fixed project and Revision Export.")
             self.project_name = project_name
-        self.policy_digest = _sha256_bytes(self.config.policy_path.read_bytes())
+        self.policy_digest = _sha256_bytes(self._policy_bytes())
+
+
+    def _read_policy_raw(self) -> dict[str, Any]:
+        if self.config.policy_path is not None:
+            return _read_json(self.config.policy_path)
+        assert self.config.inline_policy is not None
+        return copy.deepcopy(self.config.inline_policy)
+
+
+    def _policy_bytes(self) -> bytes:
+        if self.config.policy_path is not None:
+            return self.config.policy_path.read_bytes()
+        assert self.config.inline_policy is not None
+        return _json_bytes(self.config.inline_policy)
 
 
     def _assert_policy_unchanged(self) -> None:
         self._assert_session_current()
-        current_policy_digest = _sha256_bytes(self.config.policy_path.read_bytes())
+        current_policy_digest = _sha256_bytes(self._policy_bytes())
         if current_policy_digest != self.policy_digest:
             raise WorkflowError("policy-changed", "The fixed Policy changed after this MCP server started.")
 
@@ -863,6 +918,7 @@ class WorkflowCommonBase:
             "projectName": self.project_name,
             "writeToolsEnabled": True,
             "commitToolsEnabled": self.config.commit_enabled,
+            "policyMode": self.policy_mode,
             "policyDigest": self.policy_digest,
             "singleAssetSingleOperation": True,
             "receiptRequiredForCommit": True,
@@ -1233,7 +1289,11 @@ class WorkflowCommonBase:
 
     def _read_fixed_policy(self) -> dict[str, Any]:
         self._assert_policy_unchanged()
-        policy = _read_json(self.config.policy_path)
+        if self.config.policy_path is not None:
+            policy = _read_json(self.config.policy_path)
+        else:
+            assert self.config.inline_policy is not None
+            policy = copy.deepcopy(self.config.inline_policy)
         if policy.get("schemaVersion") != "1.0":
             raise WorkflowError("policy-rejected", "The fixed Project Write Policy schema is unsupported.")
         projects = policy.get("allowedProjectNames", [])
@@ -1250,6 +1310,7 @@ class WorkflowCommonBase:
 
     def _assert_refresh_policy(self, asset_path: str, asset_class: str = "") -> dict[str, Any]:
         policy = self._read_fixed_policy()
+        policy_mode = policy.get("policyMode", "strict")
         roots = policy.get("allowedAssetRoots", [])
         if not isinstance(roots, list) or not any(
             isinstance(root, str) and self._asset_matches_root(asset_path, root)
@@ -1258,8 +1319,9 @@ class WorkflowCommonBase:
             raise WorkflowError("policy-rejected", "The fixed Project Write Policy does not authorize this asset root.")
         if asset_class:
             classes = policy.get("allowedAssetClasses", [])
-            if not isinstance(classes, list) or asset_class not in classes:
-                raise WorkflowError("policy-rejected", "The fixed Project Write Policy does not authorize this Asset Class.")
+            if policy_mode != "directory" or classes:
+                if not isinstance(classes, list) or asset_class not in classes:
+                    raise WorkflowError("policy-rejected", "The fixed Project Write Policy does not authorize this Asset Class.")
         return policy
 
 

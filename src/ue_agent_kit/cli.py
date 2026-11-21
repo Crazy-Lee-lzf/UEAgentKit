@@ -31,6 +31,7 @@ from .doc_catalog import (
     DocRoot,
     default_doc_catalog_config,
 )
+from .doctor import run_doctor
 from .fixtures import validate_fixture_plan, verify_fixture_export
 from .indexer import build_index, read_changed_path_attestation
 from .indexer import IndexBuildResult
@@ -570,6 +571,16 @@ def build_parser() -> argparse.ArgumentParser:
         help="Project root used to map /Game package paths onto <project>/Content/...",
     )
 
+    doctor_parser = subparsers.add_parser(
+        "doctor",
+        help="Read-only environment diagnostics for Python, SQLite, Project, Bridge, INI, and Policy.",
+    )
+    doctor_parser.add_argument("--project", dest="project_path", type=Path, default=None)
+    doctor_parser.add_argument("--database", type=Path, default=None)
+    doctor_parser.add_argument("--memory-database", type=Path, default=None)
+    doctor_parser.add_argument("--policy", dest="policy_path", type=Path, default=None)
+    doctor_parser.add_argument("--engine-root", type=Path, default=None)
+
     return parser
 
 
@@ -951,6 +962,16 @@ def run(args: argparse.Namespace) -> tuple[Any, int]:
     if args.command == "source-control" and args.source_control_command == "status":
         service = P4SourceControlService(project_root=args.project)
         return service.status(args.paths).to_payload(), 0
+
+    if args.command == "doctor":
+        report = run_doctor(
+            project_path=args.project_path,
+            database=args.database,
+            memory_database=args.memory_database,
+            policy_path=args.policy_path,
+            engine_root=args.engine_root,
+        )
+        return report, 0 if report["ok"] else 1
 
     if args.command == "index" and args.index_command == "build":
         changed_asset_paths = None

@@ -1,10 +1,14 @@
 param(
+    [ValidateSet("", "read", "live", "dev", "ci")]
+    [string]$Mode = "",
+    [string[]]$AllowRoot = @(),
     [string]$Database = "",
     [switch]$EnableProjectMemory,
     [string]$MemoryDatabase = "",
     [switch]$EnableWriteTools,
     [switch]$EnableCommitTools,
     [switch]$EnableLiveEditor,
+    [switch]$EnableSubprocessWorkflow,
     [string]$EngineRoot = "",
     [string]$ProjectPath = "",
     [string]$Policy = "",
@@ -32,6 +36,10 @@ $EntryPoint = Join-Path $PSScriptRoot "ue-agent-mcp.py"
 
 if ($PureLive)
 {
+    if (![string]::IsNullOrWhiteSpace($Mode) -or $AllowRoot.Count -gt 0)
+    {
+        throw "PureLive does not accept Mode or AllowRoot."
+    }
     # Explicit opt-in: bounded read-only Live Editor tools, no index, no SQLite.
     if (!$EnableLiveEditor)
     {
@@ -90,6 +98,11 @@ if ($PureLive)
     exit $LASTEXITCODE
 }
 
+$EffectiveMemory = $EnableProjectMemory.IsPresent -or ($Mode -eq "read") -or ($Mode -eq "live")
+$EffectiveLiveEditor = $EnableLiveEditor.IsPresent -or ($Mode -eq "live") -or ($Mode -eq "dev")
+$EffectiveWriteTools = $EnableWriteTools.IsPresent -or ($Mode -eq "dev")
+$EffectiveCommitTools = $EnableCommitTools.IsPresent -or ($Mode -eq "dev")
+
 if ([string]::IsNullOrWhiteSpace($Database))
 {
     $Database = Join-Path $ToolRoot ".data\ue_agent_kit.sqlite3"
@@ -98,20 +111,41 @@ $Database = [System.IO.Path]::GetFullPath($Database)
 
 Assert-UeakPath -Path $VenvPython -Description "project Python environment" -PathType File
 Assert-UeakPath -Path $EntryPoint -Description "MCP entry point" -PathType File
-Assert-UeakPath -Path $Database -Description "UE Agent Kit SQLite index" -PathType File
+if ($Mode -ne "dev" -or $EffectiveMemory -or (Test-Path -LiteralPath $Database))
+{
+    if ($Mode -ne "dev" -or $EffectiveMemory)
+    {
+        Assert-UeakPath -Path $Database -Description "UE Agent Kit SQLite index" -PathType File
+    }
+}
 
-if ($EnableCommitTools -and !$EnableWriteTools)
+if ($EnableCommitTools -and !$EffectiveWriteTools)
 {
     throw "EnableCommitTools requires EnableWriteTools."
 }
 
-$Arguments = @($EntryPoint, "--database", $Database, "--tool-profile", $ToolProfile)
+$Arguments = @($EntryPoint, "--database", $Database)
+if (![string]::IsNullOrWhiteSpace($Mode))
+{
+    $Arguments += @("--mode", $Mode)
+}
+foreach ($RootItem in $AllowRoot)
+{
+    if (![string]::IsNullOrWhiteSpace($RootItem))
+    {
+        $Arguments += @("--allow-root", $RootItem)
+    }
+}
+if ($PSBoundParameters.ContainsKey("ToolProfile") -or [string]::IsNullOrWhiteSpace($Mode))
+{
+    $Arguments += @("--tool-profile", $ToolProfile)
+}
 if (![string]::IsNullOrWhiteSpace($ToolGroups))
 {
     # An explicit group list overrides the profile preset on the server side.
     $Arguments += @("--tool-groups", $ToolGroups)
 }
-if ($EnableProjectMemory)
+if ($EffectiveMemory)
 {
     if ([string]::IsNullOrWhiteSpace($MemoryDatabase))
     {
@@ -127,27 +161,33 @@ elseif (![string]::IsNullOrWhiteSpace($MemoryDatabase))
 {
     throw "MemoryDatabase requires EnableProjectMemory."
 }
-if ($EnableWriteTools -or $EnableLiveEditor)
+if ($EffectiveWriteTools -or $EffectiveLiveEditor)
 {
     $ProjectPath = Resolve-UeakProjectPath -ProjectPath $ProjectPath
 }
-if ($EnableWriteTools)
+if ($EffectiveWriteTools)
 {
-    $EngineRoot = Resolve-UeakEngineRoot -EngineRoot $EngineRoot
-    if ([string]::IsNullOrWhiteSpace($RevisionExport))
+    if ($Mode -ne "dev" -or ![string]::IsNullOrWhiteSpace($EngineRoot) -or $EnableSubprocessWorkflow)
     {
-        throw "RevisionExport is required when EnableWriteTools is set."
+        $EngineRoot = Resolve-UeakEngineRoot -EngineRoot $EngineRoot
     }
-    $RevisionExport = [System.IO.Path]::GetFullPath($RevisionExport)
-    Assert-UeakPath -Path $RevisionExport -Description "Revision Export" -PathType Directory
+    if (![string]::IsNullOrWhiteSpace($RevisionExport))
+    {
+        $RevisionExport = [System.IO.Path]::GetFullPath($RevisionExport)
+        Assert-UeakPath -Path $RevisionExport -Description "Revision Export" -PathType Directory
+    }
+    elseif (!$EffectiveLiveEditor)
+    {
+        throw "RevisionExport is required when EnableWriteTools is set without EnableLiveEditor."
+    }
     if (![string]::IsNullOrWhiteSpace($Policy))
     {
         $Policy = [System.IO.Path]::GetFullPath($Policy)
         Assert-UeakPath -Path $Policy -Description "write policy JSON" -PathType File
     }
-    # When -Policy is omitted, ue-agent-mcp.py resolves a project-level Policy
-    # from --project + --policy-profile. It reports a clear error if the project
-    # has no project-level Policy mapping.
+    # When -Policy is omitted in non-dev modes, ue-agent-mcp.py resolves a
+    # project-level Policy from --project + --policy-profile. In -Mode dev it
+    # synthesizes an in-memory directory-scoped Policy.
     if ([string]::IsNullOrWhiteSpace($WorkRoot))
     {
         $WorkRoot = Join-Path $ToolRoot "Output\McpWorkflow"
@@ -166,13 +206,19 @@ if ($EnableWriteTools)
     }
     $Arguments += @(
         "--enable-write-tools",
-        "--engine-root", $EngineRoot,
         "--project", $ProjectPath,
-        "--revision-export", $RevisionExport,
         "--work-root", $WorkRoot,
         "--backup-root", $BackupRoot,
         "--process-timeout-seconds", [string]$ProcessTimeoutSeconds
     )
+    if (![string]::IsNullOrWhiteSpace($EngineRoot))
+    {
+        $Arguments += @("--engine-root", $EngineRoot)
+    }
+    if (![string]::IsNullOrWhiteSpace($RevisionExport))
+    {
+        $Arguments += @("--revision-export", $RevisionExport)
+    }
     if (![string]::IsNullOrWhiteSpace($Policy))
     {
         $Arguments += @("--policy", $Policy)
@@ -181,26 +227,30 @@ if ($EnableWriteTools)
     {
         $Arguments += @("--policy-profile", $PolicyProfile)
     }
-    if ($EnableCommitTools)
+    if ($EffectiveCommitTools)
     {
         $Arguments += "--enable-commit-tools"
     }
+    if ($EnableSubprocessWorkflow)
+    {
+        $Arguments += "--enable-subprocess-workflow"
+    }
 }
 
-if ($EnableLiveEditor)
+if ($EffectiveLiveEditor)
 {
     $Arguments += @(
         "--enable-live-editor",
         "--live-editor-timeout-seconds", [string]$LiveEditorTimeoutSeconds
     )
-    if (!$EnableWriteTools)
+    if (!$EffectiveWriteTools)
     {
         $Arguments += @("--project", $ProjectPath)
     }
 }
 
 if (
-    !$EnableWriteTools -and (
+    !$EffectiveWriteTools -and (
         ![string]::IsNullOrWhiteSpace($EngineRoot) -or
         ![string]::IsNullOrWhiteSpace($Policy) -or
         ![string]::IsNullOrWhiteSpace($PolicyProfile) -or
@@ -210,11 +260,11 @@ if (
     )
 )
 {
-    throw "Engine, Policy, PolicyProfile, RevisionExport, WorkRoot, and BackupRoot require EnableWriteTools."
+    throw "Engine, Policy, PolicyProfile, RevisionExport, WorkRoot, and BackupRoot require EnableWriteTools or -Mode dev."
 }
-if (!$EnableWriteTools -and !$EnableLiveEditor -and ![string]::IsNullOrWhiteSpace($ProjectPath))
+if (!$EffectiveWriteTools -and !$EffectiveLiveEditor -and ![string]::IsNullOrWhiteSpace($ProjectPath))
 {
-    throw "ProjectPath requires EnableWriteTools or EnableLiveEditor."
+    throw "ProjectPath requires EnableWriteTools, EnableLiveEditor, or -Mode live/dev."
 }
 
 & $VenvPython -c "import mcp"

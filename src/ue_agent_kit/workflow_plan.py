@@ -70,6 +70,7 @@ class WorkflowPlanMixin:
             record.patch_path,
             self.config.policy_path,
             self._revision_export_required(),
+            policy_data=self.config.inline_policy,
         )
         if not validation.get("valid"):
             raise _validation_error(
@@ -138,6 +139,7 @@ class WorkflowPlanMixin:
                 patch_path,
                 self.config.policy_path,
                 self._revision_export_required(),
+                policy_data=self.config.inline_policy,
             )
             if not validation.get("valid"):
                 raise _validation_error(

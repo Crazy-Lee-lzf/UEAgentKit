@@ -82,7 +82,7 @@ from .mcp_source_control_tools import register_source_control_tools
 from .mcp_workflow_tools import register_workflow_tools
 from .realtime_tasks import register_batch_task_tools
 from .memory_service import ProjectMemoryService, ProjectMemoryServiceError
-from .patches import get_operation_registry
+from .patches import get_operation_registry, synthesize_dev_policy
 from .query_protocol import (
     DEFAULT_OUTPUT_TOKEN_BUDGET,
     MAX_OUTPUT_TOKEN_BUDGET,
@@ -304,7 +304,7 @@ def _server_mode(
 
 
 def _read_engine_status(workflow_service: PatchWorkflowService | None) -> dict[str, Any]:
-    if workflow_service is None:
+    if workflow_service is None or workflow_service.config.engine_root is None:
         return {"configured": False, "state": "unavailable"}
     build_version = workflow_service.config.engine_root / "Engine" / "Build" / "Build.version"
     try:
@@ -430,12 +430,14 @@ def _capabilities_response(
                         "name": EXPERIMENTAL_APPLY_TOOL_NAME,
                         "readOnly": False,
                         "destructive": True,
+                        "riskTier": "R2",
                         "experimental": True,
                     },
                     {
                         "name": EXPERIMENTAL_SAVE_TOOL_NAME,
                         "readOnly": False,
                         "destructive": True,
+                        "riskTier": "R3",
                         "experimental": True,
                     },
                 ]
@@ -448,18 +450,21 @@ def _capabilities_response(
                         "name": EXPERIMENTAL_PATCH_PREVIEW_TOOL_NAME,
                         "readOnly": True,
                         "destructive": False,
+                        "riskTier": "R0",
                         "experimental": True,
                     },
                     {
                         "name": EXPERIMENTAL_PATCH_APPLY_TOOL_NAME,
                         "readOnly": False,
                         "destructive": True,
+                        "riskTier": "R2",
                         "experimental": True,
                     },
                     {
                         "name": EXPERIMENTAL_PATCH_SAVE_TOOL_NAME,
                         "readOnly": False,
                         "destructive": False,
+                        "riskTier": "R3",
                         "experimental": True,
                     },
                 ]
@@ -2026,10 +2031,47 @@ def create_mcp_server(
     return server
 
 
+MCP_MODE_NAMES: tuple[str, ...] = ("read", "live", "dev", "ci")
+
+
+class _StoreToolProfile(argparse.Action):
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: object,
+        option_string: str | None = None,
+    ) -> None:
+        setattr(namespace, self.dest, values)
+        setattr(namespace, "_tool_profile_explicit", True)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="ue-agent-mcp",
         description="Run UE Agent Kit MCP over local stdio.",
+    )
+    parser.add_argument(
+        "--mode",
+        choices=list(MCP_MODE_NAMES),
+        default=None,
+        help=(
+            "Optional startup preset: read (index+memory, read-only), "
+            "live (index+memory+live-editor, read-only), "
+            "dev (live-editor+write+commit with directory-scoped policy when --policy is omitted), "
+            "ci (strict policy, read-only unless write/commit flags explicitly passed)."
+        ),
+    )
+    parser.add_argument(
+        "--allow-root",
+        dest="allow_root",
+        action="append",
+        default=None,
+        metavar="ROOT",
+        help=(
+            "Authorized /Game package root for synthesized dev policy in --mode dev "
+            "(repeatable; defaults to /Game; rejects /Engine and non-/Game roots)."
+        ),
     )
     parser.add_argument(
         "--database",
@@ -2061,6 +2103,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--enable-live-editor", action="store_true")
     parser.add_argument(
         "--tool-profile",
+        action=_StoreToolProfile,
         choices=list(TOOL_PROFILE_NAMES),
         default="core",
         help=(
@@ -2142,7 +2185,93 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _build_workflow_config(args: argparse.Namespace) -> PatchWorkflowConfig | None:
+def _assert_ci_strict_policy(policy_path: Path) -> None:
+    resolved = policy_path.expanduser().resolve()
+    try:
+        payload = json.loads(resolved.read_text(encoding="utf-8-sig"))
+    except (FileNotFoundError, OSError, json.JSONDecodeError):
+        return
+    if isinstance(payload, dict) and payload.get("policyMode", "strict") != "strict":
+        raise ValueError(
+            "--mode ci requires a strict Policy (policyMode='directory' is not allowed in CI mode)."
+        )
+
+
+def _apply_mode_preset(args: argparse.Namespace) -> dict[str, Any] | None:
+    mode = getattr(args, "mode", None)
+    allow_roots = getattr(args, "allow_root", None)
+    profile_explicit = bool(getattr(args, "_tool_profile_explicit", False))
+    if mode is None:
+        if allow_roots:
+            raise ValueError("--allow-root requires --mode dev (when --policy is omitted).")
+        return None
+    if mode == "read":
+        if allow_roots:
+            raise ValueError("--allow-root is only valid with --mode dev.")
+        args.enable_project_memory = True
+        if not profile_explicit:
+            args.tool_profile = "read"
+        return None
+    if mode == "live":
+        if allow_roots:
+            raise ValueError("--allow-root is only valid with --mode dev.")
+        args.enable_project_memory = True
+        args.enable_live_editor = True
+        if not profile_explicit:
+            args.tool_profile = "live"
+        return None
+    if mode == "dev":
+        args.enable_live_editor = True
+        args.enable_write_tools = True
+        args.enable_commit_tools = True
+        if not profile_explicit:
+            args.tool_profile = (
+                "full"
+                if getattr(args, "enable_subprocess_workflow", False)
+                else "live-write"
+            )
+        if args.project_path is None:
+            raise ValueError("--mode dev requires --project with an exact .uproject path.")
+        if args.policy_path is not None:
+            if allow_roots:
+                raise ValueError(
+                    "--allow-root cannot be combined with explicit --policy; it applies only to synthesized directory policy."
+                )
+            return None
+        if args.policy_profile:
+            if allow_roots:
+                raise ValueError(
+                    "--allow-root cannot be combined with --policy-profile; it applies only to synthesized directory policy."
+                )
+            return None
+        return synthesize_dev_policy(
+            args.project_path.stem,
+            allow_roots=allow_roots or ("/Game",),
+            commit_enabled=bool(args.enable_commit_tools),
+        )
+    if mode == "ci":
+        if allow_roots:
+            raise ValueError("--allow-root is only valid with --mode dev.")
+        if not profile_explicit:
+            if args.enable_write_tools:
+                args.tool_profile = (
+                    "full"
+                    if getattr(args, "enable_subprocess_workflow", False) or not args.enable_live_editor
+                    else "live-write"
+                )
+            elif args.enable_project_memory:
+                args.tool_profile = "read"
+            else:
+                args.tool_profile = "core"
+        return None
+    raise ValueError(f"Unsupported --mode preset: {mode!r}")
+
+
+def _build_workflow_config(
+    args: argparse.Namespace,
+    *,
+    inline_policy: dict[str, Any] | None = None,
+) -> PatchWorkflowConfig | None:
     if args.enable_commit_tools and not args.enable_write_tools:
         raise ValueError("--enable-commit-tools requires --enable-write-tools")
     if not args.enable_write_tools:
@@ -2152,16 +2281,19 @@ def _build_workflow_config(args: argparse.Namespace) -> PatchWorkflowConfig | No
         if args.project_path is not None and not args.enable_live_editor:
             raise ValueError("--project without write tools requires --enable-live-editor")
         return None
-    required = {
-        "--engine-root": args.engine_root,
+    required: dict[str, Any] = {
         "--project": args.project_path,
-        "--policy": args.policy_path,
     }
+    mode = getattr(args, "mode", None)
+    subprocess_requested = bool(getattr(args, "enable_subprocess_workflow", False))
+    if inline_policy is None:
+        required["--policy"] = args.policy_path
+    if mode != "dev" or subprocess_requested:
+        required["--engine-root"] = args.engine_root
     # 0-3.6 live-only write: with a live Editor the in-Editor object is the gate
     # for bridge-native writes, so the offline Revision Export is optional.
     # Patch-based writes still require it and refuse at use time with
-    # revision-export-required instead of blocking startup.  --policy stays
-    # mandatory: it is the write-scope boundary, not a convenience input.
+    # revision-export-required instead of blocking startup.
     if not args.enable_live_editor:
         required["--revision-export"] = args.revision_export
     missing = [name for name, value in required.items() if value is None]
@@ -2196,8 +2328,10 @@ def _build_workflow_config(args: argparse.Namespace) -> PatchWorkflowConfig | No
         process_timeout_seconds=args.process_timeout_seconds,
         # 0-3.5 double gate: the CLI flag is only half of it; the project ini
         # must also say SubprocessWorkflow=True.
-        subprocess_enabled=bool(getattr(args, "enable_subprocess_workflow", False))
+        subprocess_enabled=subprocess_requested
         and subprocess_workflow_enabled_for_project(args.project_path),
+        inline_policy=inline_policy,
+        require_engine_binaries=bool(args.engine_root is not None or subprocess_requested),
     )
 
 
@@ -2240,6 +2374,8 @@ def _validate_pure_live_arguments(args: argparse.Namespace) -> None:
     if args.project_path is None:
         raise ValueError("--pure-live requires --project with an exact .uproject path.")
     rejected = {
+        "--mode": getattr(args, "mode", None),
+        "--allow-root": bool(getattr(args, "allow_root", None)),
         "--enable-write-tools": args.enable_write_tools,
         "--enable-commit-tools": args.enable_commit_tools,
         "--enable-project-memory": args.enable_project_memory,
@@ -2312,8 +2448,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _run_pure_live(args)
     frozen_snapshot: FrozenSessionSnapshot | None = None
     try:
-        _resolve_policy_argument(args)
-        base_workflow_config = _build_workflow_config(args)
+        inline_policy = _apply_mode_preset(args)
+        if inline_policy is None:
+            _resolve_policy_argument(args)
+        if getattr(args, "mode", None) == "ci" and args.policy_path is not None:
+            _assert_ci_strict_policy(args.policy_path)
+        base_workflow_config = _build_workflow_config(args, inline_policy=inline_policy)
         live_editor_service = _build_live_editor_service(args)
         workflow_config: PatchWorkflowConfig | None = None
         database_path = args.database if args.database is not None else DEFAULT_DATABASE
@@ -2398,6 +2538,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "schemaVersion": "1.0",
                 "tool": "ue_agent_kit_mcp_status",
                 "ok": True,
+                "mode": getattr(args, "mode", None),
                 "index": index_status,
                 "writeToolsEnabled": workflow_service is not None,
                 "commitToolsEnabled": bool(workflow_service and workflow_service.config.commit_enabled),
