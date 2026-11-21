@@ -15,7 +15,7 @@ AI-Native UE 开发环境围绕三类**正交且互补的事实源**运转：
 | 层次 | 事实源 | 适用耗时 / 精度特征 | 对应能力 |
 |---|---|---|---|
 | **热层（Live）** | 运行中的 Unreal Editor 内存（TCP Bridge） | 毫秒级，反映未保存修改与当前焦距 | 选中状态、编译错误、LiveAssetOverlay、PIE 只读观测、`FScopedTransaction` 写入 |
-| **温层（Project Memory v8）** | 本地项目 SQLite 记忆库 | 毫秒级有界召回（300ms / 2000 字符上限） | 架构规则、已知坑、业务别名、随 Read 附带 Hints、Post-Save 自动失效 |
+| **温层（Project Memory v8）** | 本地项目 SQLite 记忆库 | 毫秒级有界召回（300ms / 3200 字符上限） | 架构规则、已知坑、业务别名、随 Read 附带只读 Hints、Post-Save 自动失效 |
 | **冷层（Static Index）** | SQLite FTS5 + 离线只读导出 | 全量工程结构、反向引用图、C++ 符号 | `ue_search`、影响面分析 `ue_analyze_change_impact`、语义 Diff、信任 Verdict |
 
 ---

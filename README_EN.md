@@ -34,7 +34,7 @@ Current version: **0.9.0** (`pyproject.toml` and `Plugin/UEAgentKit/UEAgentKit.u
 scripts\setup_python.cmd -WithMcp
 
 # 2. Direct-build the two-module Editor plugin (UEAgentKitEditor + UEAgentKitEditorTests)
-scripts\BuildPluginDirect.cmd -ProjectPath "<PROJECT_ROOT>\ProjectName.uproject" -EngineRoot "<UE_5.6>"
+scripts\BuildPluginDirect.cmd -EngineRoot "<UE_5.6>"
 
 # 3. Enable the plugin in your project and run read-only diagnostics
 .venv\Scripts\python.exe scripts\ue-agent.py doctor --project "<PROJECT_ROOT>\ProjectName.uproject"
@@ -67,8 +67,8 @@ scripts\RunMcp.cmd -Mode dev -ProjectPath "<PROJECT_ROOT>\ProjectName.uproject" 
 | Risk Tier | Representative Tools | Runtime Guarantees |
 |---|---|---|
 | **R0 (Read-Only / Diagnostics)** | `ue_search`, `ue_get_asset`, `ue_get_task_context`, `ue_pie`, `ue_inspect_asset_live`, `ue_compile_blueprint`, `ue_validate_*`, `ue_memory` | Bounded pagination, zero disk writes; PIE stays strictly read-only. |
-| **R1 (Single-Asset In-Memory / Memory Write)** | `ue_set_property`, `ue_asset_property`, `ue_set_niagara_module_input`, `ue_memory_write`, `ue_patch` | Scoped `directory` or `strict` Policy + atomic `FScopedTransaction` (Undo-safe) + automatic readback verification + **never auto-saved**. |
-| **R2 (Structural / Batch In-Memory)** | `ue_datatable`, `ue_live_write`, `ue_apply_blueprint_patch_experimental`, `ue_apply_blueprint_graph_layout_experimental` | Registered bounded domain Operations with Preview/Apply, batch rollback, or dual experimental opt-in gates; **still never auto-saved**. |
+| **R1 (Single-Asset In-Memory / Memory Write)** | `ue_set_property`, `ue_asset_property`, `ue_set_niagara_module_input`, `ue_memory_write` | Scoped `directory` or `strict` Policy + atomic `FScopedTransaction` (Undo-safe) + automatic readback verification + **never auto-saved**. |
+| **R2 (Structural / Batch / Snapshot Ops)** | `ue_datatable`, `ue_live_write`, `ue_patch`, `ue_apply_blueprint_patch_experimental`, `ue_apply_blueprint_graph_layout_experimental` | Registered bounded domain Operations with Preview/Apply, batch rollback, or dual experimental opt-in gates; **still never auto-saved**. |
 | **R3 (Explicit Save / SC Prep)** | `ue_save_asset`, `ue_blueprint_edit(action="save")`, `ue_change_set`, `ue_source_control_prepare_*` / `resolve_text` | One-time receipt + exact confirmation phrase + backup recovery point + verification (`resident` / `checkpoint` / `immediate`); P4 `submit` / `revert` / `delete` and binary resolve remain human-only. |
 
 **Permanent non-goals**: no arbitrary UObject reflection calls, no arbitrary Python/Shell/Console execution, no `/Engine` or read-only plugin content writes, and no automatic `Save All`. Legacy offline disk-patching Commandlets (`AssetPatchCommandlet`, `BlueprintPatchCommandlet`) and specialized animation tool families have been removed.

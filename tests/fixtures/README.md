@@ -51,6 +51,6 @@ starts, the wrapper refuses to run when an Unreal Editor already holds the same
 `.uproject` (`fixture-project-in-use`) or when that ownership cannot be proven
 (`fixture-project-lock-unverifiable`). It never terminates or closes an Editor.
 
-## Scalar patch regression
+## Scalar fixture asset
 
-`scalar_patch_regression_plan.json` creates the plugin-native scalar Data Asset used by `scripts\RunScalarPatchRegression.ps1`. The regression covers every currently supported `setAssetProperty` scalar representation, backup manifests, independent reloads, nine expected rejection paths, and a final reset. The regression is a development test rather than a public write API. Run it only against a disposable project through `scripts\RunScalarPatchRegression.ps1`; consult the script's available arguments and record its independent verification result.
+`scalar_patch_regression_plan.json` creates the plugin-native scalar Data Asset used by Live Editor scalar write regression tests. The legacy offline `RunScalarPatchRegression.ps1` / `AssetPatchCommandlet` path has been removed as part of the Live Editor single-track consolidation; run scalar write regressions through the Live Editor MCP / Python test suite against a disposable project.

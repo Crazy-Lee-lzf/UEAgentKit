@@ -45,16 +45,7 @@ Resident real UE sample (DirectHost must be running with the Live Editor Bridge)
   --output Output\W5Acceptance\<run>\attempt-R5-1.json
 ```
 
-Cold paired sample (wraps `RunPatch.ps1`):
-
-```powershell
-.\.venv\Scripts\python.exe -m benchmarks.w5.runner run-cold `
-  --scenario R5 --sample-index 1 --launch-index 0 `
-  --patch-path <patch.json> --policy <policy> --revision-export <export> `
-  --project Build\DirectHost\HostProject.uproject `
-  --engine-root E:\EPICGAME\UE_5.6 `
-  --output Output\W5Acceptance\<run>\cold-R5-1-0.json
-```
+> Note: the historical `run-cold` (`RunPatch.ps1`) subcommand was retired in 0.10 when offline disk-patching Commandlets were removed; use `run-resident` against Live Editor.
 
 ## Evidence layout
 

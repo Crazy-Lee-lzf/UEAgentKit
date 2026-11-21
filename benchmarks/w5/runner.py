@@ -26,7 +26,7 @@ if str(SRC_ROOT) not in sys.path:
     sys.path.insert(0, str(SRC_ROOT))
 
 from benchmarks.w5.metrics import noise_groups, stage_contribution, summarize_attempts  # noqa: E402
-from benchmarks.w5.workloads import W5Workload, cold_commandlet_specs, scenario_for_id  # noqa: E402
+from benchmarks.w5.workloads import W5Workload, scenario_for_id  # noqa: E402
 
 
 def utc_stamp() -> str:
@@ -333,75 +333,17 @@ def run_resident(args: argparse.Namespace) -> dict[str, Any]:
 
 
 def run_cold_pair(args: argparse.Namespace) -> dict[str, Any]:
-    """Run one cold commandlet pair attempt for a scenario.
+    """Historical cold-commandlet runner (retired in 0.10 Live Editor consolidation).
 
-    This command is a thin wrapper around RunPatch.ps1 for a single asset group.
-    It writes per-launch evidence and returns a cold attempt object.
+    Offline disk-patching Commandlets (`AssetPatchCommandlet`, `BlueprintPatchCommandlet`)
+    and `scripts/RunPatch.ps1` have been removed; use the resident Live Editor benchmark
+    subcommands instead.
     """
-    import subprocess
-
-    workload = scenario_for_id(args.scenario)
-    specs = cold_commandlet_specs(workload)
-    if args.launch_index < 0 or args.launch_index >= len(specs):
-        raise ValueError("launch_index out of range")
-    spec = specs[args.launch_index]
-    patch_path = args.patch_path
-    policy_path = args.policy
-    revision_export = args.revision_export
-    report_path = args.output_dir / f"cold-{args.scenario}-{args.launch_index}-report.json"
-    started = time.perf_counter()
-    subprocess.run(
-        [
-            "powershell.exe",
-            "-NoProfile",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-File",
-            str(TOOL_ROOT / "scripts" / "RunPatch.ps1"),
-            "-EngineRoot",
-            str(args.engine_root),
-            "-ProjectPath",
-            str(args.project),
-            "-Patch",
-            str(patch_path),
-            "-Policy",
-            str(policy_path),
-            "-RevisionExport",
-            str(revision_export),
-            "-Mode",
-            "Commit",
-            "-Report",
-            str(report_path),
-        ],
-        check=True,
-        cwd=TOOL_ROOT,
+    _ = args
+    raise RuntimeError(
+        "Cold RunPatch.ps1 commandlet benchmarking was retired when offline disk-patching "
+        "Commandlets were removed. Run resident Live Editor W5 benchmarks instead."
     )
-    total_ms = _elapsed(started)
-    report = json.loads(report_path.read_text(encoding="utf-8")) if report_path.exists() else {}
-    return {
-        "schemaVersion": "1.0",
-        "runId": args.run_id,
-        "scenarioId": args.scenario,
-        "sampleIndex": args.sample_index,
-        "launchIndex": args.launch_index,
-        "coldCommandlet": spec["commandlet"],
-        "assetPath": spec["assetPath"],
-        "projectPath": str(args.project),
-        "projectScale": "DirectHost",
-        "storageProfile": "NativeSSD",
-        "cacheState": "Cold",
-        "logicalOperationCount": len(spec["operations"]),
-        "stages": {
-            "mutationMs": total_ms,
-            "totalMs": total_ms,
-        },
-        "totalMs": total_ms,
-        "success": bool(report.get("saved")),
-        "errorCode": None if report.get("saved") else report.get("error", "cold-commandlet-failed"),
-        "processLaunches": 1,
-        "report": report_path.name,
-        "measurementGaps": ["saveMs", "strongVerifyMs", "semanticDiffMs", "validationMs", "trustMs"],
-    }
 
 
 def summarize(args: argparse.Namespace) -> dict[str, Any]:

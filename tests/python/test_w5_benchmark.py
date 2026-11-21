@@ -53,7 +53,7 @@ class WorkloadTests(unittest.TestCase):
         specs = cold_commandlet_specs(scenario_for_id("R20"))
         self.assertGreaterEqual(len(specs), 4)
         for spec in specs:
-            self.assertIn(spec["commandlet"], {"AssetPatch", "BlueprintPatch"})
+            self.assertEqual(spec["track"], "live-editor-single-track")
             self.assertTrue(spec["operations"])
 
     def test_over_bounds_raises(self) -> None:

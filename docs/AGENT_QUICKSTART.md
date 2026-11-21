@@ -27,10 +27,8 @@
 # Step 1：初始化 Python 虚拟环境（Windows 需 Python 3.11–3.14）
 scripts\setup_python.cmd -WithMcp
 
-# Step 2：直接构建双模块插件到目标 UE 5.6 工程（UEAgentKitEditor + UEAgentKitEditorTests）
-scripts\BuildPluginDirect.cmd `
-  -ProjectPath "<PROJECT_ROOT>\ProjectName.uproject" `
-  -EngineRoot "<UE_5.6>"
+# Step 2：直接构建双模块插件（UEAgentKitEditor + UEAgentKitEditorTests）
+scripts\BuildPluginDirect.cmd -EngineRoot "<UE_5.6>"
 
 # Step 3：确保工程开启 UEAgentKit 插件（重启一次 Editor 生效），执行环境自检
 scripts\EnableProjectPlugin.cmd -ProjectPath "<PROJECT_ROOT>\ProjectName.uproject"
@@ -42,7 +40,7 @@ scripts\RunAssetCatalog.cmd -ProjectPath "<PROJECT_ROOT>\ProjectName.uproject" -
 scripts\RunCodeKnowledge.cmd -ProjectPath "<PROJECT_ROOT>\ProjectName.uproject" -EngineRoot "<UE_5.6>"
 ```
 
-> 使用 `ue-agent doctor` 出现红色/异常项时，请按输出的 `suggestedAction` 修复后再接入 MCP 客户端。
+> 使用 `ue-agent doctor` 出现红色/异常项时，请按输出的 `fix` 提示修复后再接入 MCP 客户端。
 
 ---
 

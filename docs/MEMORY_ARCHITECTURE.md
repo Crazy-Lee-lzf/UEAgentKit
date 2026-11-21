@@ -1,7 +1,7 @@
 # Project Memory v8 架构指南
 
 > **TL;DR（三句话看懂）**
-> 1. **纯 SQLite 实时记忆**：Project Memory **Schema v8** 摒弃了向量 Embedding、L0 蒸馏与外挂挂载包，专注用 **有界实时召回（300ms / 2000 字符）** 直接给 Agent 送上当前任务真正需要的坑位与规则。
+> 1. **纯 SQLite 实时记忆**：Project Memory **Schema v8** 摒弃了向量 Embedding、L0 蒸馏与外挂挂载包，专注用 **有界实时召回（300ms / 3200 字符，约 800 token）** 直接给 Agent 送上当前任务真正需要的坑位与规则。
 > 2. **把知识自动送到手边**：除了主动检索，`ue_get_task_context` 会实时附带上下文记忆；`ue_get_asset`、`ue_inspect_asset_live`、`ue_get_blueprint_graph_context`、`ue_get_compile_errors` 会被动顺带 `memoryHints`；`ue_search` 会通过业务 `aliases` 扩展搜索提示。
 > 3. **会腐败的记忆自动失效**：每条事实可绑定 `/Game/...` 资产 Revision 与 `Source/...` C++ 文件指纹；当 `ue_save_asset` 保存或运行 `ue-agent memory validate` 时，改动过的资产对应记忆自动标为 `stale`。
 
@@ -36,7 +36,7 @@ Project Memory 严格区分知识记录、结构树与工作任务：
 ```text
   Agent 工作流中：
    ├── 1. 任务规划入口：ue_get_task_context(query, asset_paths)
-   │      └─ 触发 300ms 期限 / 最多 5 条 / <= 2000 字符（约 800 token）的实时召回
+   │      └─ 触发 300ms 期限 / <= 3200 字符（约 800 token）的实时召回
    │
    ├── 2. 读资产/编译排错时（零额外调用成本）：
    │      ├─ ue_get_asset / ue_inspect_asset_live       ──> 被动附带 memoryHints

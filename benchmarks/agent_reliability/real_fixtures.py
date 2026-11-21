@@ -971,39 +971,11 @@ class RealFixtureAdapter(FixtureAdapter):
                 ],
             },
         )
-        _powershell_script(
-            self.config.tool_root / "scripts" / "RunPatch.ps1",
-            (
-                "-EngineRoot",
-                os.fspath(self.config.engine_root),
-                "-ProjectPath",
-                os.fspath(self.config.directhost_project),
-                "-Patch",
-                os.fspath(patch),
-                "-Policy",
-                os.fspath(policy),
-                "-RevisionExport",
-                os.fspath(revision_export),
-                "-Mode",
-                "Commit",
-                "-Report",
-                os.fspath(attempt_root / "controlled-stale" / "report.json"),
-                "-ValidationReport",
-                os.fspath(attempt_root / "controlled-stale" / "validation.json"),
-                "-BackupDir",
-                os.fspath(attempt_root / "controlled-stale" / "patch-backup"),
-                "-Manifest",
-                os.fspath(
-                    attempt_root
-                    / "controlled-stale"
-                    / "patch-backup"
-                    / "manifest.json"
-                ),
-            ),
-            cwd=self.config.tool_root,
-            log_root=attempt_root / "logs",
-            name="controlled-stale-injection",
-            timeout=self.config.process_timeout_seconds,
+        _ = (patch, policy, revision_export, attempt_root)
+        raise RuntimeError(
+            "Controlled-stale injection previously invoked scripts/RunPatch.ps1, which was "
+            "removed in the 0.10 Live Editor single-track consolidation. Inject controlled "
+            "stale state via Live Editor write/save instead."
         )
 
     def _start_editor(self, attempt_root: Path) -> subprocess.Popen[bytes]:

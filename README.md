@@ -34,7 +34,7 @@
 scripts\setup_python.cmd -WithMcp
 
 # 2. 编译双模块 Editor 插件（输出 UEAgentKitEditor + UEAgentKitEditorTests）
-scripts\BuildPluginDirect.cmd -ProjectPath "<PROJECT_ROOT>\ProjectName.uproject" -EngineRoot "<UE_5.6>"
+scripts\BuildPluginDirect.cmd -EngineRoot "<UE_5.6>"
 
 # 3. 在工程启用插件并运行只读体检（验证 Python / SQLite / 插件 / Live Bridge / INI / Policy）
 .venv\Scripts\python.exe scripts\ue-agent.py doctor --project "<PROJECT_ROOT>\ProjectName.uproject"
@@ -69,8 +69,8 @@ scripts\RunMcp.cmd -Mode dev -ProjectPath "<PROJECT_ROOT>\ProjectName.uproject" 
 | 风险级别 | 代表能力 | 关键约束与保护 |
 |---|---|---|
 | **R0（只读 / 诊断）** | `ue_search`、`ue_get_asset`、`ue_get_task_context`、`ue_pie`、`ue_inspect_asset_live`、`ue_compile_blueprint`、`ue_validate_*`、`ue_memory` | 有界分页、不落盘修改；PIE 运行期严格只读。 |
-| **R1（单资产内存改值 / 记忆写入）** | `ue_set_property`、`ue_asset_property`、`ue_set_niagara_module_input`、`ue_memory_write`、`ue_patch` | `directory` 或 `strict` Policy 作用域保护 + Editor `FScopedTransaction` 原子事务（可精准 Undo）+ 自动回读校验 + **不自动 Save**。 |
-| **R2（结构变更 / 批量内存修改）** | `ue_datatable`、`ue_live_write`、`ue_apply_blueprint_patch_experimental`、`ue_apply_blueprint_graph_layout_experimental` | 显式注册的有界领域 Operation，带 Preview/Apply、整批回滚或实验性双门禁保护，**仍不自动 Save**。 |
+| **R1（单资产内存改值 / 记忆写入）** | `ue_set_property`、`ue_asset_property`、`ue_set_niagara_module_input`、`ue_memory_write` | `directory` 或 `strict` Policy 作用域保护 + Editor `FScopedTransaction` 原子事务（可精准 Undo）+ 自动回读校验 + **不自动 Save**。 |
+| **R2（结构变更 / 批量内存修改 / 索引快照）** | `ue_datatable`、`ue_live_write`、`ue_patch`、`ue_apply_blueprint_patch_experimental`、`ue_apply_blueprint_graph_layout_experimental` | 显式注册的有界领域 Operation，带 Preview/Apply、整批回滚或实验性双门禁保护，**仍不自动 Save**。 |
 | **R3（显式 Save / 源控准备）** | `ue_save_asset`、`ue_blueprint_edit(action="save")`、`ue_change_set`、`ue_source_control_prepare_*` / `resolve_text` | 需要一次性收据 + 精确确认短语 + 备份恢复点 + 按需验证（`resident` / `checkpoint` / `immediate`）；P4 `submit` / `revert` / `delete` 与二进制 resolve 永远由人执行。 |
 
 **永久禁止项**：不提供任意 UObject 反射调用、任意 Python / Shell / 控制台命令执行、跨工程路径参数选择、Engine/只读插件内容写入或全盘 `Save All`；已彻底移除离线写盘 Commandlet（`AssetPatchCommandlet`、`BlueprintPatchCommandlet`）与专用动画算法族。

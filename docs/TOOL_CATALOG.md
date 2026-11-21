@@ -34,8 +34,8 @@
 | 风险等级 | 数量 | 含义 | 包含工具 |
 |---|---|---|---|
 | **R0** | **50** | 只读查询、只读诊断、编译与校验（不改资产文件） | 全部 `query` (15)、`ue_memory` (1)、全部 `realtime` (4)、全部 `live-read` (17)、8 个 R0 `live-action` + `ue_refresh_asset_index_live` + `ue_focus_blueprint_graph` (10)、3 个 R0 `source-control` |
-| **R1** | **5** | 单资产内存改值 / 记忆写入 / Patch Plan（可 Undo，不自动 Save） | `ue_memory_write`、`ue_set_niagara_module_input`、`ue_set_property`、`ue_asset_property`、`ue_patch` |
-| **R2** | **4** | 结构变更 / 批量内存修改 / 实验性图 Apply（不自动 Save） | `ue_datatable`、`ue_live_write`、`ue_apply_blueprint_graph_layout_experimental`、`ue_apply_blueprint_patch_experimental` |
+| **R1** | **4** | 单资产内存改值 / 记忆写入（可 Undo，不自动 Save） | `ue_memory_write`、`ue_set_niagara_module_input`、`ue_set_property`、`ue_asset_property` |
+| **R2** | **5** | 结构变更 / 批量内存修改 / 索引快照更新 / 实验性图 Apply（不自动 Save） | `ue_datatable`、`ue_live_write`、`ue_patch`、`ue_apply_blueprint_graph_layout_experimental`、`ue_apply_blueprint_patch_experimental` |
 | **R3** | **8** | 显式 Package Save、检验点落盘或 P4 工作区准备 | `ue_save_asset`、`ue_blueprint_edit`、`ue_change_set`、`ue_save_blueprint_graph_layout_experimental`、`ue_save_blueprint_patch_experimental`、`ue_source_control_prepare_write`、`ue_source_control_prepare_changelist`、`ue_source_control_resolve_text` |
 
 ---
@@ -55,7 +55,7 @@
 | `ue_live_write` | `live-action` | R2 | `plan_batch`, `apply_batch`, `recover_batch`, `verify`, `verify_fast`, `verify_checkpoint` | 批量 Plan/Apply/整批恢复与独立验证 |
 | `ue_blueprint_edit` | `live-action` | R3 | `move_node`, `move_nodes`, `begin_session`, `end_session`, `save` | 蓝图节点坐标移动（R2/R3 事务会话）与历史兼容保存入口（推荐用 `ue_save_asset`） |
 | `ue_change_set` | `live-action` | R3 | `create`, `get`, `save_checkpoint`, `verify_checkpoint` | 多资产变更集日志、检查点保存与独立检验 |
-| `ue_patch` | `workflow` | R1 | `plan`, `state`, `refresh_index` | 底层 Patch Plan（用于高层工具未覆盖的 Operation）、多源状态与快照刷新 |
+| `ue_patch` | `workflow` | R2 | `plan`, `state`, `refresh_index` | 底层 Patch Plan（用于高层工具未覆盖的 Operation）、多源状态与快照刷新 |
 
 ---
 
@@ -110,14 +110,14 @@
 | 分类 | 工具与风险 | 说明 |
 |---|---|---|
 | **R0 编辑辅助与校验** | `ue_open_asset`、`ue_focus_asset`、`ue_sync_content_browser`、`ue_focus_actor`、`ue_compile_blueprint`、`ue_validate_asset`、`ue_validate_folder`、`ue_run_automation_test`、`ue_refresh_asset_index_live` | 导航、编译、数据校验与触发已知精确名称的原生测试，均不保存 `.uasset` |
-| **R1 单资产/参数改值** | `ue_set_property`、`ue_asset_property`、`ue_set_niagara_module_input` | `ue_set_property`/`ue_asset_property` 依赖写开关；`ue_set_niagara_module_input` 仅需 Live Bridge 与写事务保护（不强制 `requires_workflow`） |
+| **R1 单资产/参数改值** | `ue_set_property`、`ue_asset_property`、`ue_set_niagara_module_input` | 均依赖 `--enable-write-tools` 与 `WritePolicy` 作用域校验，在原子 `FScopedTransaction` 内改内存，不自动 Save |
 | **R2 结构/批量内存改值** | `ue_datatable`、`ue_live_write` | 批量或结构修改并在事务失败时整批回滚 |
 | **R3 显式保存与变更集** | `ue_save_asset`、`ue_blueprint_edit`、`ue_change_set` | `ue_save_asset` 为统一顶层 Save 入口，支持 `verification_mode`: `"resident"`（默认，零子进程）/ `"checkpoint"` / `"immediate"` |
 | **实验性图与布局写入** | `ue_focus_blueprint_graph` [R0]、`ue_apply_blueprint_graph_layout_experimental` [R2]、`ue_save_blueprint_graph_layout_experimental` [R3]、`ue_apply_blueprint_patch_experimental` [R2]、`ue_save_blueprint_patch_experimental` [R3] | 默认全部隐藏，必须服务侧参数与 `[UEAgentKit]` INI **双开启** |
 
 ### 6. `workflow`（1 个）
 
-- `ue_patch`（`R1`，`requires_workflow=True`）：提供 `plan`（覆盖 `OPERATION_REGISTRY` 中全部 16 种 Operation）、`state`（四源状态对照）与 `refresh_index`（刷新指定单资产离线索引快照；需要双开启子进程工作流）。
+- `ue_patch`（`R2`，`requires_workflow=True`）：提供 `plan`（覆盖 `OPERATION_REGISTRY` 中全部 16 种 Operation）、`state`（四源状态对照）与 `refresh_index`（刷新指定单资产离线索引快照；需要双开启子进程工作流）。
 
 ### 7. `source-control`（6 个，需 `--enable-source-control`）
 

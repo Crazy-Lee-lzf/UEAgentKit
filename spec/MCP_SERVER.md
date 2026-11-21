@@ -44,8 +44,8 @@
 | 风险等级 | 暴露数量 | 语义与执行期不变量 |
 |---|---|---|
 | **R0** | **50** | 只读检索、实时状态读取、PIE 诊断、影响面/Diff/Plan 预览、蓝图编译、资产校验与已知精确名 Automation Test（不落盘修改）。 |
-| **R1** | **5** | `ue_memory_write`（记忆库写入）、`ue_set_niagara_module_input`、`ue_set_property`、`ue_asset_property`、`ue_patch`。单资产原子 `FScopedTransaction` 改内存 / 规划，**不自动 Save**。 |
-| **R2** | **4** | `ue_datatable`、`ue_live_write`、`ue_apply_blueprint_graph_layout_experimental`、`ue_apply_blueprint_patch_experimental`。结构化或批量原子事务，失败整批回滚，**不自动 Save**。 |
+| **R1** | **4** | `ue_memory_write`（记忆库写入）、`ue_set_niagara_module_input`、`ue_set_property`、`ue_asset_property`。均受写开关与 Policy 作用域约束，单资产原子 `FScopedTransaction` 改内存 / 规划，**不自动 Save**。 |
+| **R2** | **5** | `ue_datatable`、`ue_live_write`、`ue_patch`、`ue_apply_blueprint_graph_layout_experimental`、`ue_apply_blueprint_patch_experimental`。结构化或批量原子事务、索引快照刷新或实验图 Apply，失败整批回滚，**不自动 Save**。 |
 | **R3** | **8** | `ue_save_asset`、`ue_blueprint_edit`、`ue_change_set`、`ue_save_blueprint_graph_layout_experimental`、`ue_save_blueprint_patch_experimental`、`ue_source_control_prepare_write`、`ue_source_control_prepare_changelist`、`ue_source_control_resolve_text`。显式保存需一次性收据 + 确认短语 + 备份点；P4 永不提供 `submit` / `revert` / `delete`。 |
 
 ---
@@ -63,7 +63,7 @@
 - `ue_live_write` [`live-action`, R2]：`plan_batch`, `apply_batch`, `recover_batch`, `verify`, `verify_fast`, `verify_checkpoint`
 - `ue_blueprint_edit` [`live-action`, R3]：`move_node`, `move_nodes`, `begin_session`, `end_session`, `save`
 - `ue_change_set` [`live-action`, R3]：`create`, `get`, `save_checkpoint`, `verify_checkpoint`
-- `ue_patch` [`workflow`, R1]：`plan`, `state`, `refresh_index`
+- `ue_patch` [`workflow`, R2]：`plan`, `state`, `refresh_index`
 
 ---
 
@@ -74,7 +74,7 @@
 Agent 调用工具前应先读取 `ue_get_capabilities`，重点字段包括：
 - `tools[]`：仅包含当前可见工具，每项包含 `{name, readOnly, destructive, riskTier, experimental?}`（与 `list_tools()` 严格一致，包含已启用的 6 个实验性图编辑/布局工具）。
 - `operations`：当前可用 WritePolicy 下注册的 Operation 列表。
-- `liveEditor.authorizedSave`：声明 `tool: "ue_save_asset"`、`verificationModes: ["resident", "checkpoint", "immediate"]`、`defaultVerificationMode: "resident"`、`autoSave: false`、`saveAllSupported: false`。
+- `liveEditor.authorizedSave`：声明 `tool: "ue_save_asset"`、`verificationModes: ["resident", "checkpoint", "immediate"]`、`defaultVerificationMode: "resident"`、`saveAllSupported: false`。
 - `safety`：`fixedServerConfiguration: true`、`arbitrarySql/Shell/Filesystem/Console/Python/UObject: false`、`unboundedSaveAll: false`。
 
 ### 4.2 `ue_save_asset` 与独立验证契约

@@ -2,7 +2,7 @@
 
 > **摘要**
 > 1. **Schema v8 无损升级**：当前记忆库版本 `CURRENT_MEMORY_SCHEMA_VERSION = 8`；在保留旧版 v4–v6 历史表（零破坏迁移）的前提下新增使用度统计字段（`hit_count`、`last_used_at_utc`、`archived_at_utc`）与 `memory_aliases` 表；运行时不依赖向量回填、L0 蒸馏或外挂 Mount 包。
-> 2. **三路有界获取**：`ue_get_task_context` 内置 300ms / 2000 字符实时召回；关键 Read 工具被动附带 `memoryHints` / `memoryAliasHints`；`ue_memory` 提供紧凑卡片分页、目录 `toc`（<= 2000 字符）与批量 `get`（最多 8 条）。
+> 2. **三路有界获取**：`ue_get_task_context` 内置 300ms / 3200 字符（约 800 token）实时召回；关键 Read 工具被动附带纯只读 `memoryHints` / `memoryAliasHints`；`ue_memory` 提供紧凑卡片分页、目录 `toc`（<= 2000 字符）与批量 `get`（最多 8 条）。
 > 3. **写入卫生与双锚点失效**：`ue_memory_write` 返回相似查重（最多 3 条）与 >1500 字符长度提醒；绑定 `/Game/...` 与 `Source/...` 修订锚点，在 `ue_save_asset` 后定向标为 `stale`。
 
 ---

@@ -28,9 +28,7 @@
 scripts\setup_python.cmd -WithMcp
 
 # Step 2: Build both plugin modules (UEAgentKitEditor + UEAgentKitEditorTests)
-scripts\BuildPluginDirect.cmd `
-  -ProjectPath "<PROJECT_ROOT>\ProjectName.uproject" `
-  -EngineRoot "<UE_5.6>"
+scripts\BuildPluginDirect.cmd -EngineRoot "<UE_5.6>"
 
 # Step 3: Enable the plugin in your .uproject (restart Editor if already open) & verify health
 scripts\EnableProjectPlugin.cmd -ProjectPath "<PROJECT_ROOT>\ProjectName.uproject"

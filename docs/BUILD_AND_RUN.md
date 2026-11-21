@@ -33,9 +33,7 @@ scripts\setup_python.cmd -WithMcp
 Direct Build 仅编译 `UEAgentKit` 插件自身的两个 Editor 模块，不触发全量引擎重编：
 
 ```powershell
-scripts\BuildPluginDirect.cmd `
-  -ProjectPath "<PROJECT_ROOT>\ProjectName.uproject" `
-  -EngineRoot "<UE_5.6>"
+scripts\BuildPluginDirect.cmd -EngineRoot "<UE_5.6>"
 ```
 
 预期产物位于插件输出目录下：
@@ -54,7 +52,7 @@ scripts\BuildPluginDirect.cmd `
   --engine-root "<UE_5.6>"
 ```
 
-`doctor` 为**纯只读诊断**，依次核对以下 7 项并给出 `suggestedAction`：
+`doctor` 为**纯只读诊断**，依次核对以下 7 项并在异常项中给出 `fix` 修复建议：
 1. `python_sqlite`（Python 版本与 SQLite FTS5 可用性）
 2. `index_database`（资产/代码 SQLite 索引库存在性与 Schema v2 状态）
 3. `memory_database`（Project Memory v8 库状态与工程绑定）

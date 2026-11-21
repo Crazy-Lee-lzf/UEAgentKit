@@ -225,10 +225,11 @@ def default_workloads() -> tuple[W5Workload, ...]:
 
 
 def cold_commandlet_specs(workload: W5Workload) -> list[dict[str, Any]]:
-    """Return a deterministic per-asset cold commandlet spec list.
+    """Return a deterministic per-asset baseline spec list for workload accounting.
 
-    RunPatch.ps1 is single-asset only, so a multi-asset workload is represented
-    as multiple cold commandlet invocations. The runner records each launch.
+    Historical offline disk-patching Commandlets (`AssetPatch` / `BlueprintPatch`) were
+    retired in the 0.10 Live Editor single-track consolidation; each per-asset group is
+    now tagged with `track="live-editor-single-track"`.
     """
     specs: list[dict[str, Any]] = []
     for batch in workload.batches:
@@ -238,7 +239,7 @@ def cold_commandlet_specs(workload: W5Workload) -> list[dict[str, Any]]:
                     "batchIndex": batch.batch_index,
                     "assetPath": group.asset_path,
                     "operations": list(group.operations),
-                    "commandlet": "BlueprintPatch" if group.asset_path == BP_ASSET else "AssetPatch",
+                    "track": "live-editor-single-track",
                 }
             )
     return specs

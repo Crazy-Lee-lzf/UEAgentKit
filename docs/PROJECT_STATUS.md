@@ -18,7 +18,7 @@
 | **离线 Commandlet** | **仅保留只读导出**：`AssetCatalogExport`、`BlueprintContextExport`、`ReflectionExport`（以及隔离测试专用的 `WriteFixturePlan`）。 | 不再新增离线改资产落盘路径；导出数据仅用于 SQLite 检索与独立校验。 |
 | **MCP 工具面** | 注册表定义 119 项，聚合替代 52 个旧单动词工具，**对外暴露 67 个 MCP 工具**（含 10 个领域 Facade），按 5 档 `--tool-profile` 与 **R0–R3 风险分级**裁剪。 | 替代了旧版扁平全量暴露的碎片工具，显著降低 Agent 上下文开销与审批歧义。 |
 | **授权策略** | `WritePolicy` 支持 `policyMode: "directory" \| "strict"`；`--mode dev` 默认在内存合成以 `/Game` 为界的 `directory` Policy；支持 Blueprint DataAsset `/Game/..._C`。 | 不再强制要求日常本地开发先手写逐字段 JSON 白名单；CI 保留 `strict` 强制检查。 |
-| **记忆系统** | **Project Memory Schema v8**：纯 SQLite 实时有界召回（300ms / 2000 字符）、`memoryHints` 随读附带、业务 `aliases`、`Source/...` 锚点、`ue-agent memory maintain`。 | 移除了 `memory_mount`、向量 Embedding 回填、`memory_l0` / `distill` / `preflight` 等离线重组件；v4–v7 旧库无损迁移。 |
+| **记忆系统** | **Project Memory Schema v8**：纯 SQLite 实时有界召回（300ms / 3200 字符）、`memoryHints` 随读附带（纯只读不改盘）、业务 `aliases`、`Source/...` 锚点、`ue-agent memory maintain`。 | 移除了 `memory_mount`、向量 Embedding 回填、`memory_l0` / `distill` / `preflight` 等离线重组件；v4–v7 旧库无损迁移（含 v6/v7 完整性校验）。 |
 | **Live Overlay** | `LiveAssetOverlay` 覆盖 `Blueprint`、`DataTable`、`DataAsset`（含 `/Game/..._C`）与 `MaterialInstanceConstant`，并在显式 Save 后自动刷新与失效相关记忆。 | 从仅覆盖蓝图扩展至常用数据与材质资产，减少“改完立即查不到最新值”的幻觉。 |
 
 ---

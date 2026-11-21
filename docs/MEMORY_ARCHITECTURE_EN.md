@@ -1,7 +1,7 @@
 # Project Memory v8 Architecture
 
 > **TL;DR**
-> 1. **Lean SQLite real-time recall**: Project Memory **Schema v8** drops offline vector embeddings, L0 distillation, and external mount packs in favor of **bounded real-time SQLite recall (300ms / 2000 chars)**.
+> 1. **Lean SQLite real-time recall**: Project Memory **Schema v8** drops offline vector embeddings, L0 distillation, and external mount packs in favor of **bounded real-time SQLite recall (300ms / 3200 chars / ~800 tokens)**.
 > 2. **Memory delivered where agents look**: `ue_get_task_context` pulls live relevant rules; `ue_get_asset`, `ue_inspect_asset_live`, `ue_get_blueprint_graph_context`, and `ue_get_compile_errors` passively piggyback `memoryHints`; and `ue_search` surfaces `memoryAliasHints`.
 > 3. **Self-invalidating facts**: Records bind to `/Game/...` SHA-256 asset revisions and `Source/...` C++ fingerprints; explicit `ue_save_asset` or `ue-agent memory validate` automatically marks affected records `stale`.
 
@@ -34,7 +34,7 @@ Design goal: **Every durable project rule stays grounded in UE asset/code revisi
 ```text
   During Agent Execution:
    ├── 1. Task Startup: ue_get_task_context(query, asset_paths)
-   │      └─ Bounded real-time recall: <= 300ms, <= 5 items, <= 2000 chars (~800 tokens)
+   │      └─ Bounded real-time recall: <= 300ms, <= 3200 chars (~800 tokens)
    │
    ├── 2. Passive Piggyback on Reads (zero extra tool calls):
    │      ├─ ue_get_asset / ue_inspect_asset_live              ──> memoryHints
