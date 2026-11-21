@@ -50,10 +50,6 @@ from .memory_injection import (
     maintain_memory_context_snapshot,
 )
 from .memory_preflight import MemoryPreflightResult, preflight_memory_context
-from .memory_vector import (
-    get_shared_provider,
-    hybrid_search_memory_records,
-)
 from .memory_tree import (
     KnowledgeNode,
     KnowledgeNodeDraft,
@@ -122,16 +118,11 @@ class ProjectMemoryIndexValidation:
 class MemorySearchResult:
     """Explicit Memory Search result with inspectable retrieval provenance.
 
-    ``retrieval_mode`` is ``fts`` or ``hybrid``. ``vector_fallback`` carries a
-    stable reason code when vector mode was unavailable; it never contains
-    exception text or model filesystem paths.
+    ``retrieval_mode`` is ``fts`` or ``cjk-substring``.
     """
 
     hits: tuple[MemorySearchHit, ...]
     retrieval_mode: str
-    vector_available: bool
-    vector_fallback: str
-    query_embedding_count: int
     substring_fallback: bool = False
     scan_limited: bool = False
     timed_out: bool = False
@@ -144,10 +135,6 @@ class MemorySearchResult:
     def to_payload(self) -> dict[str, Any]:
         return {
             "retrievalMode": self.retrieval_mode,
-            "vectorAvailable": self.vector_available,
-            "vectorFallback": self.vector_fallback,
-            "queryEmbeddingCount": self.query_embedding_count,
-            "corpusEmbeddingCount": 0,
             "substringFallback": self.substring_fallback,
             "scanLimited": self.scan_limited,
             "timedOut": self.timed_out,
@@ -351,38 +338,10 @@ class ProjectMemoryService:
         scope_key: str = "",
         limit: int = 20,
     ) -> MemorySearchResult:
-        """Explicit Memory Search: hybrid (FTS5 + optional vector + RRF) when the
-        optional local vector stack is available, otherwise a deterministic FTS
-        fallback with a stable reason code. Automatic Task Context recall never
-        uses this method and stays FTS-only in M4."""
+        """Bounded Project Memory record search using FTS5 and CJK literal-substring fallback."""
         with open_project_memory_database(self.database_path) as connection:
-            provider, fallback_reason = get_shared_provider()
-            if provider is None:
-                outcome = search_memory_records_bounded(
-                    connection,
-                    project_key=self.project_key,
-                    query=query,
-                    record_types=record_types,
-                    statuses=statuses,
-                    scope_type=scope_type,
-                    scope_key=scope_key,
-                    limit=limit,
-                )
-                return MemorySearchResult(
-                    hits=outcome.hits,
-                    retrieval_mode=outcome.mode,
-                    vector_available=False,
-                    vector_fallback=fallback_reason,
-                    query_embedding_count=0,
-                    substring_fallback=outcome.mode == "cjk-substring",
-                    scan_limited=outcome.truncated,
-                    timed_out=outcome.timed_out,
-                    scanned_records=outcome.scanned,
-                    query_clipped=outcome.query_clipped,
-                )
-            outcome = hybrid_search_memory_records(
+            outcome = search_memory_records_bounded(
                 connection,
-                provider=provider,
                 project_key=self.project_key,
                 query=query,
                 record_types=record_types,
@@ -391,13 +350,15 @@ class ProjectMemoryService:
                 scope_key=scope_key,
                 limit=limit,
             )
-            return MemorySearchResult(
-                hits=outcome.hits,
-                retrieval_mode=outcome.retrieval_mode,
-                vector_available=outcome.vector_available,
-                vector_fallback=outcome.vector_fallback,
-                query_embedding_count=outcome.query_embedding_count,
-            )
+        return MemorySearchResult(
+            hits=outcome.hits,
+            retrieval_mode=outcome.mode,
+            substring_fallback=outcome.mode == "cjk-substring",
+            scan_limited=outcome.truncated,
+            timed_out=outcome.timed_out,
+            scanned_records=outcome.scanned,
+            query_clipped=outcome.query_clipped,
+        )
 
     def update_record(
         self,
@@ -708,36 +669,14 @@ class ProjectMemoryService:
         scope_key: str = "",
         limit: int = 20,
     ) -> MemorySearchResult:
-        """Model-free bounded record search for internal request paths.
-
-        Uses FTS5 plus the bounded CJK literal-substring fallback; it never
-        loads the optional vector model. Task Context risk/correlation metadata
-        uses this method so automatic Task Context stays model-free, while
-        Explicit Memory Search keeps using :meth:`search_records` (hybrid when
-        available).
-        """
-        with open_project_memory_database(self.database_path) as connection:
-            outcome = search_memory_records_bounded(
-                connection,
-                project_key=self.project_key,
-                query=query,
-                record_types=record_types,
-                statuses=statuses,
-                scope_type=scope_type,
-                scope_key=scope_key,
-                limit=limit,
-            )
-        return MemorySearchResult(
-            hits=outcome.hits,
-            retrieval_mode=outcome.mode,
-            vector_available=False,
-            vector_fallback="fts-only-internal-request-path",
-            query_embedding_count=0,
-            substring_fallback=outcome.mode == "cjk-substring",
-            scan_limited=outcome.truncated,
-            timed_out=outcome.timed_out,
-            scanned_records=outcome.scanned,
-            query_clipped=outcome.query_clipped,
+        """Bounded record search for internal request paths (alias of search_records)."""
+        return self.search_records(
+            query=query,
+            record_types=record_types,
+            statuses=statuses,
+            scope_type=scope_type,
+            scope_key=scope_key,
+            limit=limit,
         )
 
     def get_injection_context(

@@ -215,9 +215,6 @@ class ProjectMemoryServiceTests(unittest.TestCase):
         self.assertEqual([hit.record.record_id for hit in result.hits], [expected.record_id])
         self.assertIsInstance(result.hits[0].rank, float)
         self.assertEqual(result.retrieval_mode, "fts")
-        self.assertFalse(result.vector_available)
-        self.assertEqual(result.vector_fallback, "vector-model-not-configured")
-        self.assertEqual(result.query_embedding_count, 0)
         quoted = self.service.search_records(query='max "health"')
         self.assertEqual([hit.record.record_id for hit in quoted.hits], [expected.record_id])
         with self.assertRaisesRegex(ValueError, "searchable token"):
