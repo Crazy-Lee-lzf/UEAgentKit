@@ -1,10 +1,10 @@
 # Graph Layout Contracts — Experimental Preview
 
-> **Status:** local development and test-only. Not part of the stable 0.8.0 write surface. **No general production Blueprint Graph Apply endpoint is authorized.**
+> **Status:** Opt-in experimental preview / local test-only surface. **No general production Blueprint Graph Apply endpoint is enabled by default.**
 
 ## Purpose and available surfaces
 
-Graph Layout uses a canonical plan to describe bounded, deterministic Blueprint node positions. The current development tree includes read-only graph context/preflight and layout-plan preview paths. Their actual availability depends on the installed plugin, MCP tool registration, project identity and feature flags.
+Graph Layout uses a canonical plan to describe bounded, deterministic Blueprint node positions. The current tree includes read-only graph context/preflight and layout-plan preview paths, plus dual-gated experimental Apply/Save tools. Actual availability always depends on the installed `UEAgentKitEditor` plugin, MCP startup flags, project identity, and `[UEAgentKit]` INI settings.
 
 For end users and AI agents, start with:
 
@@ -12,28 +12,20 @@ For end users and AI agents, start with:
 - [MCP Server contract](../MCP_SERVER.md)
 - [Live Editor Bridge](../LIVE_EDITOR_BRIDGE.md)
 
-Before calling a preview tool, query `ue_get_capabilities`. Do not infer that a method is available because its code or schema exists in the checkout.
+Before calling any preview or apply tool, inspect `ue_get_capabilities`. Do not infer runtime availability solely from files present in the repository.
 
-The default-off, explicitly opted-in MCP Apply/Save loop for layout is documented in
-[Experimental MCP Apply](EXPERIMENTAL_MCP_APPLY.md). It is experimental and
-requires both a server flag and an Editor project config opt-in.
+The default-off, dual-gated MCP Apply/Save loop for layout is documented in [Experimental MCP Apply](EXPERIMENTAL_MCP_APPLY.md). It requires both the MCP flag (`--enable-experimental-graph-layout-apply`) and the Editor project INI opt-in (`[UEAgentKit] ExperimentalGraphLayoutApply=True`).
 
-The live atomic Blueprint patch, Action Registry node creation, and their gates are documented in
-[Blueprint experimental usage](../../docs/BLUEPRINT_AGENT_E2E_USAGE_EN.md). That page is the
-current user-facing contract; the older graph-edit shell and its standalone writer tools are gone.
-`ue_preview_graph_patch` remains an offline, read-only GraphPatch IR preview and never writes to the Editor.
+The live atomic Blueprint patch, Action Registry node creation, and their gates are documented in [Blueprint experimental usage](../../docs/BLUEPRINT_AGENT_E2E_USAGE_EN.md). `ue_preview_graph_patch` remains an offline, read-only GraphPatch IR preview and never writes to the Editor.
 
-## Contracts and experimental reference implementation
+## Contracts and reference implementation
 
-The experimental reference implementation and schema/fixtures are under [`prototype/graph_contracts/`](../../prototype/graph_contracts/). These files remain in the repository because tests import the reference implementation. They do **not** authorize arbitrary writes.
+The reference projection implementation and schema/fixtures remain under [`prototype/graph_contracts/`](../../prototype/graph_contracts/) for regression tests. They do **not** authorize arbitrary writes.
 
-The read-only preview describes a proposed `LayoutPlan`; it does not save or apply graph positions. A disposable-project test-only Apply, where enabled, requires exact project, asset, revision/fingerprint and confirmation checks. Dirty/PIE/stale/cross-project requests fail closed. Reroute nodes and comment frames also have additional safety restrictions.
+Read-only layout preview proposes a `LayoutPlan`; it never mutates or saves Blueprint assets. Where dual-gated experimental Apply is enabled, execution requires exact project, focused graph, revision/fingerprint, and confirmation checks. Dirty packages, running PIE, stale revisions, and cross-project calls fail closed. Reroute nodes and comment frames retain additional safety restrictions.
 
 ## Compatibility and limitations
 
-- The public v0.8.0 release does not provide one-click auto-arrange or general Graph Node CRUD.
-- A local-only/default-off implementation must not be described as a broadly enabled feature.
-- The authoritative interface is the runtime capability list and matching Tool Schema, not historical milestone reports.
-- Internal design approvals, task handoffs and real-UE acceptance logs are maintained separately from public documentation.
-
-For offline regression testing without starting Unreal, use the repository Python test runner from a clean checkout. This is not a substitute for real Editor compatibility verification.
+- Public default profiles (`read`, `live`, `live-write`) keep experimental Blueprint graph/layout Apply disabled unless explicitly opted in.
+- A default-off experimental path must not be described as a broadly enabled production feature.
+- Authoritative availability is always the runtime `ue_get_capabilities` payload and registered tool schemas.

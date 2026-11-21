@@ -1,203 +1,41 @@
-# Index Freshness and Snapshot Lifecycle
+# UEAgentKit Index Freshness 与 LiveAssetOverlay 契约
 
-UE Agent Kit 0.8.0 treats the SQLite index and Revision Export as fixed read snapshots. A saved Unreal package can change after those snapshots were built, so the MCP server must never assume that an available index is automatically current.
+> **摘要**
+> 1. **诚实区分静态与实时**：SQLite 索引代表冻结的只读导出快照，状态明确标记为 `fresh`、`stale`、`partial`、`unavailable` 或 `unknown`；任何时候不把未刷新索引伪装成最新磁盘状态。
+> 2. **多资产 `LiveAssetOverlay`**：`ue_get_asset` 在接通 Live Editor Bridge 时，自动对 **`Blueprint`、`DataTable`、`DataAsset`（含 `/Game/..._C`）与 `MaterialInstanceConstant`**（排除 `World`）叠加 `editor.inspectAssetLive` 内存状态与磁盘 SHA-256 Revision 比较。
+> 3. **Save 后无子进程保鲜**：`ue_save_asset` 落盘后由 Post-Save Hook 直接刷新本地 Overlay（返回 `overlayRefreshed`）并触发 Project Memory 定向修订失效（返回 `memoryInvalidatedRecordIds`），不拉起外部导出进程。
 
-## Revision sources
+---
 
-Fixed-project mode compares three independent values for every indexed project package:
+## 1. 四源状态判定与状态枚举
 
-```text
-SQLite revision_value
-Revision Export canonical revision.value
-Current package SHA-256 on disk
-```
+查询工具（`ue_get_project_status`、`ue_patch(action="state")`）按以下四类源交叉核对状态：
+1. `sqlite`：不可变静态索引快照与导出时间；
+2. `revision-export`：开启写工作流时的基线导出；
+3. `disk-package`：`.uasset` 单包实时 SHA-256 文件摘要；
+4. `editor-memory`：运行中 Unreal Editor 是否已打开且处于 Dirty 状态。
 
-A Revision is usable only when it uses the canonical form:
+- 资产新鲜度枚举：`fresh`、`stale`、`partial`、`unavailable`、`unknown`
+- 索引快照状态：`fresh`、`stale`、`unknown`
 
-```text
-sha256:<64 hexadecimal characters>
-```
+---
 
-The comparison does not modify the SQLite database, Revision Export, project package, or Editor memory.
+## 2. 多资产 `LiveAssetOverlay` 规则
 
-## States
+| 规则项 | 行为定义 |
+|---|---|
+| **覆盖资产类** | `Blueprint`、`DataTable`、`MaterialInstanceConstant`、`DataAsset`（原生 `/Script/*` 子类及 `/Game/*_C` Blueprint DataAsset）；显式排除 `World` |
+| **实时拉取路径** | 对 Blueprint 同时兼顾图上下文与 `editor.inspectAssetLive`；对其余支持类调用 `editor.inspectAssetLive` 并结合磁盘包 SHA-256 检测漂移 |
+| **响应标识** | 当 Editor 内存处于 Dirty 或磁盘 SHA-256 较索引更新时，合并最新默认值/表行/材质参数，并明确标注 Live Overlay 来源与时间戳 |
+| **失败降级** | Live Bridge 不可达或资产未加载时，回退静态索引并如实返回 `unavailable`/索引状态，绝不静默伪造 live 结论 |
 
-### `fresh`
+---
 
-All three Revision values are available and equal.
+## 3. Save 后刷新与按需离线快照重构
 
-```text
-SQLite == Revision Export == disk package
-```
-
-A new Patch Plan may be created only for a target asset in this state.
-
-### `stale`
-
-All required Revision values are available, but at least one differs. The response identifies the mismatched pairs:
-
-```text
-indexMatchesRevisionExport
-indexMatchesDisk
-revisionExportMatchesDisk
-```
-
-Typical causes include an external package edit or a successful MCP Commit that has not yet been re-exported and re-indexed.
-
-### `partial`
-
-Project-level status uses `partial` when at least one asset is fresh but another cannot be compared across all three sources.
-
-### `unavailable`
-
-A complete comparison cannot be performed. Examples:
-
-- Asset is absent from the immutable index.
-- Canonical Revision Export file is missing or invalid.
-- Package file is missing or unreadable.
-- Revision is absent or not SHA-256 based.
-- Package was exported or indexed while Dirty.
-- Asset uses a mount point that the current project-package resolver does not support.
-
-### `unknown`
-
-Read-only MCP mode has a fixed SQLite database but no fixed Project and Revision Export paths. It therefore reports `unknown` instead of claiming that the index is fresh.
-
-## Package resolution boundary
-
-The current fixed-project implementation compares `/Game/...` packages below the fixed project `Content` directory. It checks the expected `.uasset` or `.umap` package without exposing the local filename in MCP responses.
-
-Plugin mount points and Engine content are not guessed. They remain `unavailable` until an explicit mount-to-package resolver is added.
-
-## Project status
-
-`ue_get_project_status` returns a `freshness` object containing:
-
-```text
-state
-indexFresh
-indexStale
-comparisonMode
-comparedAssetCount
-freshAssetCount
-staleAssetCount
-unavailableAssetCount
-complete
-staleAssets
-unavailableAssets
-sessionStaleAssets
-comparedAtUtc
-```
-
-Mismatch samples are bounded and contain Unreal Object Paths and Revision values only. Local project, package, export, and database paths are not returned.
-
-File SHA-256 values are cached by file size and nanosecond modification time for the lifetime of the MCP session. Commit and rollback operations invalidate the package cache before the next comparison.
-
-## Write lifecycle
-
-### Plan
-
-`ue_patch(action="plan")` first requires the target asset to be present in SQLite, then requires three-source state `fresh`.
-
-- `index-stale`: all sources were available but did not match.
-- `index-freshness-unavailable`: a safe three-source comparison could not be completed.
-
-A stale asset cannot receive a new Plan, even if its previous Plan or Receipt is still present.
-
-### Dry Run
-
-Dry Run must leave the disk Revision unchanged. It does not change freshness state.
-
-### Commit
-
-A successful Commit records the transition:
-
-```text
-beforeRevision -> afterRevision
-```
-
-The disk package now differs from the fixed SQLite and Revision Export snapshots. The workflow therefore immediately marks:
-
-```text
-fixedSnapshotsStale = true
-sqliteIndexStale = true
-revisionExportStale = true
-```
-
-The Commit response includes `indexFreshness.state=stale`.
-
-### Independent Verify
-
-`ue_patch(action="verify")` confirms that a new Unreal process sees the committed Revision. Verification does not update the fixed snapshots and must not clear stale state.
-
-### Rollback
-
-Rollback Commit clears the session stale marker only when independent verification restores the exact pre-Commit Revision and a new three-source comparison returns `fresh`.
-
-If the package is restored to another Revision, or either snapshot changed independently, stale state remains visible.
-
-## Four-source asset state
-
-`ue_patch(action="state")` adds optional Editor memory to the existing three persistent Revision sources. It does not change the write freshness gate, which remains based on SQLite, Revision Export, and disk SHA-256.
-
-```text
-Editor Memory      loaded / Dirty / open / selected; no cryptographic Revision
-Disk Package       current saved SHA-256
-Revision Export    frozen Canonical SHA-256
-SQLite             frozen indexed SHA-256
-```
-
-A clean loaded Package is not proof that memory bytes equal disk. Dirty memory always takes priority and blocks snapshot refresh. When memory is unavailable, the Tool still compares the three persistent sources and reports the limitation explicitly.
-
-## Implemented single-asset refresh lifecycle
-
-`ue_patch(action="refresh_index")` never mutates the SQLite file opened by the running server. A fixed workflow session resolves one active Pair at startup and freezes that selection:
-
-- A legacy configured SQLite + Revision Export Pair is copied into a private session snapshot, so later external rebuilds cannot change the running session.
-- An internal immutable Generation is pinned directly without duplicating the entire tree.
-- Revision Export and SQLite always move together as one Generation.
-
-The Tool exposes only an exact Policy-authorized Unreal Asset Path and `mode=Preview|Apply`. It cannot accept output paths, database paths, shell commands, Commandlet parameters, or filesystem operations.
-
-### Preview
-
-1. Reject an invalid or unauthorized asset.
-2. Reject a Dirty target reported by the fixed Live Editor Bridge. If a Bridge Descriptor exists but Dirty state cannot be read reliably, fail closed.
-3. Export exactly one asset below the fixed Work Root.
-4. Require fixed-project identity, zero failures, exactly one Canonical record, and a clean SHA-256 Revision.
-5. Independently hash the current disk Package and require exact equality.
-6. Report add/update action, target Revision, current Generation, and workflow records that Apply would invalidate.
-7. Delete staging output without changing the active Pointer.
-
-### Apply
-
-Apply repeats all Preview validation, then:
-
-1. Preflight free disk space.
-2. Build a next Revision Export tree in staging. The first internal Generation copies external legacy files; later internal generations may hard-link unchanged immutable files.
-3. Copy the active database and update exactly the requested asset from the staged export.
-4. Validate `PRAGMA integrity_check`, current Schema, FTS5, Project Key, target Revision, clean Package state, and absence of SQLite Sidecars.
-5. Rename the completed staging tree to `snapshots/<generationId>`.
-6. Atomically replace `<WorkRoot>/active-snapshot.json` with the paired Generation identity and database/manifest hashes.
-7. Invalidate all session Plans and Receipts and mark the current workflow session restart-required.
-
-If any ordinary validation, export, database build, or pointer-write step fails, the previous Pointer remains active. The configured source SQLite and Revision Export are never overwritten.
-
-Published historical generations are retained because an older MCP process may still have one pinned. Runtime refresh never guesses that an old generation is unused and never deletes it automatically. Generation cleanup is an explicit maintenance action that requires all MCP processes to be stopped and must preserve the generation named by `active-snapshot.json`.
-
-## Reload boundary
-
-A running server opens SQLite using `mode=ro&immutable=1`. The session that performs Apply continues serving reads from its previously frozen snapshot and rejects new workflow actions with `snapshot-refresh-restart-required`. A new MCP process resolves the new Pointer and must report `ue_get_project_status.freshness.state=fresh` before new writes.
-
-A refresh invalidates:
-
-```text
-continuation tokens
-Patch Plans
-Dry Run Receipts
-Apply Receipts
-Rollback Receipts
-cached package and Canonical hashes
-```
-
-This is deliberate: execution context created against an old snapshot must not survive into a new snapshot generation.
+1. **Post-Save Hook（常驻零子进程）**：
+   每次 `ue_save_asset` 或 `ue_change_set(action="save_checkpoint")` 成功保存资产后，自动执行 `_post_save_overlay_and_memory`：
+   - 刷新本地 `LiveAssetOverlay` 状态 -> `overlayRefreshed`；
+   - 按资产路径触发 Project Memory 修订失效 -> `memoryInvalidatedRecordIds`。
+2. **显式刷新离线 SQLite 快照（双门禁可选）**：
+   若需要把单资产变动写回持久化 `.sqlite3` 索引文件供后续会话使用，在同时开启 `SubprocessWorkflow=True`（INI）与 `--enable-subprocess-workflow` 时可调用 `ue_patch(action="refresh_index")`，按“新生成对偶快照 + 原子指针切换 + 新开会话生效”原则运行（当前会话仍持有冻结只读快照）。
