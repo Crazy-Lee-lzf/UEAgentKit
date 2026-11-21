@@ -53,4 +53,26 @@
   5. ue_save_blueprint_patch_experimental(...)         （R3：需独立确认，仅写当前授权资产）
 ```
 
+调用示例（只读预览 `ue_preview_blueprint_patch_experimental`）：
+
+```json
+{
+  "tool": "ue_preview_blueprint_patch_experimental",
+  "arguments": {
+    "asset_path": "/Game/Blueprints/BP_ExampleActor.BP_ExampleActor",
+    "graph_guid": "<GRAPH_GUID>",
+    "operations": [
+      {
+        "opId": "create-branch",
+        "kind": "createNode",
+        "tempId": "n_branch",
+        "nodeType": "branch",
+        "x": 320,
+        "y": 0
+      }
+    ]
+  }
+}
+```
+
 > 布局优化同理：`ue_get_blueprint_graph_layout_preflight` -> `ue_preview_blueprint_graph_layout` ->（若已双开启）`ue_apply_blueprint_graph_layout_experimental` -> `ue_save_blueprint_graph_layout_experimental`。具体协议细节见 [`spec/graph-contracts/EXPERIMENTAL_MCP_APPLY.md`](../spec/graph-contracts/EXPERIMENTAL_MCP_APPLY.md)。

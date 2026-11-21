@@ -45,4 +45,26 @@ Verify availability first via `ue_get_capabilities` (`experimentalAtomicPatch.av
   5. ue_save_blueprint_patch_experimental      [R3: explicit save with post-apply fingerprint check]
 ```
 
+Example read-only preview payload (`ue_preview_blueprint_patch_experimental`):
+
+```json
+{
+  "tool": "ue_preview_blueprint_patch_experimental",
+  "arguments": {
+    "asset_path": "/Game/Blueprints/BP_ExampleActor.BP_ExampleActor",
+    "graph_guid": "<GRAPH_GUID>",
+    "operations": [
+      {
+        "opId": "create-branch",
+        "kind": "createNode",
+        "tempId": "n_branch",
+        "nodeType": "branch",
+        "x": 320,
+        "y": 0
+      }
+    ]
+  }
+}
+```
+
 For layout projection and Apply/Save details, see [`spec/graph-contracts/EXPERIMENTAL_MCP_APPLY.md`](../spec/graph-contracts/EXPERIMENTAL_MCP_APPLY.md).

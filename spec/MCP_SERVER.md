@@ -83,6 +83,11 @@ Agent 调用工具前应先读取 `ue_get_capabilities`，重点字段包括：
 - `resident` 模式在常驻 Live Editor + Python 流程内完成单包写盘、恢复点备份、Overlay 刷新与 Memory 失效，**不拉起独立子进程**。
 - `immediate` 模式与 `ue_live_write(action="verify")` 仅在同时开启 `--enable-subprocess-workflow` 与目标工程 `[UEAgentKit] SubprocessWorkflow=True` 时执行独立 UE 子进程重载验证。
 
-### 4.3 结构化错误对象
+### 4.3 引用与结构化属性写入边界
+
+- `ue_asset_property(action="set_reference")` 对应 `setAssetReferenceProperty`，仅接受 `null` 或 `{referenceType, path}`，用于写入 Data Asset 顶层 Object / Class / Soft Object / Soft Class 引用（同时支持 `/Script/...` 与 `/Game/..._C`）。**The path must already resolve to an existing object or class**：该操作从不创建新 UObject，也不构造 Instanced sub-object。
+- `ue_asset_property(action="set_structured")` 对应 `setAssetStructuredProperty`，用于按完整稳定格式替换顶层 Struct / Array / Set / Map。
+
+### 4.4 结构化错误对象
 
 所有失败均返回确定性错误信封，包含 `code`、`message`、`retryable`、`details`、`suggestedAction`，不泄漏本地绝对敏感路径与进程堆栈。
