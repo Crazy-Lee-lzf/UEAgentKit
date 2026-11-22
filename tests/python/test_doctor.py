@@ -56,7 +56,7 @@ class DoctorTests(unittest.TestCase):
         plugin_dir = self.project_dir / "Plugins" / "UEAgentKit"
         plugin_dir.mkdir(parents=True)
         (plugin_dir / "UEAgentKit.uplugin").write_text(
-            json.dumps({"FileVersion": 3, "VersionName": "0.9.0"}),
+            json.dumps({"FileVersion": 3, "VersionName": "0.10.0"}),
             encoding="utf-8",
         )
         binaries_dir = plugin_dir / "Binaries" / "Win64"

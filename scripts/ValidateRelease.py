@@ -13,7 +13,7 @@ from jsonschema import Draft202012Validator
 
 ROOT = Path(__file__).resolve().parents[1]
 SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+(?:\.(?:dev|a|b|rc)\d+)?$")
-PUBLISHED_VERSION = "0.9.0"
+PUBLISHED_VERSION = "0.10.0"
 
 
 def project_version() -> str:

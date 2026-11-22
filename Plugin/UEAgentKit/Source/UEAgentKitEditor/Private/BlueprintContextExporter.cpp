@@ -26,7 +26,7 @@
 namespace BlueprintContextExporterPrivate
 {
 	static constexpr const TCHAR* SchemaVersion = TEXT("1.1");
-	static constexpr const TCHAR* ExporterVersion = TEXT("0.9.0");
+	static constexpr const TCHAR* ExporterVersion = TEXT("0.10.0");
 
 	FString GuidToString(const FGuid& Guid)
 	{
