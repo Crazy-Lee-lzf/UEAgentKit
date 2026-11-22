@@ -26,7 +26,7 @@
     and is removed again at the end.
 
 .EXAMPLE
-    .\scripts\VerifyBlueprintAgentEndToEnd.ps1 -EngineRoot E:\EPICGAME\UE_5.6
+    .\scripts\VerifyBlueprintAgentEndToEnd.ps1 -EngineRoot "<UE_5.6>"
 #>
 param(
     [string]$EngineRoot = "",

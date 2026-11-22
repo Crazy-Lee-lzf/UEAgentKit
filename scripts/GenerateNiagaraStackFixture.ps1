@@ -21,10 +21,7 @@ AddVelocity + a parameter module (ParticleSpawn) and UpdateAge + Color +
 SolveForcesAndVelocity (ParticleUpdate), so the reader has real multi-module
 stages to report.
 
-The host project must have the UEAgentKit plugin binaries for this build.  The
-dev project used by the Niagara line is:
-
-    E:\WorkSpace\UETest\UEAKDev_Niagara_20261116\UEAKDev_Niagara_20261116.uproject
+The host project must have the UEAgentKit plugin binaries for this build.
 
 .PARAMETER ProjectPath
 Host .uproject path.  Falls back to UEAK_PROJECT_PATH when omitted.
@@ -34,7 +31,7 @@ Extra commandlet arguments forwarded verbatim.
 
 .EXAMPLE
 pwsh -NoProfile -File scripts\GenerateNiagaraStackFixture.ps1 `
-    -ProjectPath E:\WorkSpace\UETest\UEAKDev_Niagara_20261116\UEAKDev_Niagara_20261116.uproject
+    -ProjectPath "<PROJECT_ROOT>\ProjectName.uproject"
 #>
 
 $ErrorActionPreference = "Stop"

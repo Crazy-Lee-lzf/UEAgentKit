@@ -55,7 +55,7 @@ scripts/
 ## Prerequisites
 
 - Repository virtual environment with project dependencies installed.
-- UE 5.6 at `E:\EPICGAME\UE_5.6`, or `--engine-root`.
+- UE 5.6 engine installation passed via `--engine-root <UE_5.6>` (or `UEAK_ENGINE_ROOT`).
 - DirectHost at `Build/DirectHost/HostProject.uproject`, or
   `--directhost-project`.
 - Reforge project, fixed SQLite index, revision export, and read-only policy.

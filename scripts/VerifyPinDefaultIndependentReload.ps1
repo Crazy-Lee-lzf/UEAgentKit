@@ -19,7 +19,7 @@
     default-off gate proof depends on the opt-in being absent.
 
 .EXAMPLE
-    .\scripts\VerifyPinDefaultIndependentReload.ps1 -EngineRoot E:\EPICGAME\UE_5.6
+    .\scripts\VerifyPinDefaultIndependentReload.ps1 -EngineRoot "<UE_5.6>"
 #>
 param(
     [string]$EngineRoot = "",

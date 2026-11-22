@@ -18,9 +18,6 @@ Steps:
   2. run the NiagaraStackFixture commandlet (creates /Game/Dev/NS_DevStack)
   3. run UnrealEditor-Cmd with -ExecCmds "Automation RunTests <Filter>"
   4. report the automation report directory and exit code
-
-The dev project used by the Niagara line is:
-  E:\WorkSpace\UETest\UEAKDev_Niagara_20261116\UEAKDev_Niagara_20261116.uproject
 #>
 
 $ErrorActionPreference = "Stop"

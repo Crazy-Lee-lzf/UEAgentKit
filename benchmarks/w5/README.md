@@ -41,7 +41,7 @@ Resident real UE sample (DirectHost must be running with the Live Editor Bridge)
   --work-root Output\W3Acceptance\Workflow `
   --backup-root Backups\W3Acceptance `
   --project Build\DirectHost\HostProject.uproject `
-  --engine-root E:\EPICGAME\UE_5.6 `
+  --engine-root "<UE_5.6>" `
   --output Output\W5Acceptance\<run>\attempt-R5-1.json
 ```
 

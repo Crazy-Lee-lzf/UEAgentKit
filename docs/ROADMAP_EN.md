@@ -13,7 +13,7 @@ Current version: **0.9.0** (`pyproject.toml` and `Plugin/UEAgentKit/UEAgentKit.u
 | Layer | Source of Truth | Latency & Freshness Profile | Capabilities |
 |---|---|---|---|
 | **Hot (Live Editor)** | Running Unreal Editor memory over localhost TCP Bridge | Millisecond-level, includes unsaved edits & focus | Selection, compile errors, `LiveAssetOverlay`, read-only PIE, Undo-safe `FScopedTransaction` edits |
-| **Warm (Memory v8)** | Project-bound SQLite Memory | Bounded real-time recall (300ms / 2000-char cap) | Rules, known issues, business aliases, piggyback `memoryHints`, post-save targeted invalidation |
+| **Warm (Memory v8)** | Project-bound SQLite Memory | Bounded real-time recall (300ms / 3200-char cap) | Rules, known issues, business aliases, read-only piggyback `memoryHints`, post-save targeted invalidation |
 | **Cold (Static Index)** | Read-only SQLite FTS5 + offline exporters | Whole-project dependency & C++ symbol graph | `ue_search`, `ue_analyze_change_impact`, semantic diff, verification plans, trust verdicts |
 
 ---
