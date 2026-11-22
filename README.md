@@ -1,105 +1,136 @@
 # UE Agent Kit
 
-> **TL;DR（三句话看懂）**
-> 1. **定位**：面向 **Agent + Unreal Engine 完整日常开发闭环** 的本地 MCP Server 与双模块 UE 编辑器插件（覆盖资产、蓝图、DataTable、DataAsset、Material Instance、C++ 代码索引与 Project Memory；PIE 保持只读诊断）。
-> 2. **安全模型**：所有操作按 **R0–R3 风险分级**管控——默认只读、仅允许授权 `/Game/` 目录写入、Editor 内存在原子 `FScopedTransaction` 中可 Undo、**绝不自动 Save**、Save 与 P4 交付显式可控。
-> 3. **开箱即用**：提供 `--mode read|live|dev|ci` 一键预设、`ue-agent doctor` 环境诊断与精简后的 **67 个 MCP 工具**（含 10 个聚合 Facade，默认档位按需暴露）。
+**让 AI Coding Agent 真正看懂、查准、并在安全边界内修改 Unreal Engine 工程。**
 
-[English README](README_EN.md) · [文档总导航](docs/README.md) · [5 分钟快速上手](docs/AGENT_QUICKSTART.md) · [工具目录](docs/TOOL_CATALOG.md)
+[English](README_EN.md) · [0.10.0 发布说明](docs/RELEASE_0.10.0.md) · [5 分钟快速上手](docs/AGENT_QUICKSTART.md) · [MCP 工具目录](docs/TOOL_CATALOG.md) · [文档导航](docs/README.md)
 
-当前版本 **0.9.0**（版本基线以 `pyproject.toml` 与 `Plugin/UEAgentKit/UEAgentKit.uplugin` 为准；当前代码库已整合 0.10 架构精简与实时闭环能力，未作发布决策前保持 `0.9.0` 版本号）。
-
-- **验证基线**：Unreal Engine 5.6 / Windows x64 / Python 3.11–3.14
-- **向前兼容**：C++ 插件源码保持对 Unreal Engine 5.7 的向前兼容设计（**尚未在 UE 5.7 实测验收**，请勿宣称已通过 5.7 验证）
+当前版本 **0.10.0** · 验证基线：**Unreal Engine 5.6 / Windows x64 / Python 3.11–3.14**（源码保持 UE 5.7 向前兼容，**尚未在 UE 5.7 实测验收**） · [MIT License](LICENSE)
 
 ---
 
-## 我想做什么？（场景直达）
+## 为什么需要 UE Agent Kit？
 
-| 你的目标 | 推荐模式 / 命令 | 下一步阅读 |
-|---|---|---|
-| **先查项目环境是否就绪** | `.venv\Scripts\python.exe scripts\ue-agent.py doctor --project "<PROJECT_ROOT>\ProjectName.uproject"` | [构建与运行](docs/BUILD_AND_RUN.md) |
-| **日常本地开发（Live 读写 + Undo + 显式 Save）** | `scripts\ue-agent-mcp.py --mode dev --project "<PROJECT_ROOT>\ProjectName.uproject" --allow-root /Game` | [AI Agent 快速上手](docs/AGENT_QUICKSTART.md) |
-| **只看实时编辑器与 PIE（无需索引）** | `scripts\ue-agent-mcp.py --pure-live --enable-live-editor --project "<PROJECT_ROOT>\ProjectName.uproject"` | [查询模式与 Live Overlay](docs/QUERY_MODES_OFFLINE_LIVE_AUTO.md) |
-| **只读索引检索 + Project Memory** | `scripts\ue-agent-mcp.py --mode read --database ".data\ue_agent_kit.sqlite3"` | [Project Memory 架构](docs/MEMORY_ARCHITECTURE.md) |
-| **严格受控 CI / 逐字段白名单写入** | `scripts\ue-agent-mcp.py --mode ci --enable-write-tools --policy "<STRICT_POLICY_JSON>" ...` | [项目级配置与 Policy](docs/PROJECT_LEVEL_CONFIG.md) |
-| **浏览全部 MCP 工具与能力边界** | 调用只读工具 `ue_get_capabilities` | [MCP 工具目录](docs/TOOL_CATALOG.md) |
+现代 AI Coding Agent（Claude Code、Codex、Cursor、Antigravity）很擅长读写 C++ 源码，但面对 Unreal Engine 工程时往往“半盲”：
+
+- `.uasset` 是二进制文件，Agent 看不见蓝图节点连线、DataTable 行值、DataAsset 引用或材质参数；
+- 静态 grep 找不到跨蓝图/资产/C++ 的真实引用链，也读不到运行中 Editor 的未保存状态、编译报错和 PIE 运行态；
+- 通用脚本执行或无约束改盘风险过高，一次误操作可能污染几十个二进制包且无法回滚。
+
+**UE Agent Kit** 用一套 **本地 MCP Server（Python）+ 双模块 UE Editor 插件（C++）** 补齐这块短板——把资产、蓝图、C++ 符号、实时编辑器状态和项目记忆整合成有界、可校验、可 Undo 的开发闭环。
+
+---
+
+## 核心架构：三源融合
+
+```text
+  AI Coding Agent (Claude Code / Codex / Cursor / Antigravity)
+        │  MCP over stdio（按 --mode / --tool-profile 按需裁剪工具面）
+        ▼
+  UE Agent Kit MCP Server (Python)
+   ├── 冷层 · 静态索引     SQLite FTS5 + 只读导出（资产/蓝图/C++/反射/反向引用）
+   ├── 温层 · Project Memory v8  实时有界召回（300ms / 3200 字符）+ 业务别名 + 只读 Hints
+   └── 热层 · Live Editor Bridge  localhost TCP 连接运行中 Editor（实时观测 / PIE 只读 / 事务写入）
+        │
+        ▼
+  Unreal Engine 5.6 Editor Plugin
+   ├── UEAgentKitEditor       生产运行期模块（Live Bridge / 只读诊断 / 原子写入 / 只读导出 Commandlet）
+   └── UEAgentKitEditorTests  独立纯 C++ Automation Test 模块（与运行期解耦）
+```
 
 ---
 
 ## 3 分钟快速开始
 
+### 1. 安装依赖并编译插件
+
 ```powershell
-# 1. 创建 Python 虚拟环境并安装依赖（含 MCP）
+# 创建 Python 3.11–3.14 虚拟环境并安装 MCP 依赖
 scripts\setup_python.cmd -WithMcp
 
-# 2. 编译双模块 Editor 插件（输出 UEAgentKitEditor + UEAgentKitEditorTests）
+# 编译双模块插件（产出 UEAgentKitEditor + UEAgentKitEditorTests）
 scripts\BuildPluginDirect.cmd -EngineRoot "<UE_5.6>"
+```
 
-# 3. 在工程启用插件并运行只读体检（验证 Python / SQLite / 插件 / Live Bridge / INI / Policy）
+### 2. 在目标工程启用插件并跑一键体检
+
+将编译产物安装到目标工程 `Plugins/UEAgentKit`（可使用 `scripts\InstallProjectPlugin.cmd` + `scripts\EnableProjectPlugin.cmd`），打开 UE Editor，然后执行只读体检：
+
+```powershell
 .venv\Scripts\python.exe scripts\ue-agent.py doctor --project "<PROJECT_ROOT>\ProjectName.uproject"
+```
 
-# 4. 启动日常开发模式 MCP Server（先打开对应的 UE 编辑器实例）
+`doctor` 会依次检查 Python/FTS5、索引库、记忆库、`.uproject` 与双模块 DLL、Live Editor Bridge、`DefaultEngine.ini` 及 `WritePolicy`，并给出精确的 `fix` 修复指引。
+
+### 3. 启动 MCP Server（按场景选 `--mode`）
+
+```powershell
+# 日常本地开发（推荐）：Live 读写 + 原子 Undo + 显式 Save，零离线配置即可启动
 scripts\RunMcp.cmd -Mode dev -ProjectPath "<PROJECT_ROOT>\ProjectName.uproject" -AllowRoot /Game
 ```
 
-> 说明：`--mode dev` 默认启用 Live Editor、原子内存修改与显式 Save，并在内存中合成以 `/Game` 为作用域的 `directory` Policy；**不要求预先构建离线 SQLite 资产索引或 Revision Export**。若同时需要跨 Session 持久化知识（`--enable-project-memory`），请先导出资产目录并用 `ue-agent.py index build` 构建 `.data\ue_agent_kit.sqlite3`（见 [构建与运行](docs/BUILD_AND_RUN.md)）。
-
----
-
-## 架构与安全模型一览
-
-```text
-  MCP Client (Claude Code / Codex / Cursor / Antigravity)
-        │  stdio (工具集按 --tool-profile / --mode 裁剪，支持 ue_get_capabilities 自省)
-        ▼
-  Python MCP Server (ue-agent-mcp.py)
-   ├── [R0] 查询与上下文   SQLite 索引 (FTS5) + LiveAssetOverlay + Task Context + Impact/Diff/Trust
-   ├── [R0/R1] Project Memory v8   实时有界召回 + Read Piggyback Hints + 业务别名 + 维护工具
-   └── [R1/R2/R3] 写/保存/源控     WritePolicy (directory|strict) -> Live Editor Bridge (TCP) -> Save/Backup
-        │
-        ▼  仅在显式开启 --enable-subprocess-workflow + DefaultEngine.ini 时可选调用只读导出/独立验证进程
-  UE 5.6 Editor Plugin
-   ├── UEAgentKitEditor        Live Bridge + Asset/Blueprint/DataTable/Material/Niagara + PIE 只读 + 只读导出 Commandlet
-   └── UEAgentKitEditorTests   纯原生自动化测试模块（不随生产运行加载）
-```
-
-### R0–R3 风险分级与不可突破边界
-
-| 风险级别 | 代表能力 | 关键约束与保护 |
+| 模式 | 典型场景 | 关键特征 |
 |---|---|---|
-| **R0（只读 / 诊断）** | `ue_search`、`ue_get_asset`、`ue_get_task_context`、`ue_pie`、`ue_inspect_asset_live`、`ue_compile_blueprint`、`ue_validate_*`、`ue_memory` | 有界分页、不改工程文件（Memory `hit_count` 使用计数除外）；PIE 运行期严格只读。 |
-| **R1（单资产内存改值 / 记忆写入）** | `ue_set_property`、`ue_asset_property`、`ue_set_niagara_module_input`、`ue_memory_write` | `directory` 或 `strict` Policy 作用域保护 + Editor `FScopedTransaction` 原子事务（可精准 Undo）+ 自动回读校验 + **不自动 Save**。 |
-| **R2（结构变更 / 批量内存修改 / 索引快照）** | `ue_datatable`、`ue_live_write`、`ue_patch`、`ue_apply_blueprint_patch_experimental`、`ue_apply_blueprint_graph_layout_experimental` | 显式注册的有界领域 Operation，带 Preview/Apply、整批回滚或实验性双门禁保护，**仍不自动 Save**。 |
-| **R3（显式 Save / 源控准备）** | `ue_save_asset`、`ue_blueprint_edit(action="save")`、`ue_change_set`、`ue_source_control_prepare_*` / `resolve_text` | 需要一次性收据 + 精确确认短语 + 备份恢复点 + 按需验证（`resident` / `checkpoint` / `immediate`）；P4 `submit` / `revert` / `delete` 与二进制 resolve 永远由人执行。 |
+| `--mode dev` | **个人日常本地开发** | 启用 Live Editor + 原子内存改值 + 显式 Save；内存自动合成 `/Game` 目录级 Policy，**不要求先建离线索引** |
+| `--mode live` | **日常只读观察 + PIE 诊断** | 索引检索 + Project Memory v8 + Live Editor 只读与 PIE 检查，完全不暴露写入工具 |
+| `--mode read` | **无 Editor 离线检索与记忆** | 仅暴露 SQLite 索引检索、影响面分析与 Project Memory v8 |
+| `--mode ci` | **自动化 / 严格审批环境** | 强制要求 `policyMode: "strict"` 逐字段白名单 Policy |
+| `--pure-live` | **零索引极速接入** | 不依赖任何 SQLite 文件，固定暴露 16 个纯实时只读 + PIE 工具 |
 
-**永久禁止项**：不提供任意 UObject 反射调用、任意 Python / Shell / 控制台命令执行、跨工程路径参数选择、Engine/只读插件内容写入或全盘 `Save All`；已彻底移除离线写盘 Commandlet（`AssetPatchCommandlet`、`BlueprintPatchCommandlet`）与专用动画算法族。
+> 需要跨会话持久化知识（`--enable-project-memory`）或全局引用/影响面分析时，按 [构建与运行手册](docs/BUILD_AND_RUN.md) 执行一次只读导出与 `ue-agent.py index build` 即可。
 
 ---
 
-## 核心文档地图
+## 它现在能做什么？
 
-| 文档 | 用途 |
+| 领域 | 核心能力 |
 |---|---|
-| [docs/README.md](docs/README.md) | 按角色与主题组织的完整文档导航 |
-| [docs/AGENT_QUICKSTART.md](docs/AGENT_QUICKSTART.md) | 客户端接入配置、`--mode` 预设选择与首个开发闭环 |
-| [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md) | 当前版本事实能力、已移除组件说明与验证范围 |
-| [docs/TOOL_CATALOG.md](docs/TOOL_CATALOG.md) | 全部 67 个 MCP 工具、10 个聚合 Facade、档位矩阵与安全调用规则 |
-| [docs/BUILD_AND_RUN.md](docs/BUILD_AND_RUN.md) | 双模块插件编译、索引构建、`ue-agent` CLI 与故障排查 |
-| [docs/MEMORY_ARCHITECTURE.md](docs/MEMORY_ARCHITECTURE.md) | Project Memory v8 实时召回、别名、防膨胀维护与修订锚点 |
-| [docs/DEVELOPER_WORKFLOWS.md](docs/DEVELOPER_WORKFLOWS.md) | 蓝图/DataTable/DataAsset/材质/C++/PIE/P4 日常工作流示例 |
-| [docs/PROJECT_LEVEL_CONFIG.md](docs/PROJECT_LEVEL_CONFIG.md) | `directory` vs `strict` Policy、自动解析 manifest 与项目 INI 开关 |
-| [docs/ROADMAP.md](docs/ROADMAP.md) | 当前架构演进阶段、待验证重点与长期非目标 |
-| [spec/MCP_SERVER.md](spec/MCP_SERVER.md) | 机器契约索引（MCP、Bridge、Patch Schema、Memory v8、Freshness） |
+| **资产与代码全局检索** | 资产目录、蓝图 Graph/Node/Pin/变量读写、DataTable/DataAsset/Material/Mesh/Niagara 专用读取、C++ 源码与 UE 反射索引、正反向引用与变更影响面分析 |
+| **实时编辑器与 Live Overlay** | 当前选区、打开/脏资产、编译蓝图与报错读取、资产/目录校验、精确名称 Automation Test；`LiveAssetOverlay` 自动融合 Blueprint / DataTable / DataAsset / MaterialInstance 的实时内存状态 |
+| **PIE 运行期诊断（只读）** | 聚合工具 `ue_pie`：查看 Server/Client World、分页检索 Actor、检查组件/Transform/NetRole 与任意反射 `UPROPERTY`（含声明类来源与引用链逐跳查看） |
+| **受控 Live 单轨写入** | 蓝图默认值 / 组件属性 / Pin 默认值、DataAsset 标量/引用/结构化属性（支持 `/Game/..._C`）、DataTable 增删改重命名行、材质实例参数、Niagara Local 输入、多资产批量事务与整批恢复 |
+| **实验性蓝图图结构编辑** | 默认关闭（MCP + INI 双门禁）：支持 7 种原子跨 Writer 操作（`createNode` / `connect` / `disconnect` / `setPinDefault` / `createVariable` / `rewirePin` / `removeNode`）、Action Registry 节点创建与可控布局 Apply |
+| **Project Memory v8** | 零向量/零外挂的纯 SQLite 实时记忆：任务上下文 300ms 有界召回、关键 Read 工具随读附带只读 `memoryHints`、中文/业务别名 `aliases`、C++ `Source/...` 修订锚点、`ue-agent memory maintain` 与本地 Knowledge Web UI |
+| **Perforce 协作辅助（opt-in）** | 只读状态/CL/锁检查、精确 `p4 edit`、建 CL、受限纯文本 `resolve -am`（永不代执行 `submit` / `revert` / `delete` 或二进制 resolve） |
 
 ---
 
-## 开发与校验（仓库贡献者）
+## 安全模型：R0–R3 风险分级与永久边界
+
+UE Agent Kit 将全部 **67 个对外 MCP 工具**（含 10 个领域聚合 Facade，替代了 52 个旧碎片单动词工具）按 4 级风险声明在 `ue_get_capabilities` 中：
+
+| 风险级别 | 数量 | 覆盖范围 | 执行期保护 |
+|---|---:|---|---|
+| **R0（只读 / 诊断）** | 50 | 检索、影响面、PIE、Live 状态、编译蓝图、资产校验、`ue_memory` | 有界分页，不修改工程文件（仅 `ue_memory(action="get")` 记录记忆库使用计数） |
+| **R1（单资产内存改值 / 记忆写入）** | 4 | `ue_set_property`、`ue_asset_property`、`ue_set_niagara_module_input`、`ue_memory_write` | 写开关 + `WritePolicy`（`directory` / `strict`）作用域校验 + 原子 `FScopedTransaction` 可 Undo，**不自动 Save** |
+| **R2（结构变更 / 批量 / 快照）** | 5 | `ue_datatable`、`ue_live_write`、`ue_patch`、实验性图/布局 Apply | 有界领域 Operation + 整批回滚或双实验门禁，**不自动 Save** |
+| **R3（显式 Save / 源控准备）** | 8 | `ue_save_asset`、`ue_blueprint_edit`、`ue_change_set`、实验性 Save、`ue_source_control_prepare_*` / `resolve_text` | 一次性收据 + 精确确认短语 + 单包备份恢复点 + Post-Save Overlay 刷新与精准记忆失效 |
+
+**永久禁止项（绝不为便利放宽）**：
+- 不提供任意 UObject 反射方法调用，不提供任意 Python / Shell / UE Console 执行；
+- 拒绝写入 `/Engine`、只读插件内容或跨工程资产；
+- 绝不自动 `Save All`，且已彻底移除离线改写 `.uasset` 的 Commandlet；
+- Perforce `submit` / `revert` / `delete` 与 `.uasset`/`.umap` 二进制冲突裁决永远由人执行。
+
+---
+
+## 文档导航
+
+| 主题 | 文档 |
+|---|---|
+| **首次接入与快速上手** | [AI Agent 快速上手](docs/AGENT_QUICKSTART.md) · [构建与运行手册](docs/BUILD_AND_RUN.md) |
+| **能力边界与工具参考** | [0.10.0 发布说明](docs/RELEASE_0.10.0.md) · [当前能力状态](docs/PROJECT_STATUS.md) · [MCP 工具目录](docs/TOOL_CATALOG.md) |
+| **日常开发与蓝图实践** | [开发者日常工作流](docs/DEVELOPER_WORKFLOWS.md) · [Blueprint 端到端用法](docs/BLUEPRINT_AGENT_E2E_USAGE.md) · [AI 使用手册](docs/AI_USAGE.md) |
+| **记忆、索引与安全配置** | [Project Memory v8 架构](docs/MEMORY_ARCHITECTURE.md) · [项目级配置与 Policy](docs/PROJECT_LEVEL_CONFIG.md) · [查询模式与 Live Overlay](docs/QUERY_MODES_OFFLINE_LIVE_AUTO.md) |
+| **机器契约与演进路线** | [MCP Server 规范](spec/MCP_SERVER.md) · [路线图](docs/ROADMAP.md) · [完整变更日志](CHANGELOG.md) · [全部文档索引](docs/README.md) |
+
+---
+
+## 仓库贡献者自检
 
 ```powershell
-py -3.12 -m ruff check src tests scripts
+py -3.12 -m ruff check src tests scripts benchmarks
 py -3.12 -m pytest tests/python -q
-py -3.12 scripts\ValidateRelease.py --expected-version 0.9.0 --require-release-docs --skip-tests
+py -3.12 scripts\ValidateRelease.py --expected-version 0.10.0 --require-release-docs --skip-tests
 ```
 
-详见 [CHANGELOG.md](CHANGELOG.md) 与 [0.9.0 发布说明](docs/RELEASE_0.9.0.md)。
+UE Agent Kit 基于 [MIT License](LICENSE) 开源，是独立社区项目，与 Epic Games, Inc. 无隶属、赞助或背书关系。Unreal 与 Unreal Engine 是 Epic Games, Inc. 的商标或注册商标。

@@ -1,6 +1,6 @@
 # UE Agent Kit 0.9.0 (stable)
 
-**Status: released (2026-11-19).** The version is `0.9.0`, consistent across `pyproject.toml`, `UEAgentKit.uplugin`, and the version fields inside the plugin. The previous release is [0.9.0 Developer Preview 1](releases/RELEASE_0.9.0_PREVIEW_EN.md) (the `v0.9.0-dev1` prerelease); before that, the stable [0.8.0](releases/RELEASE_0.8.0_EN.md).
+**Status: released (2026-11-19).** The version is `0.9.0`, consistent across `pyproject.toml`, `UEAgentKit.uplugin`, and the version fields inside the plugin. The previous release is [0.9.0 Developer Preview 1](RELEASE_0.9.0_PREVIEW_EN.md) (the `v0.9.0-dev1` prerelease); before that, the stable [0.8.0](RELEASE_0.8.0_EN.md).
 
 ## What changed since 0.9.0.dev1 (DP1)
 
@@ -55,7 +55,7 @@ A profile is only an **upper bound**: it never enables a group the run flags lef
 - The experimental capabilities stay **default-off** in 0.9.0: the Blueprint structure patch and Action Registry node creation both need an explicit flag plus the project ini gate, and are for disposable test projects only.
 - The experimental patch bypasses the stable Write Policy allowlist; it requires exact asset/graph identity, a clean package, stopped PIE, revision/fingerprint checks, and bounded operations.
 - The verified patch scope is top-level K2 event graphs; nested subgraphs are not written.
-- `RunMcp.cmd` currently covers read-only and Pure Live modes only. Writes, experiments, and P4 require running `.venv\Scripts\python.exe scripts\ue-agent-mcp.py` directly; full arguments are in [Build and Run](BUILD_AND_RUN.md).
+- `RunMcp.cmd` currently covers read-only and Pure Live modes only. Writes, experiments, and P4 require running `.venv\Scripts\python.exe scripts\ue-agent-mcp.py` directly; full arguments are in [Build and Run](../BUILD_AND_RUN.md).
 
 ## Enabling it
 
@@ -81,6 +81,6 @@ Download `UEAgentKit-0.9.0-UE5.6-Win64.zip` from the release and copy its `UEAge
 
 ## Environment
 
-Unreal Engine 5.6 / Windows x64 / Python 3.11–3.14. The frozen build's `ue_get_capabilities` is authoritative; the tool set differs per flag, so check the profile table in the [Tool catalog](TOOL_CATALOG.md) before upgrading.
+Unreal Engine 5.6 / Windows x64 / Python 3.11–3.14. The frozen build's `ue_get_capabilities` is authoritative; the tool set differs per flag, so check the profile table in the [Tool catalog](../TOOL_CATALOG.md) before upgrading.
 
-See [Blueprint experimental usage](BLUEPRINT_AGENT_E2E_USAGE_EN.md) for operations and limits, and [Capability Status](PROJECT_STATUS_EN.md) for the boundary.
+See [Blueprint experimental usage](../BLUEPRINT_AGENT_E2E_USAGE_EN.md) for operations and limits, and [Capability Status](../PROJECT_STATUS_EN.md) for the boundary.

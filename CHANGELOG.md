@@ -4,7 +4,11 @@ All notable changes to UE Agent Kit are documented here.
 
 ## Unreleased
 
-Not yet released, and not yet reflected in `pyproject.toml` / `UEAgentKit.uplugin`.
+No unreleased changes yet.
+
+## 0.10.0 — Live Editor single-track writes, R0–R3 risk tiers, Memory v8, and dual-module plugin (2026-11-22)
+
+See the [0.10.0 release notes](docs/RELEASE_0.10.0_EN.md) ([中文](docs/RELEASE_0.10.0.md)).
 
 - Tolerated shared unique keys during index import. `references_table.stable_id` and `symbols.stable_id` are globally unique, so a redirected or duplicated package (both `/Game/BluePrint/BP_X` and `/Game/BulePrint/BP_X`) aborted the second asset with `UNIQUE constraint failed`; `graphs` is `UNIQUE(asset_id, guid, name)`, so an Anim Blueprint whose State Machine guid is reused by its Transition / Default sub-graphs aborted the whole asset. The first owner keeps the row, a repeated graph key reuses the existing row and attaches later nodes to it, every returned count is the real rowcount, and `graphs.node_count` is written once after the merge. Targeted conflict clauses rather than `OR IGNORE`, so a NOT NULL or foreign-key violation still fails loudly.
 - Added `quiesce_database` and called it from `index build`, `index code`, and `index reflection`. Writers enable WAL but the read side rejects any database that still carries a `-wal`/`-shm`/`-journal` sidecar, so a write command left the next `ue_get_*` call failing with `index-not-quiescent`. The command JSON reports a `quiesce` block; a failed quiesce is visible without changing the index command's exit code.
@@ -34,7 +38,7 @@ Not yet released, and not yet reflected in `pyproject.toml` / `UEAgentKit.uplugi
 
 ## 0.9.0 — Blueprint atomic patch, PIE inspector, Niagara stack, and a bounded tool surface (released 2026-11-19)
 
-0.9.0 promotes the Developer Preview line to a stable release. See the [0.9.0 release notes](docs/RELEASE_0.9.0_EN.md). The `0.9.0.dev1` Developer Preview remains published as its own prerelease.
+0.9.0 promotes the Developer Preview line to a stable release. See the [0.9.0 release notes](docs/releases/RELEASE_0.9.0_EN.md). The `0.9.0.dev1` Developer Preview remains published as its own prerelease.
 
 - **Breaking for MCP clients:** 81 per-verb tool names are gone. Twelve family entry points replace them (below), and sessions now expose a bounded, selected subset of groups instead of every tool.
 

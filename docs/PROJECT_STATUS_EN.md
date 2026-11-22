@@ -1,7 +1,7 @@
 # UE Agent Kit Current Status & Capabilities
 
 > **TL;DR**
-> 1. **Baseline**: Release metadata remains **0.9.0** (`pyproject.toml` and `UEAgentKit.uplugin`), while the codebase carries the **0.10 consolidation architecture**: Live Editor single-track writes, R0–R3 risk tiers, a split two-module UE plugin, and Project Memory v8.
+> 1. **Current release**: **0.10.0** (`pyproject.toml` and `UEAgentKit.uplugin` aligned), built around **Live Editor single-track writes, R0–R3 risk tiers, a split two-module UE plugin, and Project Memory v8**.
 > 2. **Removed legacy paths**: Offline disk-patching Commandlets (`AssetPatchCommandlet`, `BlueprintPatchCommandlet`, `RunPatch.*`, `RunRollback.*`), the 5 specialized animation families (plus `IKRig`), and legacy Memory vector/mount/L0 subsystems have been removed.
 > 3. **Verification scope**: Verified baseline is **Unreal Engine 5.6 / Windows x64 / Python 3.11–3.14**. Source maintains forward compatibility with **UE 5.7**, which is **not yet tested on UE 5.7**.
 

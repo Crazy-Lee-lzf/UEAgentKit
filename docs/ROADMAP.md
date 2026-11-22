@@ -2,7 +2,7 @@
 
 > **TL;DR**：UE Agent Kit 已完成从“离线重型 Commandlet 修补”向 **Live Editor 单轨写入 + R0–R3 风险分级 + Project Memory v8 实时记忆** 的架构整合。下一步重点是完善真机 UE 闭环验证（含 UE 5.7 实测），而非堆砌零散外部工具。
 
-当前版本 **0.9.0**（版本基线以 `pyproject.toml` 与 `Plugin/UEAgentKit/UEAgentKit.uplugin` 为准；当前代码树已整合 0.10 架构精简与实时闭环能力，未作发布决策前保持 `0.9.0` 版本号）。
+当前版本 **0.10.0**（版本基线以 `pyproject.toml` 与 `Plugin/UEAgentKit/UEAgentKit.uplugin` 为准；详见 [0.10.0 发布说明](RELEASE_0.10.0.md)）。
 
 [English Roadmap](ROADMAP_EN.md) · [当前能力状态](PROJECT_STATUS.md) · [文档导航](README.md)
 
@@ -25,8 +25,8 @@ AI-Native UE 开发环境围绕三类**正交且互补的事实源**运转：
 | 阶段 | 状态 | 核心交付 |
 |---|---|---|
 | **0.4–0.9.0 基线** | 已发布 | 离线只读索引（Blueprint/Asset/C++/Reflection）、Live Editor Bridge、PIE 只读、DataTable/Material/Niagara、P4 协助与原子 GraphPatch 原型 |
-| **0.10 架构整合（当前树）** | 已合入代码 | 移除离线写盘 Commandlet 与专用动画族；双模块插件（`UEAgentKitEditor` + `UEAgentKitEditorTests`）；工具面整合为 67 个工具 / 10 个聚合 Facade；R0–R3 风险分级与 `--mode dev/read/live/ci`；`policyMode: "directory"`；Project Memory v8 实时召回与多资产 `LiveAssetOverlay`；`ue-agent doctor` |
-| **下一阶段验证与演进** | 计划中 | **UE 5.6 完整真机闭环复验 + UE 5.7 实测兼容认证**；持续打磨常见 UE 日常阻塞点（结构化编辑、蓝图/资产可读性与可验证性）；在稳定验收后统一评估下一个版本发布节奏 |
+| **0.10.0 架构整合** | 当前发布 | 移除离线写盘 Commandlet 与专用动画族；双模块插件（`UEAgentKitEditor` + `UEAgentKitEditorTests`）；工具面整合为 67 个工具 / 10 个聚合 Facade；R0–R3 风险分级与 `--mode dev/read/live/ci`；`policyMode: "directory"`；Project Memory v8 实时召回与多资产 `LiveAssetOverlay`；`ue-agent doctor` |
+| **0.11+ 下一阶段演进** | 计划中 | **资产全生命周期（Create / Duplicate / Rename / Delete）**、**蓝图结构编辑（节点 / 连线 / 组件 / 函数）**，以及 UE 5.6 完整真机闭环复验与 UE 5.7 原生实测认证 |
 
 ---
 

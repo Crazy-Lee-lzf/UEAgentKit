@@ -2,7 +2,7 @@
 
 > **TL;DR**: UE Agent Kit has completed its consolidation from heavy offline patching commandlets into a **Live Editor single-track write architecture + R0–R3 risk tiers + real-time Project Memory v8**. The next focus is real-Editor closed-loop verification (including first real UE 5.7 testing), not adding disconnected meta-tools.
 
-Current version: **0.9.0** (`pyproject.toml` and `Plugin/UEAgentKit/UEAgentKit.uplugin` remain at `0.9.0`; the current tree integrates the 0.10 consolidation architecture ahead of the next release decision).
+Current version: **0.10.0** (`pyproject.toml` and `Plugin/UEAgentKit/UEAgentKit.uplugin` aligned; see [0.10.0 Release Notes](RELEASE_0.10.0_EN.md)).
 
 [中文路线图](ROADMAP.md) · [Project Status](PROJECT_STATUS_EN.md) · [Docs Map](README.md)
 
@@ -23,8 +23,8 @@ Current version: **0.9.0** (`pyproject.toml` and `Plugin/UEAgentKit/UEAgentKit.u
 | Phase | Status | Key Deliverables |
 |---|---|---|
 | **0.4–0.9.0 Baseline** | Released | Read-only asset/C++/reflection indexing, Live Editor Bridge, read-only PIE, DataTable/Material/Niagara writes, advisory P4, experimental atomic Blueprint patch |
-| **0.10 Consolidation (Current Tree)** | Landed in source | Removed offline write Commandlets and specialized animation families; split plugin into `UEAgentKitEditor` + `UEAgentKitEditorTests`; consolidated MCP surface to 67 exposed tools / 10 facades; R0–R3 risk tiers & `--mode dev/read/live/ci`; `policyMode: "directory"`; Project Memory v8 real-time recall & multi-asset `LiveAssetOverlay`; `ue-agent doctor` |
-| **Next Validation & Polish** | Planned | **Full UE 5.6 live-Editor acceptance re-verification + UE 5.7 real-Editor testing**; targeted daily-dev workflow ergonomics driven by real development bottlenecks; formal version bump only upon release decision |
+| **0.10.0 Consolidation** | Current Release | Removed offline write Commandlets and specialized animation families; split plugin into `UEAgentKitEditor` + `UEAgentKitEditorTests`; consolidated MCP surface to 67 exposed tools / 10 facades; R0–R3 risk tiers & `--mode dev/read/live/ci`; `policyMode: "directory"`; Project Memory v8 real-time recall & multi-asset `LiveAssetOverlay`; `ue-agent doctor` |
+| **0.11+ Next Capabilities** | Planned | **Bounded asset lifecycle (Create / Duplicate / Rename / Delete)**, **Blueprint structural editing (nodes / wiring / components / functions)**, plus full UE 5.6 live-Editor acceptance re-verification and UE 5.7 native testing |
 
 ---
 

@@ -64,9 +64,9 @@
 
 ## 5. 发布说明与版本归档
 
-当前稳定发布基线（保留于 `docs/`）：
-- [UE Agent Kit 0.9.0 发布说明（中文）](RELEASE_0.9.0.md)
-- [UE Agent Kit 0.9.0 Release Notes (EN)](RELEASE_0.9.0_EN.md)
+当前稳定发布（保留于 `docs/`）：
+- [UE Agent Kit 0.10.0 发布说明（中文）](RELEASE_0.10.0.md)
+- [UE Agent Kit 0.10.0 Release Notes (EN)](RELEASE_0.10.0_EN.md)
 - [完整变更日志 CHANGELOG.md](../CHANGELOG.md)
 
-历史版本发布说明已归档至 [`docs/releases/`](releases/)（涵盖 `0.4.4` 至 `0.8.0` 及 `0.9.0 Developer Preview 1`）。
+历史版本发布说明已归档至 [`docs/releases/`](releases/)（涵盖 `0.4.4` 至 `0.9.0` 及 `0.9.0 Developer Preview 1`）。

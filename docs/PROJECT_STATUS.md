@@ -1,7 +1,7 @@
 # UE Agent Kit 当前能力与项目状态
 
 > **TL;DR（三句话看懂）**
-> 1. **基线定位**：发行版本基线为 **0.9.0**（`pyproject.toml` 与 `UEAgentKit.uplugin` 一致），当前代码库已整合 **0.10 架构精简与实时闭环更新**：Live Editor 单轨写入、R0–R3 风险分级、双模块插件与 Project Memory v8。
+> 1. **当前版本**：**0.10.0**（`pyproject.toml` 与 `UEAgentKit.uplugin` 一致），采用 **Live Editor 单轨写入 + R0–R3 风险分级 + 双模块插件 + Project Memory v8** 架构。
 > 2. **已移除的历史路径**：离线写盘 Commandlet（`AssetPatchCommandlet` / `BlueprintPatchCommandlet` / `RunPatch.*` / `RunRollback.*`）、5 组专用动画算法工具（及 `IKRig` 依赖），以及 Memory 离线向量/挂载层均已下线。
 > 3. **验证口径**：当前已验证基线为 **Unreal Engine 5.6 / Windows x64 / Python 3.11–3.14**；源码保持对 **UE 5.7 的向前兼容设计**（尚未在 UE 5.7 实测验收）。
 

@@ -1,6 +1,6 @@
 # UE Agent Kit 0.9.0（稳定版）
 
-**状态：已发布（2026-11-19）。** 版本号 `0.9.0`，`pyproject.toml`、`UEAgentKit.uplugin` 与插件内各处版本字段一致。上一个版本是 [0.9.0 Developer Preview 1](releases/RELEASE_0.9.0_PREVIEW.md)（`v0.9.0-dev1` 预发布），再往前是稳定版 [0.8.0](releases/RELEASE_0.8.0.md)。
+**状态：已发布（2026-11-19）。** 版本号 `0.9.0`，`pyproject.toml`、`UEAgentKit.uplugin` 与插件内各处版本字段一致。上一个版本是 [0.9.0 Developer Preview 1](RELEASE_0.9.0_PREVIEW.md)（`v0.9.0-dev1` 预发布），再往前是稳定版 [0.8.0](RELEASE_0.8.0.md)。
 
 ## 相对 0.9.0.dev1（DP1）的变化
 
@@ -56,7 +56,7 @@
 - 0.9.0 的实验能力**仍然默认关闭**：Blueprint 结构 patch 与 Action Registry 建节点都需要显式 flag + 项目 ini 双门禁，且只对隔离测试工程开放。
 - 实验 patch 不走稳定 Write Policy 白名单；只接受精确资产/图身份、干净 Package、非 PIE、版本/指纹校验和有界操作。
 - 已验证的 patch 范围是顶层 K2 事件图；不写嵌套子图。
-- `RunMcp.cmd` 目前只覆盖只读与 Pure Live；写入、实验和 P4 模式需要直接运行 `.venv\Scripts\python.exe scripts\ue-agent-mcp.py`。完整参数见 [构建与运行](BUILD_AND_RUN.md)。
+- `RunMcp.cmd` 目前只覆盖只读与 Pure Live；写入、实验和 P4 模式需要直接运行 `.venv\Scripts\python.exe scripts\ue-agent-mcp.py`。完整参数见 [构建与运行](../BUILD_AND_RUN.md)。
 
 ## 开启方式
 
@@ -82,6 +82,6 @@ Registry 创建：再加 --enable-experimental-node-spawn
 
 ## 环境
 
-Unreal Engine 5.6 / Windows x64 / Python 3.11–3.14。能力以冻结构建的 `ue_get_capabilities` 为准；不同开关下的工具集合不同，升级前先看 [专用 Tool 索引](TOOL_CATALOG.md) 的档位表。
+Unreal Engine 5.6 / Windows x64 / Python 3.11–3.14。能力以冻结构建的 `ue_get_capabilities` 为准；不同开关下的工具集合不同，升级前先看 [专用 Tool 索引](../TOOL_CATALOG.md) 的档位表。
 
-用法与限制见 [Blueprint 实验用法](BLUEPRINT_AGENT_E2E_USAGE.md)，能力边界见 [能力状态](PROJECT_STATUS.md)。
+用法与限制见 [Blueprint 实验用法](../BLUEPRINT_AGENT_E2E_USAGE.md)，能力边界见 [能力状态](../PROJECT_STATUS.md)。
