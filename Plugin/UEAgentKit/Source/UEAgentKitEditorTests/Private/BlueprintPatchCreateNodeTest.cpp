@@ -579,10 +579,10 @@ bool FUEAgentKitPatchCreateNodeTest::RunTest(const FString& Parameters)
 				return Fail();
 			}
 		}
-		// The 16-operation patch bound is the createNode bound too.
+		// Exceeding the per-patch createNode bound (32) is refused.
 		{
 			TArray<TSharedPtr<FJsonObject>> TooMany;
-			for (int32 Index = 0; Index < 17; ++Index)
+			for (int32 Index = 0; Index < 33; ++Index)
 			{
 				TooMany.Add(MakeNodeOperation(
 					*FString::Printf(TEXT("n%d"), Index),
@@ -594,16 +594,16 @@ bool FUEAgentKitPatchCreateNodeTest::RunTest(const FString& Parameters)
 			FString RefusedCode;
 			FString RefusedMessage;
 			if (!TestFalse(
-					TEXT("17 createNode operations are refused"),
+					TEXT("33 createNode operations are refused"),
 					UEAgentKitBlueprintPatchExperimental::TryPreviewExperimental(
 						BuildPatchParams(Blueprint, Graph, TooMany),
 						RefusedResult,
 						RefusedCode,
 						RefusedMessage))
 				|| !TestEqual(
-					TEXT("operation-bound code"),
+					TEXT("createNode-bound code"),
 					RefusedCode,
-					FString(TEXT("graph-patch-invalid-operations"))))
+					FString(TEXT("graph-patch-create-node-limit"))))
 			{
 				return Fail();
 			}
@@ -977,26 +977,28 @@ bool FUEAgentKitPatchCreateNodeTest::RunTest(const FString& Parameters)
 		}
 	}
 
-	// ---- A dirty package refuses the next patch; Save is the only disk write. ----
+	// ---- Phase B1: a dirty package accepts a fresh read-only preview; Save stays explicit. ----
 	{
-		TSharedPtr<FJsonObject> DirtyResult;
+		TSharedPtr<FJsonObject> DirtyPreview;
 		FString DirtyCode;
 		FString DirtyMessage;
-		if (!TestFalse(
-				TEXT("a second createNode patch is refused on a dirty package"),
+		if (!TestTrue(
+				TEXT("a second createNode preview succeeds on a dirty package"),
 				UEAgentKitBlueprintPatchExperimental::TryPreviewExperimental(
 					BuildPatchParams(
 						Blueprint,
 						Graph,
 						{ MakeNodeOperation(TEXT("n5"), TEXT("bool_or"), 680, 0) }),
-					DirtyResult,
+					DirtyPreview,
 					DirtyCode,
 					DirtyMessage))
+			|| !TestTrue(TEXT("dirty preview exists"), DirtyPreview.IsValid())
 			|| !TestEqual(
-				TEXT("dirty package code"),
-				DirtyCode,
-				FString(TEXT("graph-patch-package-dirty"))))
+				TEXT("dirty preview sees the post-apply nodesFingerprint"),
+				DirtyPreview->GetStringField(TEXT("nodesFingerprint")),
+				ApplyResult->GetStringField(TEXT("nodesFingerprintAfter"))))
 		{
+			AddError(DirtyCode + TEXT(" ") + DirtyMessage);
 			return Fail();
 		}
 
@@ -1532,8 +1534,11 @@ bool FUEAgentKitPatchRemoveNodeTest::RunTest(const FString& Parameters)
 			MakeRemoveOperation(TEXT("r1"), A, NodeClassPath(Sequence), {});
 		TSharedPtr<FJsonObject> SequenceRemoval =
 			MakeRemoveOperation(TEXT("r1"), Sequence, NodeClassPath(Sequence), {});
-		TSharedPtr<FJsonObject> TooMany =
-			MakeRemoveOperation(TEXT("r1"), BoolOr, NodeClassPath(BoolOr), {});
+		TSharedPtr<FJsonObject> TwoEdgeBoolOrRemoval = MakeRemoveOperation(
+			TEXT("r1"),
+			BoolOr,
+			NodeClassPath(BoolOr),
+			{ MakeRemovedEdge(BOut, OrA), MakeRemovedEdge(COut, OrB) });
 		TSharedPtr<FJsonObject> MissingEdge =
 			MakeRemoveOperation(TEXT("r1"), A, NotBoolClassPath, {});
 		TSharedPtr<FJsonObject> WrongEdge = MakeRemoveOperation(
@@ -1549,11 +1554,16 @@ bool FUEAgentKitPatchRemoveNodeTest::RunTest(const FString& Parameters)
 		BadPinGuid->GetArrayField(TEXT("removedEdges"))[0]->AsObject()->SetStringField(
 			TEXT("toPinGuid"),
 			TEXT("not-a-guid"));
-		TSharedPtr<FJsonObject> TwoEdges = MakeRemoveOperation(
+		TArray<TSharedPtr<FJsonObject>> TooManyEdgesList;
+		for (int32 Index = 0; Index < 17; ++Index)
+		{
+			TooManyEdgesList.Add(MakeRemovedEdge(BOut, OrA));
+		}
+		TSharedPtr<FJsonObject> TooManyDeclaredEdges = MakeRemoveOperation(
 			TEXT("r1"),
 			D,
 			NotBoolClassPath,
-			{ MakeRemovedEdge(BOut, OrA), MakeRemovedEdge(COut, OrB) });
+			TooManyEdgesList);
 		TSharedPtr<FJsonObject> NoEdgeList = MakeRemoveOperation(
 			TEXT("r1"),
 			D,
@@ -1578,16 +1588,6 @@ bool FUEAgentKitPatchRemoveNodeTest::RunTest(const FString& Parameters)
 				TEXT("graph-remove-node-class-mismatch"),
 			},
 			{
-				TEXT("a node class the writer never removes"),
-				SequenceRemoval,
-				TEXT("graph-remove-node-type-not-allowed"),
-			},
-			{
-				TEXT("a node with two incident edges"),
-				TooMany,
-				TEXT("graph-remove-node-too-many-connections"),
-			},
-			{
 				TEXT("an omission of the node's live edge"),
 				MissingEdge,
 				TEXT("graph-remove-removed-edges-mismatch"),
@@ -1603,8 +1603,8 @@ bool FUEAgentKitPatchRemoveNodeTest::RunTest(const FString& Parameters)
 				TEXT("graph-remove-removed-edges-invalid"),
 			},
 			{
-				TEXT("two declared edges for one node"),
-				TwoEdges,
+				TEXT("more than 16 declared edges for one node"),
+				TooManyDeclaredEdges,
 				TEXT("graph-remove-removed-edges-invalid"),
 			},
 			{
@@ -1634,6 +1634,37 @@ bool FUEAgentKitPatchRemoveNodeTest::RunTest(const FString& Parameters)
 				return Fail();
 			}
 		}
+		// Phase B1 generalized removeNode: Sequence and multi-edge BoolOr both preview cleanly.
+		{
+			TSharedPtr<FJsonObject> SeqPreview;
+			FString SeqCode;
+			FString SeqMessage;
+			if (!TestTrue(
+					TEXT("Sequence node removal previews under generalized B1 rule"),
+					UEAgentKitBlueprintPatchExperimental::TryPreviewExperimental(
+						BuildPatchParams(Blueprint, Graph, { SequenceRemoval }),
+						SeqPreview,
+						SeqCode,
+						SeqMessage)))
+			{
+				AddError(SeqCode + TEXT(" ") + SeqMessage);
+				return Fail();
+			}
+			TSharedPtr<FJsonObject> MultiEdgePreview;
+			FString MultiCode;
+			FString MultiMessage;
+			if (!TestTrue(
+					TEXT("two-edge BoolOr node removal previews under generalized B1 rule"),
+					UEAgentKitBlueprintPatchExperimental::TryPreviewExperimental(
+						BuildPatchParams(Blueprint, Graph, { TwoEdgeBoolOrRemoval }),
+						MultiEdgePreview,
+						MultiCode,
+						MultiMessage)))
+			{
+				AddError(MultiCode + TEXT(" ") + MultiMessage);
+				return Fail();
+			}
+		}
 		// `removeNode` was the last designed kind; an unknown kind is now simply
 		// not a patch kind.
 		{
@@ -1658,30 +1689,26 @@ bool FUEAgentKitPatchRemoveNodeTest::RunTest(const FString& Parameters)
 				return Fail();
 			}
 		}
-		// Two removals in one patch would widen the single writer's one-node bound.
+		// Removing the same node twice in one patch is refused.
 		{
 			const TArray<TSharedPtr<FJsonObject>> Operations = {
-				MakeRemoveOperation(
-					TEXT("r1"),
-					A,
-					NotBoolClassPath,
-					{ MakeRemovedEdge(AOut, BranchCondition) }),
+				MakeRemoveOperation(TEXT("r1"), D, NodeClassPath(D), {}),
 				MakeRemoveOperation(TEXT("r2"), D, NodeClassPath(D), {}),
 			};
 			TSharedPtr<FJsonObject> RefusedResult;
 			FString RefusedCode;
 			FString RefusedMessage;
 			if (!TestFalse(
-					TEXT("two removals in one patch are refused"),
+					TEXT("duplicate removeNode target in one patch is refused"),
 					UEAgentKitBlueprintPatchExperimental::TryPreviewExperimental(
 						BuildPatchParams(Blueprint, Graph, Operations),
 						RefusedResult,
 						RefusedCode,
 						RefusedMessage))
 				|| !TestEqual(
-					TEXT("removal bound code"),
+					TEXT("duplicate removal code"),
 					RefusedCode,
-					FString(TEXT("graph-patch-remove-node-limit"))))
+					FString(TEXT("graph-patch-duplicate-target"))))
 			{
 				AddError(RefusedMessage);
 				return Fail();

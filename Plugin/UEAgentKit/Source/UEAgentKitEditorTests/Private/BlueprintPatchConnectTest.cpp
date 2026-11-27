@@ -1272,25 +1272,23 @@ bool FUEAgentKitPatchConnectTest::RunTest(const FString& Parameters)
 			return Fail();
 		}
 
-		// A dirty package refuses the next patch; Save is the only disk write.
-		TSharedPtr<FJsonObject> DirtyResult;
+		// Phase B1: a fresh preview succeeds on a dirty package without disturbing explicit Save.
+		TSharedPtr<FJsonObject> DirtyPreview;
 		FString DirtyCode;
 		FString DirtyMessage;
-		if (!TestFalse(
-				TEXT("another patch is refused on a dirty package"),
+		if (!TestTrue(
+				TEXT("a fresh preview succeeds on a dirty package"),
 				UEAgentKitBlueprintPatchExperimental::TryPreviewExperimental(
 					BuildPatchParams(
 						Blueprint,
 						Graph,
 						{ MakeNodeOperation(TEXT("n9"), TEXT("sequence"), 1000, 0) }),
-					DirtyResult,
+					DirtyPreview,
 					DirtyCode,
 					DirtyMessage))
-			|| !TestEqual(
-				TEXT("dirty package code"),
-				DirtyCode,
-				FString(TEXT("graph-patch-package-dirty"))))
+			|| !TestTrue(TEXT("dirty preview exists"), DirtyPreview.IsValid()))
 		{
+			AddError(DirtyCode + TEXT(" ") + DirtyMessage);
 			return Fail();
 		}
 

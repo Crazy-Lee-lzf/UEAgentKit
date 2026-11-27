@@ -733,23 +733,23 @@ bool FUEAgentKitPatchExpansionTest::RunTest(const FString& Parameters)
 		return Fail();
 	}
 
-	// A second Apply of the same plan must now be refused: the patch is one dirty
-	// transition and its plan id was bound to the clean state.
+	// A second Apply of the OLD plan must still be refused: the package is now
+	// dirty and the graph fingerprints moved on, so the stale planId is rejected.
 	{
 		TSharedPtr<FJsonObject> SecondResult;
 		FString SecondCode;
 		FString SecondMessage;
 		if (!TestFalse(
-				TEXT("re-applying on a dirty package is refused"),
+				TEXT("re-applying a stale plan after Apply is refused"),
 				UEAgentKitBlueprintPatchExperimental::TryApplyExperimental(
 					BuildApplyParams(Preview, { BoolOp, IntOp }, RequiredConfirmation),
 					SecondResult,
 					SecondCode,
 					SecondMessage))
 			|| !TestEqual(
-				TEXT("dirty package error"),
+				TEXT("stale plan error"),
 				SecondCode,
-				FString(TEXT("graph-patch-package-dirty"))))
+				FString(TEXT("graph-patch-plan-stale"))))
 		{
 			return Fail();
 		}
@@ -1555,14 +1555,15 @@ bool FUEAgentKitPatchVariableTest::RunTest(const FString& Parameters)
 		return Fail();
 	}
 
-	// The receipt must be what the package now contains, so a second Apply of the
-	// same plan is refused on the dirty package.
+	// Re-applying the OLD variable plan fails because AgentCount already exists
+	// on the dirty Blueprint (multi-turn dirty patches are allowed, so live state
+	// validation runs and catches the duplicate variable name).
 	{
 		TSharedPtr<FJsonObject> SecondResult;
 		FString SecondCode;
 		FString SecondMessage;
 		if (!TestFalse(
-				TEXT("re-applying a variable patch on a dirty package is refused"),
+				TEXT("re-applying an already-created variable plan is refused"),
 				UEAgentKitBlueprintPatchExperimental::TryApplyExperimental(
 					UEAgentKitPatchExpansion::BuildApplyParams(
 						Preview,
@@ -1572,9 +1573,9 @@ bool FUEAgentKitPatchVariableTest::RunTest(const FString& Parameters)
 					SecondCode,
 					SecondMessage))
 			|| !TestEqual(
-				TEXT("dirty package error"),
+				TEXT("duplicate variable error on dirty Blueprint"),
 				SecondCode,
-				FString(TEXT("graph-patch-package-dirty"))))
+				FString(TEXT("blueprint-variable-duplicate-name"))))
 		{
 			return Fail();
 		}

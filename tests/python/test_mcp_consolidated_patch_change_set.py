@@ -138,6 +138,18 @@ class BlueprintEditDispatchTests(unittest.TestCase):
             },
             "move_nodes": {"asset_path": "/Game/BP", "graph_guid": "g", "nodes": []},
             "save": {"asset_path": "/Game/BP", "mode": "Preview"},
+            "preview_patch": {
+                "asset_path": "/Game/BP",
+                "graph_guid": "guid-1",
+                "operations": [{"opId": "n1", "kind": "createNode"}],
+            },
+            "apply_patch": {
+                "plan_id": "sha256:" + "a" * 64,
+                "asset_path": "/Game/BP",
+                "graph_guid": "guid-1",
+                "operations": [{"opId": "n1", "kind": "createNode"}],
+                "confirmation": "SET EXPERIMENTAL BLUEPRINT PATCH sha256:" + "a" * 64,
+            },
         }
         self.assertEqual(set(cases), set(BLUEPRINT_EDIT_ACTIONS))
         for action, kwargs in cases.items():

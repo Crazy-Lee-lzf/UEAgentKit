@@ -586,18 +586,6 @@ namespace
 		return true;
 	}
 
-	bool IsEventGraph(UBlueprint* Blueprint, UEdGraph* Graph)
-	{
-		for (const TObjectPtr<UEdGraph>& Page : Blueprint->UbergraphPages)
-		{
-			if (Page.Get() == Graph)
-			{
-				return true;
-			}
-		}
-		return false;
-	}
-
 	/**
 	 * Break OldSource -> Target and make NewSource -> Target, in that order.
 	 *

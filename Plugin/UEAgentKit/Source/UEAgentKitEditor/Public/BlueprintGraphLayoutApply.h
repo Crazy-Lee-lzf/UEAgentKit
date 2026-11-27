@@ -99,6 +99,24 @@ namespace UEAgentKitBlueprintGraphLayout
 		FString& OutErrorMessage);
 
 	/**
+	 * Read-only preflight of one exact target Blueprint graph addressed by
+	 * (AssetPath, GraphGuid), without requiring live Slate tab focus.
+	 *
+	 * Loads the Blueprint if it is a safe /Game asset not yet resident in
+	 * memory, resolves the exact graph across UbergraphPages and FunctionGraphs,
+	 * and intersects Graph->bEditable with any open BlueprintEditor's IsEditable
+	 * check.  Never opens, focuses, saves or mutates anything.
+	 */
+	UEAGENTKITEDITOR_API bool BuildTargetGraphPreflight(
+		const FString& AssetPath,
+		const FString& GraphGuidText,
+		UBlueprint*& OutBlueprint,
+		UEdGraph*& OutGraph,
+		TSharedPtr<FJsonObject>& OutPreflight,
+		FString& OutErrorCode,
+		FString& OutErrorMessage);
+
+	/**
 	 * Read-only strong content fingerprint of one exact graph.
 	 *
 	 * Covers sorted NodeGuid, node class, NodePosX/NodePosY, stored node

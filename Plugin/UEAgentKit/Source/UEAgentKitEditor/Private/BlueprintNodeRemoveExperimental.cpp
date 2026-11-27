@@ -8,13 +8,19 @@
 #include "EdGraph/EdGraph.h"
 #include "EdGraph/EdGraphNode.h"
 #include "EdGraph/EdGraphPin.h"
+#include "EdGraphNode_Comment.h"
 #include "EdGraphSchema_K2.h"
 #include "Editor.h"
 #include "Engine/Blueprint.h"
 #include "HAL/FileManager.h"
 #include "HAL/PlatformProcess.h"
+#include "K2Node.h"
 #include "K2Node_CallFunction.h"
+#include "K2Node_Composite.h"
+#include "K2Node_FunctionEntry.h"
+#include "K2Node_FunctionResult.h"
 #include "K2Node_IfThenElse.h"
+#include "K2Node_Tunnel.h"
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "Misc/ConfigCacheIni.h"
 #include "Misc/DateTime.h"
@@ -49,29 +55,6 @@ namespace
 		UEAgentKitBlueprintNodeRemoveExperimental::MaxIncidentEdgesPerNode;
 
 
-	const TSet<FString>& AllowlistedFunctionNames()
-	{
-		static const TSet<FString> Names = {
-			TEXT("Not_PreBool"),
-			TEXT("Add_IntInt"),
-			TEXT("Greater_IntInt"),
-			TEXT("EqualEqual_BoolBool"),
-			TEXT("BooleanAND"),
-			TEXT("BooleanOR"),
-		};
-		return Names;
-	}
-
-	enum class EPinKind : uint8
-	{
-		Unsupported,
-		Exec,
-		Bool,
-		Int,
-		Double,
-		String,
-	};
-
 	struct FPinRef
 	{
 		UEdGraphNode* Node = nullptr;
@@ -79,7 +62,7 @@ namespace
 		FGuid NodeGuid;
 		FGuid PinGuid;
 		FString PinName;
-		EPinKind Kind = EPinKind::Unsupported;
+		FString Kind;
 	};
 
 	struct FEdgeRef
@@ -267,120 +250,151 @@ namespace
 		return true;
 	}
 
-	const TCHAR* PinKindLabel(const EPinKind Kind)
+	bool ClassifyPinToken(const UEdGraphPin* Pin, FString& OutKind, FString& OutReason)
 	{
-		switch (Kind)
-		{
-		case EPinKind::Exec:
-			return TEXT("exec");
-		case EPinKind::Bool:
-			return TEXT("bool");
-		case EPinKind::Int:
-			return TEXT("int");
-		case EPinKind::Double:
-			return TEXT("double");
-		case EPinKind::String:
-			return TEXT("string");
-		default:
-			return TEXT("unsupported");
-		}
-	}
-
-	EPinKind ClassifyPin(const UEdGraphPin* Pin, FString& OutReason)
-	{
+		OutKind.Reset();
 		if (Pin == nullptr)
 		{
 			OutReason = TEXT("missing-pin");
-			return EPinKind::Unsupported;
+			return false;
 		}
 		if (Pin->bHidden)
 		{
 			OutReason = TEXT("hidden");
-			return EPinKind::Unsupported;
+			return false;
 		}
 		if (Pin->bNotConnectable)
 		{
 			OutReason = TEXT("not-connectable");
-			return EPinKind::Unsupported;
+			return false;
 		}
 		if (Pin->bOrphanedPin)
 		{
 			OutReason = TEXT("orphaned");
-			return EPinKind::Unsupported;
+			return false;
 		}
 		if (Pin->ParentPin != nullptr || Pin->SubPins.Num() > 0)
 		{
 			OutReason = TEXT("split-pin");
-			return EPinKind::Unsupported;
-		}
-		if (Pin->PinType.ContainerType != EPinContainerType::None)
-		{
-			OutReason = TEXT("container");
-			return EPinKind::Unsupported;
-		}
-		if (Pin->PinType.bIsReference)
-		{
-			OutReason = TEXT("by-reference");
-			return EPinKind::Unsupported;
-		}
-		if (Pin->PinType.bIsConst)
-		{
-			OutReason = TEXT("const");
-			return EPinKind::Unsupported;
-		}
-		if (Pin->PinType.bIsWeakPointer)
-		{
-			OutReason = TEXT("weak-pointer");
-			return EPinKind::Unsupported;
+			return false;
 		}
 
 		const FName Category = Pin->PinType.PinCategory;
 		if (Category == UEdGraphSchema_K2::PC_Exec)
 		{
-			if (!Pin->PinType.PinSubCategory.IsNone()
-				|| Pin->PinType.PinSubCategoryObject.IsValid()
-				|| Pin->PinType.PinValueType.TerminalCategory != NAME_None)
-			{
-				OutReason = TEXT("exec-with-subtype");
-				return EPinKind::Unsupported;
-			}
-			return EPinKind::Exec;
+			OutKind = TEXT("exec");
+			return true;
+		}
+		if (Category == UEdGraphSchema_K2::PC_Boolean)
+		{
+			OutKind = TEXT("bool");
+			return true;
+		}
+		if (Category == UEdGraphSchema_K2::PC_Int)
+		{
+			OutKind = TEXT("int");
+			return true;
+		}
+		if (Category == UEdGraphSchema_K2::PC_Int64)
+		{
+			OutKind = TEXT("int64");
+			return true;
+		}
+		if (Category == UEdGraphSchema_K2::PC_Byte)
+		{
+			OutKind = Pin->PinType.PinSubCategoryObject.IsValid() ? TEXT("enum") : TEXT("byte");
+			return true;
+		}
+		if (Category == UEdGraphSchema_K2::PC_Real)
+		{
+			OutKind = Pin->PinType.PinSubCategory == UEdGraphSchema_K2::PC_Float
+				? TEXT("float")
+				: TEXT("double");
+			return true;
+		}
+		if (Category == UEdGraphSchema_K2::PC_Float)
+		{
+			OutKind = TEXT("float");
+			return true;
+		}
+		if (Category == UEdGraphSchema_K2::PC_Double)
+		{
+			OutKind = TEXT("double");
+			return true;
+		}
+		if (Category == UEdGraphSchema_K2::PC_String)
+		{
+			OutKind = TEXT("string");
+			return true;
+		}
+		if (Category == UEdGraphSchema_K2::PC_Name)
+		{
+			OutKind = TEXT("name");
+			return true;
+		}
+		if (Category == UEdGraphSchema_K2::PC_Text)
+		{
+			OutKind = TEXT("text");
+			return true;
+		}
+		if (Category == UEdGraphSchema_K2::PC_Struct)
+		{
+			OutKind = TEXT("struct");
+			return true;
+		}
+		if (Category == UEdGraphSchema_K2::PC_Object)
+		{
+			OutKind = TEXT("object");
+			return true;
+		}
+		if (Category == UEdGraphSchema_K2::PC_Class)
+		{
+			OutKind = TEXT("class");
+			return true;
+		}
+		if (Category == UEdGraphSchema_K2::PC_SoftObject)
+		{
+			OutKind = TEXT("softobject");
+			return true;
+		}
+		if (Category == UEdGraphSchema_K2::PC_SoftClass)
+		{
+			OutKind = TEXT("softclass");
+			return true;
+		}
+		if (Category == UEdGraphSchema_K2::PC_Interface)
+		{
+			OutKind = TEXT("interface");
+			return true;
+		}
+		if (Category == UEdGraphSchema_K2::PC_Enum)
+		{
+			OutKind = TEXT("enum");
+			return true;
+		}
+		if (Category == UEdGraphSchema_K2::PC_Delegate)
+		{
+			OutKind = TEXT("delegate");
+			return true;
+		}
+		if (Category == UEdGraphSchema_K2::PC_MCDelegate)
+		{
+			OutKind = TEXT("mcdelegate");
+			return true;
 		}
 		if (Category == UEdGraphSchema_K2::PC_Wildcard)
 		{
-			OutReason = TEXT("wildcard");
-			return EPinKind::Unsupported;
+			OutKind = TEXT("wildcard");
+			return true;
 		}
-		if (Category == UEdGraphSchema_K2::PC_Delegate
-			|| Category == UEdGraphSchema_K2::PC_MCDelegate)
+		const FString RawCategory = Category.ToString().ToLower();
+		if (RawCategory.IsEmpty())
 		{
-			OutReason = TEXT("delegate");
-			return EPinKind::Unsupported;
+			OutReason = TEXT("empty-category");
+			return false;
 		}
-		if (!Pin->PinType.PinSubCategoryObject.IsValid() && Category == UEdGraphSchema_K2::PC_Boolean)
-		{
-			return EPinKind::Bool;
-		}
-		if (!Pin->PinType.PinSubCategoryObject.IsValid() && Category == UEdGraphSchema_K2::PC_Int)
-		{
-			return EPinKind::Int;
-		}
-		if (!Pin->PinType.PinSubCategoryObject.IsValid()
-			&& ((Category == UEdGraphSchema_K2::PC_Real
-					&& Pin->PinType.PinSubCategory == UEdGraphSchema_K2::PC_Double)
-				|| Category == UEdGraphSchema_K2::PC_Double))
-		{
-			return EPinKind::Double;
-		}
-		if (!Pin->PinType.PinSubCategoryObject.IsValid() && Category == UEdGraphSchema_K2::PC_String)
-		{
-			return EPinKind::String;
-		}
-		OutReason = FString::Printf(
-			TEXT("unsupported-category:%s:%s"),
-			*Category.ToString(),
-			*Pin->PinType.PinSubCategory.ToString());
-		return EPinKind::Unsupported;
+		OutKind = RawCategory;
+		return true;
 	}
 
 	bool MakePinRef(UEdGraphPin* Pin, FPinRef& OutRef, FString& OutReason)
@@ -390,8 +404,8 @@ namespace
 			OutReason = TEXT("missing-pin");
 			return false;
 		}
-		const EPinKind Kind = ClassifyPin(Pin, OutReason);
-		if (Kind == EPinKind::Unsupported)
+		FString Kind;
+		if (!ClassifyPinToken(Pin, Kind, OutReason))
 		{
 			return false;
 		}
@@ -554,11 +568,22 @@ namespace
 		return nullptr;
 	}
 
-	bool IsEventGraph(UBlueprint* Blueprint, UEdGraph* Graph)
+	bool IsEditableK2Graph(UBlueprint* Blueprint, UEdGraph* Graph)
 	{
+		if (Blueprint == nullptr || Graph == nullptr)
+		{
+			return false;
+		}
 		for (const TObjectPtr<UEdGraph>& Page : Blueprint->UbergraphPages)
 		{
 			if (Page.Get() == Graph)
+			{
+				return true;
+			}
+		}
+		for (const TObjectPtr<UEdGraph>& FunctionGraph : Blueprint->FunctionGraphs)
+		{
+			if (FunctionGraph.Get() == Graph)
 			{
 				return true;
 			}
@@ -567,54 +592,32 @@ namespace
 	}
 
 	/**
-	 * Conservative node-class allowlist.  A node is removable only when it is a
-	 * branch or an allowlisted pure Kismet math call; every comment group,
-	 * event entry, timeline, knot, tunnel, macro, variable accessor and unknown
-	 * class fails closed.
+	 * Generalized K2 node removability rule (Phase B1):
+	 * any user-deletable UK2Node or UEdGraphNode_Comment is removable, while
+	 * structural entry/exit/tunnel/composite nodes always fail closed.
 	 */
 	bool IsRemovableNode(UEdGraphNode* Node, FString& OutClassPath, FString& OutReason)
 	{
 		OutClassPath = Node->GetClass() != nullptr ? Node->GetClass()->GetPathName() : FString();
-		if (OutClassPath.Equals(CallFunctionClassPath, ESearchCase::CaseSensitive))
+		if (Cast<UK2Node_FunctionEntry>(Node) != nullptr
+			|| Cast<UK2Node_FunctionResult>(Node) != nullptr
+			|| Cast<UK2Node_Tunnel>(Node) != nullptr
+			|| Cast<UK2Node_Composite>(Node) != nullptr)
 		{
-			UK2Node_CallFunction* Call = Cast<UK2Node_CallFunction>(Node);
-			UFunction* Function = Call != nullptr ? Call->GetTargetFunction() : nullptr;
-			if (Function == nullptr)
-			{
-				OutReason = TEXT("function-unresolved");
-				return false;
-			}
-			if (!Function->HasAnyFunctionFlags(FUNC_BlueprintPure)
-				|| Function->HasAnyFunctionFlags(FUNC_BlueprintEvent)
-				|| Function->HasAnyFunctionFlags(FUNC_Delegate))
-			{
-				OutReason = TEXT("function-not-pure");
-				return false;
-			}
-			UClass* OwnerClass = Function->GetOwnerClass();
-			if (OwnerClass == nullptr
-				|| !OwnerClass->GetPathName().Equals(
-					TEXT("/Script/Engine.KismetMathLibrary"),
-					ESearchCase::CaseSensitive))
-			{
-				OutReason = TEXT("function-owner-not-allowlisted");
-				return false;
-			}
-			if (!AllowlistedFunctionNames().Contains(Function->GetName()))
-			{
-				OutReason = FString::Printf(
-					TEXT("function-not-allowlisted:%s"),
-					*Function->GetName());
-				return false;
-			}
-			return true;
+			OutReason = TEXT("protected-structural-node");
+			return false;
 		}
-		if (OutClassPath.Equals(BranchClassPath, ESearchCase::CaseSensitive))
+		if (Cast<UK2Node>(Node) == nullptr && Cast<UEdGraphNode_Comment>(Node) == nullptr)
 		{
-			return true;
+			OutReason = TEXT("class-not-removable");
+			return false;
 		}
-		OutReason = TEXT("class-not-allowlisted");
-		return false;
+		if (!Node->CanUserDeleteNode())
+		{
+			OutReason = TEXT("node-not-deletable");
+			return false;
+		}
+		return true;
 	}
 
 	bool GatherIncidentEdges(
@@ -766,13 +769,14 @@ bool UEAgentKitBlueprintNodeRemoveExperimental::TryResolveAtomicRemoveOperation(
 			TEXT("graph-remove-invalid-parameters"),
 			TEXT("The exact Blueprint graph is unavailable."));
 	}
-	if (Cast<UEdGraphSchema_K2>(Graph->GetSchema()) == nullptr)
+	if (Cast<UEdGraphSchema_K2>(Graph->GetSchema()) == nullptr
+		|| !IsEditableK2Graph(Blueprint, Graph))
 	{
 		return Fail(
 			OutErrorCode,
 			OutErrorMessage,
 			TEXT("graph-remove-node-type-not-allowed"),
-			TEXT("The focused graph is not a K2 graph."));
+			TEXT("The target graph is not an editable K2 EventGraph or FunctionGraph."));
 	}
 	FGuid NodeGuid;
 	if (!IsCanonicalGuid(InOutOperation.NodeGuid, NodeGuid))
@@ -841,8 +845,9 @@ bool UEAgentKitBlueprintNodeRemoveExperimental::TryResolveAtomicRemoveOperation(
 			}
 			continue;
 		}
+		FString PinKind;
 		FString PinReason;
-		if (ClassifyPin(Pin, PinReason) == EPinKind::Unsupported)
+		if (!ClassifyPinToken(Pin, PinKind, PinReason))
 		{
 			return Fail(
 				OutErrorCode,
@@ -938,11 +943,11 @@ bool UEAgentKitBlueprintNodeRemoveExperimental::TryResolveAtomicRemoveOperation(
 		Edge.FromNodeGuid = GuidLower(FromRef.NodeGuid);
 		Edge.FromPinName = FromRef.PinName;
 		Edge.FromPinGuid = GuidLower(FromRef.PinGuid);
-		Edge.FromKind = PinKindLabel(FromRef.Kind);
+		Edge.FromKind = FromRef.Kind;
 		Edge.ToNodeGuid = GuidLower(ToRef.NodeGuid);
 		Edge.ToPinName = ToRef.PinName;
 		Edge.ToPinGuid = GuidLower(ToRef.PinGuid);
-		Edge.ToKind = PinKindLabel(ToRef.Kind);
+		Edge.ToKind = ToRef.Kind;
 	}
 	InOutOperation.NodeClass = ActualClass;
 	InOutOperation.NodeTitle = Node->GetNodeTitle(ENodeTitleType::ListView).ToString();

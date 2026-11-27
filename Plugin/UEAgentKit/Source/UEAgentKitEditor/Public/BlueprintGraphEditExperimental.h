@@ -108,7 +108,7 @@ namespace UEAgentKitBlueprintGraphEditExperimental
 	 * The atomic patch enforces the same number for `createNode` operations so one
 	 * patch can never create more nodes than the single-writer tool.
 	 */
-	constexpr int32 MaxNodesPerApply = 16;
+	constexpr int32 MaxNodesPerApply = 32;
 
 	/** The single writer's coordinate bound, shared with the atomic patch. */
 	constexpr int32 MaxNodeCoordinate = 100000;
@@ -210,6 +210,21 @@ namespace UEAgentKitBlueprintGraphEditExperimental
 	 * `ExistingPinTypeToken`, `ValidateSchemaConnection`) and the one
 	 * `TryCreateConnection` call.
 	 */
+	/**
+	 * One pre-existing edge broken when `FAtomicEdgeOperation::bReplaceExisting`
+	 * is true.  Captured during Apply so rollback, Undo/Redo checks and the
+	 * caller result all know the exact replaced links.
+	 */
+	struct FAtomicReplacedEdge
+	{
+		FString FromNodeGuid;
+		FString FromPin;
+		FString FromPinId;
+		FString ToNodeGuid;
+		FString ToPin;
+		FString ToPinId;
+	};
+
 	struct FAtomicEdgeOperation
 	{
 		/** Source endpoint: existing node GUID, or a tempId while still unresolved. */
@@ -224,7 +239,7 @@ namespace UEAgentKitBlueprintGraphEditExperimental
 		FString FromPinId;
 		FString ToPinId;
 		/**
-		 * Resolved type tokens (exec / bool / int / double / string), or
+		 * Resolved type tokens (exec / bool / int / double / string / ...), or
 		 * `wildcard` while the K2 schema has not derived a type yet.
 		 *
 		 * Phase B: `K2Node_Select` and `K2Node_PromotableOperator` create their
@@ -248,6 +263,14 @@ namespace UEAgentKitBlueprintGraphEditExperimental
 		 * edge to remove, so a tempId endpoint is refused.
 		 */
 		bool bDisconnect = false;
+		/**
+		 * Phase B1: when `true` on a connect operation, allow the K2 schema to
+		 * break existing links on the source/target pins (BREAK_OTHERS_A/B/AB).
+		 * Every replaced edge is snapshotted in `ReplacedEdges` for rollback,
+		 * Undo/Redo verification and link-count accounting.
+		 */
+		bool bReplaceExisting = false;
+		TArray<FAtomicReplacedEdge> ReplacedEdges;
 	};
 
 	/**
@@ -261,8 +284,8 @@ namespace UEAgentKitBlueprintGraphEditExperimental
 		TFunctionRef<const FAtomicNodeOperation* (const FString& TempId)>;
 
 	/** The single writer's own connection bounds, shared with the atomic patch. */
-	constexpr int32 MaxConnectionsPerApply = 24;
-	constexpr int32 MaxConnectionsPerNodePerApply = 8;
+	constexpr int32 MaxConnectionsPerApply = 64;
+	constexpr int32 MaxConnectionsPerNodePerApply = 16;
 
 	/**
 	 * Validate one edge against the live graph.  Read-only.

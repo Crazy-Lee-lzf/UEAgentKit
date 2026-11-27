@@ -45,8 +45,8 @@ DEFINE_LOG_CATEGORY_STATIC(LogUEAgentKitGraphEditExperimental, Log, All);
 namespace
 {
 	constexpr int32 MaxNodes = UEAgentKitBlueprintGraphEditExperimental::MaxNodesPerApply;
-	constexpr int32 MaxConnections = 24;
-	constexpr int32 MaxConnectionsPerNode = 8;
+	constexpr int32 MaxConnections = UEAgentKitBlueprintGraphEditExperimental::MaxConnectionsPerApply;
+	constexpr int32 MaxConnectionsPerNode = UEAgentKitBlueprintGraphEditExperimental::MaxConnectionsPerNodePerApply;
 	constexpr int32 MaxOwnedLiterals = 8;
 	constexpr int32 MaxOwnedStringLiteral = 256;
 	constexpr int32 MaxCoordinate = UEAgentKitBlueprintGraphEditExperimental::MaxNodeCoordinate;
@@ -209,7 +209,8 @@ namespace
 		UEdGraphPin* FromPin,
 		UEdGraphPin* ToPin,
 		FString& OutErrorCode,
-		FString& OutErrorMessage);
+		FString& OutErrorMessage,
+		bool bAllowBreakOthers = false);
 
 	// Save is only valid for an Apply completed in this same Editor session.
 	// The receipt is the authority for plan -> post-Apply graph binding.
@@ -579,30 +580,224 @@ namespace
 
 
 
-	bool ExistingPinTypeToken(const FEdGraphPinType& Type, FString& OutType)
+	bool BasePinTypeToken(
+		const FName Category,
+		const FName SubCategory,
+		const UObject* SubCategoryObject,
+		FString& OutType)
 	{
-		if (Type.ContainerType != EPinContainerType::None
-			|| Type.bIsReference
-			|| Type.bIsWeakPointer
-			|| Type.bIsConst)
-		{
-			return false;
-		}
-		if (Type.PinCategory == UEdGraphSchema_K2::PC_Exec)
+		if (Category == UEdGraphSchema_K2::PC_Exec)
 		{
 			OutType = TEXT("exec");
 			return true;
 		}
-		// Phase B: a wildcard pin has no type of its own until the K2 schema derives
-		// one from a connection (K2Node_Select / K2Node_PromotableOperator create
-		// their option/A/B/ReturnValue pins as PC_Wildcard).  It gets its own token
-		// so "unknown yet" can never be mistaken for "any concrete type".
-		if (Type.PinCategory == UEdGraphSchema_K2::PC_Wildcard)
+		if (Category == UEdGraphSchema_K2::PC_Wildcard)
 		{
 			OutType = TEXT("wildcard");
 			return true;
 		}
-		return VariableTypeToken(Type, OutType);
+		if (Category == UEdGraphSchema_K2::PC_Boolean)
+		{
+			OutType = TEXT("bool");
+			return true;
+		}
+		if (Category == UEdGraphSchema_K2::PC_Byte)
+		{
+			if (SubCategoryObject != nullptr)
+			{
+				OutType = FString::Printf(TEXT("enum:%s"), *SubCategoryObject->GetPathName());
+				return true;
+			}
+			OutType = TEXT("byte");
+			return true;
+		}
+		if (Category == UEdGraphSchema_K2::PC_Int)
+		{
+			OutType = TEXT("int");
+			return true;
+		}
+		if (Category == UEdGraphSchema_K2::PC_Int64)
+		{
+			OutType = TEXT("int64");
+			return true;
+		}
+		if (Category == UEdGraphSchema_K2::PC_Real)
+		{
+			OutType = SubCategory == UEdGraphSchema_K2::PC_Float ? TEXT("float") : TEXT("double");
+			return true;
+		}
+		if (Category == UEdGraphSchema_K2::PC_Float)
+		{
+			OutType = TEXT("float");
+			return true;
+		}
+		if (Category == UEdGraphSchema_K2::PC_Double)
+		{
+			OutType = TEXT("double");
+			return true;
+		}
+		if (Category == UEdGraphSchema_K2::PC_String)
+		{
+			OutType = TEXT("string");
+			return true;
+		}
+		if (Category == UEdGraphSchema_K2::PC_Name)
+		{
+			OutType = TEXT("name");
+			return true;
+		}
+		if (Category == UEdGraphSchema_K2::PC_Text)
+		{
+			OutType = TEXT("text");
+			return true;
+		}
+		if (Category == UEdGraphSchema_K2::PC_Struct)
+		{
+			OutType = SubCategoryObject != nullptr
+				? FString::Printf(TEXT("struct:%s"), *SubCategoryObject->GetPathName())
+				: TEXT("struct");
+			return true;
+		}
+		if (Category == UEdGraphSchema_K2::PC_Object)
+		{
+			OutType = SubCategoryObject != nullptr
+				? FString::Printf(TEXT("object:%s"), *SubCategoryObject->GetPathName())
+				: TEXT("object");
+			return true;
+		}
+		if (Category == UEdGraphSchema_K2::PC_Class)
+		{
+			OutType = SubCategoryObject != nullptr
+				? FString::Printf(TEXT("class:%s"), *SubCategoryObject->GetPathName())
+				: TEXT("class");
+			return true;
+		}
+		if (Category == UEdGraphSchema_K2::PC_SoftObject)
+		{
+			OutType = SubCategoryObject != nullptr
+				? FString::Printf(TEXT("softobject:%s"), *SubCategoryObject->GetPathName())
+				: TEXT("softobject");
+			return true;
+		}
+		if (Category == UEdGraphSchema_K2::PC_SoftClass)
+		{
+			OutType = SubCategoryObject != nullptr
+				? FString::Printf(TEXT("softclass:%s"), *SubCategoryObject->GetPathName())
+				: TEXT("softclass");
+			return true;
+		}
+		if (Category == UEdGraphSchema_K2::PC_Interface)
+		{
+			OutType = SubCategoryObject != nullptr
+				? FString::Printf(TEXT("interface:%s"), *SubCategoryObject->GetPathName())
+				: TEXT("interface");
+			return true;
+		}
+		if (Category == UEdGraphSchema_K2::PC_Enum)
+		{
+			OutType = SubCategoryObject != nullptr
+				? FString::Printf(TEXT("enum:%s"), *SubCategoryObject->GetPathName())
+				: TEXT("enum");
+			return true;
+		}
+		if (Category == UEdGraphSchema_K2::PC_Delegate)
+		{
+			OutType = TEXT("delegate");
+			return true;
+		}
+		if (Category == UEdGraphSchema_K2::PC_MCDelegate)
+		{
+			OutType = TEXT("mcdelegate");
+			return true;
+		}
+		return false;
+	}
+
+	bool ExistingPinTypeToken(const FEdGraphPinType& Type, FString& OutType)
+	{
+		if (Type.bIsWeakPointer)
+		{
+			return false;
+		}
+		FString BaseToken;
+		if (!BasePinTypeToken(
+				Type.PinCategory,
+				Type.PinSubCategory,
+				Type.PinSubCategoryObject.Get(),
+				BaseToken))
+		{
+			return false;
+		}
+		if (Type.ContainerType == EPinContainerType::None)
+		{
+			OutType = BaseToken;
+			return true;
+		}
+		if (Type.ContainerType == EPinContainerType::Array)
+		{
+			OutType = FString::Printf(TEXT("array<%s>"), *BaseToken);
+			return true;
+		}
+		if (Type.ContainerType == EPinContainerType::Set)
+		{
+			OutType = FString::Printf(TEXT("set<%s>"), *BaseToken);
+			return true;
+		}
+		if (Type.ContainerType == EPinContainerType::Map)
+		{
+			FString ValueToken;
+			if (!BasePinTypeToken(
+					Type.PinValueType.TerminalCategory,
+					Type.PinValueType.TerminalSubCategory,
+					Type.PinValueType.TerminalSubCategoryObject.Get(),
+					ValueToken))
+			{
+				return false;
+			}
+			OutType = FString::Printf(TEXT("map<%s,%s>"), *BaseToken, *ValueToken);
+			return true;
+		}
+		return false;
+	}
+
+	bool ArePinTypeTokensCompatibleForSchemaCheck(const FString& FromType, const FString& ToType)
+	{
+		if (FromType.Equals(ToType, ESearchCase::CaseSensitive)
+			|| FromType.Equals(TEXT("wildcard"), ESearchCase::CaseSensitive)
+			|| ToType.Equals(TEXT("wildcard"), ESearchCase::CaseSensitive))
+		{
+			return true;
+		}
+		// Allow derived-to-base upcasts / interface conversions within the same
+		// reference family; UEdGraphSchema_K2::CanCreateConnection remains the
+		// authority on class compatibility.
+		static const TCHAR* const FamilyPrefixes[] = {
+			TEXT("object:"),
+			TEXT("class:"),
+			TEXT("softobject:"),
+			TEXT("softclass:"),
+			TEXT("interface:"),
+		};
+		for (const TCHAR* Prefix : FamilyPrefixes)
+		{
+			if (FromType.StartsWith(Prefix, ESearchCase::CaseSensitive)
+				&& ToType.StartsWith(Prefix, ESearchCase::CaseSensitive))
+			{
+				return true;
+			}
+		}
+		// Also permit object:* -> interface:* (or vice versa) to defer to schema.
+		const bool bFromObjOrIface =
+			FromType.StartsWith(TEXT("object:"), ESearchCase::CaseSensitive)
+			|| FromType.StartsWith(TEXT("interface:"), ESearchCase::CaseSensitive);
+		const bool bToObjOrIface =
+			ToType.StartsWith(TEXT("object:"), ESearchCase::CaseSensitive)
+			|| ToType.StartsWith(TEXT("interface:"), ESearchCase::CaseSensitive);
+		if (bFromObjOrIface && bToObjOrIface)
+		{
+			return true;
+		}
+		return false;
 	}
 
 
@@ -756,7 +951,8 @@ namespace
 		UEdGraphPin* FromPin,
 		UEdGraphPin* ToPin,
 		FString& OutErrorCode,
-		FString& OutErrorMessage)
+		FString& OutErrorMessage,
+		bool bAllowBreakOthers)
 	{
 		if (Graph == nullptr || Graph->GetSchema() == nullptr || FromPin == nullptr || ToPin == nullptr)
 		{
@@ -772,11 +968,15 @@ namespace
 			|| Response.Response == CONNECT_RESPONSE_BREAK_OTHERS_B
 			|| Response.Response == CONNECT_RESPONSE_BREAK_OTHERS_AB)
 		{
+			if (bAllowBreakOthers)
+			{
+				return true;
+			}
 			return Fail(
 				OutErrorCode,
 				OutErrorMessage,
 				TEXT("graph-edit-break-others-rejected"),
-				TEXT("The schema would break an existing link; this slice never does that."));
+				TEXT("The schema would break an existing link; pass replaceExisting=true to replace existing links."));
 		}
 		if (Response.Response == CONNECT_RESPONSE_MAKE_WITH_CONVERSION_NODE)
 		{
@@ -1771,17 +1971,17 @@ namespace
 					TEXT("Pin %s carries a type this slice cannot connect (only exec/bool/int/double/string are supported)."),
 					*PinName));
 		}
-		if (!bFrom && !InOutOperation.bDisconnect)
+		if (!bFrom && !InOutOperation.bDisconnect && !InOutOperation.bReplaceExisting)
 		{
-			// A connect needs a free target input; a disconnect needs exactly the
-			// opposite, so the "not already linked" rule belongs to connect only.
+			// A plain connect needs a free target input; pass replaceExisting=true
+			// to replace an existing link cleanly inside the same transaction.
 			if (Pin->LinkedTo.Num() != 0)
 			{
 				return Fail(
 					OutErrorCode,
 					OutErrorMessage,
 					TEXT("graph-edit-existing-pin-already-linked"),
-					TEXT("The target input pin is already connected; this slice never breaks an existing link."));
+					TEXT("The target input pin is already connected; pass replaceExisting=true to replace existing links."));
 			}
 		}
 		if (bFrom)
@@ -1957,6 +2157,56 @@ namespace
 				}
 			}
 		}
+	}
+
+	void FindReplacedEdgePins(
+		UEdGraph* Graph,
+		const UEAgentKitBlueprintGraphEditExperimental::FAtomicReplacedEdge& Edge,
+		UEdGraphPin*& OutFromPin,
+		UEdGraphPin*& OutToPin)
+	{
+		OutFromPin = nullptr;
+		OutToPin = nullptr;
+		FGuid FromGuid;
+		FGuid ToGuid;
+		if (Graph == nullptr
+			|| !FGuid::Parse(Edge.FromNodeGuid, FromGuid)
+			|| !FGuid::Parse(Edge.ToNodeGuid, ToGuid))
+		{
+			return;
+		}
+		UEdGraphNode* FromNode = FindNodeByGuid(Graph, FromGuid);
+		UEdGraphNode* ToNode = FindNodeByGuid(Graph, ToGuid);
+		auto LocatePin = [](UEdGraphNode* Node, const FString& PinIdText, const FString& PinName, EEdGraphPinDirection Direction) -> UEdGraphPin*
+		{
+			if (Node == nullptr)
+			{
+				return nullptr;
+			}
+			FGuid PinGuid;
+			if (!PinIdText.IsEmpty() && FGuid::Parse(PinIdText, PinGuid))
+			{
+				for (UEdGraphPin* Pin : Node->Pins)
+				{
+					if (Pin != nullptr && Pin->PinId == PinGuid && Pin->Direction == Direction)
+					{
+						return Pin;
+					}
+				}
+			}
+			for (UEdGraphPin* Pin : Node->Pins)
+			{
+				if (Pin != nullptr
+					&& Pin->Direction == Direction
+					&& Pin->PinName.ToString().Equals(PinName, ESearchCase::IgnoreCase))
+				{
+					return Pin;
+				}
+			}
+			return nullptr;
+		};
+		OutFromPin = LocatePin(FromNode, Edge.FromPinId, Edge.FromPin, EGPD_Output);
+		OutToPin = LocatePin(ToNode, Edge.ToPinId, Edge.ToPin, EGPD_Input);
 	}
 
 }
@@ -2483,13 +2733,9 @@ bool UEAgentKitBlueprintGraphEditExperimental::TryResolveAtomicEdgeOperation(
 
 	// A wildcard endpoint has no type yet: the K2 schema derives it from the other
 	// side when the edge is created (and the node then rebuilds its pins).  Two
-	// concrete types still have to match exactly, and wildcard-vs-wildcard is
-	// allowed because the schema resolves it.
-	const bool bFromWildcard = InOutOperation.FromType.Equals(TEXT("wildcard"), ESearchCase::CaseSensitive);
-	const bool bToWildcard = InOutOperation.ToType.Equals(TEXT("wildcard"), ESearchCase::CaseSensitive);
-	if (!bFromWildcard
-		&& !bToWildcard
-		&& !InOutOperation.FromType.Equals(InOutOperation.ToType, ESearchCase::CaseSensitive))
+	// concrete types still have to match (or belong to the same object/class/interface
+	// family for schema upcast judgement).
+	if (!ArePinTypeTokensCompatibleForSchemaCheck(InOutOperation.FromType, InOutOperation.ToType))
 	{
 		return Fail(
 			OutErrorCode,
@@ -2550,7 +2796,21 @@ bool UEAgentKitBlueprintGraphEditExperimental::TryResolveAtomicEdgeOperation(
 		UEdGraphPin* FromPin = nullptr;
 		UEdGraphPin* ToPin = nullptr;
 		FindEdgePins(Graph, InOutOperation, FromPin, ToPin);
-		if (!ValidateSchemaConnection(Graph, FromPin, ToPin, OutErrorCode, OutErrorMessage))
+		if (FromPin != nullptr && ToPin != nullptr && FromPin->LinkedTo.Contains(ToPin))
+		{
+			return Fail(
+				OutErrorCode,
+				OutErrorMessage,
+				TEXT("graph-edit-connection-duplicate"),
+				TEXT("The exact edge already exists."));
+		}
+		if (!ValidateSchemaConnection(
+				Graph,
+				FromPin,
+				ToPin,
+				OutErrorCode,
+				OutErrorMessage,
+				InOutOperation.bReplaceExisting))
 		{
 			return false;
 		}
@@ -2585,19 +2845,12 @@ bool UEAgentKitBlueprintGraphEditExperimental::TryApplyAtomicEdgeOperations(
 	}
 
 	// Edges this call changed, so a failure inside the same call can put them
-	// back: created edges are broken again, removed (disconnected) edges are
-	// re-created.  Both lists undo in reverse order.
+	// back: created edges are broken first, then removed/replaced edges are
+	// re-created, both in reverse order.
 	TArray<TPair<UEdGraphPin*, UEdGraphPin*>> CreatedEdges;
 	TArray<TPair<UEdGraphPin*, UEdGraphPin*>> RemovedEdges;
 	auto RollbackChangedEdges = [&]()
 	{
-		for (int32 Index = RemovedEdges.Num() - 1; Index >= 0; --Index)
-		{
-			FString IgnoredCode;
-			FString IgnoredMessage;
-			RelinkEdge(RemovedEdges[Index].Key, RemovedEdges[Index].Value, IgnoredCode, IgnoredMessage);
-		}
-		RemovedEdges.Reset();
 		for (int32 Index = CreatedEdges.Num() - 1; Index >= 0; --Index)
 		{
 			FString IgnoredCode;
@@ -2605,6 +2858,13 @@ bool UEAgentKitBlueprintGraphEditExperimental::TryApplyAtomicEdgeOperations(
 			BreakEdge(CreatedEdges[Index].Key, CreatedEdges[Index].Value, IgnoredCode, IgnoredMessage);
 		}
 		CreatedEdges.Reset();
+		for (int32 Index = RemovedEdges.Num() - 1; Index >= 0; --Index)
+		{
+			FString IgnoredCode;
+			FString IgnoredMessage;
+			RelinkEdge(RemovedEdges[Index].Key, RemovedEdges[Index].Value, IgnoredCode, IgnoredMessage);
+		}
+		RemovedEdges.Reset();
 	};
 
 	for (FAtomicEdgeOperation& Operation : InOutOperations)
@@ -2700,15 +2960,11 @@ bool UEAgentKitBlueprintGraphEditExperimental::TryApplyAtomicEdgeOperations(
 		// The PLAN may have seen a wildcard: at that point the schema had not
 		// derived the type yet.  In that case the exact comparison here would be
 		// wrong (the first edge may already have typed this node), so the K2
-		// schema decides below -- and its four-way response is still honoured
-		// (MAKE only; conversion/promotion/break-others stay rejected).
+		// schema decides below -- and its four-way response is still honoured.
 		const bool bPlanWildcard =
 			Operation.FromType.Equals(TEXT("wildcard"), ESearchCase::CaseSensitive)
 			|| Operation.ToType.Equals(TEXT("wildcard"), ESearchCase::CaseSensitive);
-		if (!bPlanWildcard
-			&& !FromType.Equals(ToType, ESearchCase::CaseSensitive)
-			&& !FromType.Equals(TEXT("wildcard"), ESearchCase::CaseSensitive)
-			&& !ToType.Equals(TEXT("wildcard"), ESearchCase::CaseSensitive))
+		if (!bPlanWildcard && !ArePinTypeTokensCompatibleForSchemaCheck(FromType, ToType))
 		{
 			RollbackChangedEdges();
 			return Fail(
@@ -2722,6 +2978,7 @@ bool UEAgentKitBlueprintGraphEditExperimental::TryApplyAtomicEdgeOperations(
 					*Operation.ToPin,
 					*ToType));
 		}
+		Operation.ReplacedEdges.Reset();
 		// A disconnect is the same two pins read the other way round: the edge
 		// must be the only link on its target, and removing it is the whole write.
 		if (Operation.bDisconnect)
@@ -2744,6 +3001,8 @@ bool UEAgentKitBlueprintGraphEditExperimental::TryApplyAtomicEdgeOperations(
 					TEXT("graph-edit-disconnect-ambiguous"),
 					TEXT("The target input has more than one link; refusing an ambiguous disconnect."));
 			}
+			FromNode->Modify();
+			ToNode->Modify();
 			if (!BreakEdge(FromPin, ToPin, OutErrorCode, OutErrorMessage))
 			{
 				RollbackChangedEdges();
@@ -2760,15 +3019,6 @@ bool UEAgentKitBlueprintGraphEditExperimental::TryApplyAtomicEdgeOperations(
 			RemovedEdges.Add(TPair<UEdGraphPin*, UEdGraphPin*>(FromPin, ToPin));
 			continue;
 		}
-		if (ToPin->LinkedTo.Num() != 0)
-		{
-			RollbackChangedEdges();
-			return Fail(
-				OutErrorCode,
-				OutErrorMessage,
-				TEXT("graph-edit-existing-pin-already-linked"),
-				TEXT("The target input pin became connected; this slice never breaks an existing link."));
-		}
 		if (FromPin->LinkedTo.Contains(ToPin))
 		{
 			RollbackChangedEdges();
@@ -2778,19 +3028,83 @@ bool UEAgentKitBlueprintGraphEditExperimental::TryApplyAtomicEdgeOperations(
 				TEXT("graph-edit-connection-duplicate"),
 				TEXT("The exact edge already exists."));
 		}
+		if (!Operation.bReplaceExisting && ToPin->LinkedTo.Num() != 0)
+		{
+			RollbackChangedEdges();
+			return Fail(
+				OutErrorCode,
+				OutErrorMessage,
+				TEXT("graph-edit-existing-pin-already-linked"),
+				TEXT("The target input pin became connected; pass replaceExisting=true to replace existing links."));
+		}
 		// Both endpoints were live at plan time exactly when the patch already
 		// resolved their pin GUIDs; that is the case the single writer also sends
-		// through the schema check.  A plan-time wildcard also needs the check even
-		// for a tempId endpoint: the type it will actually connect to only exists
-		// now, and conversion/promotion must still be refused before any write.
-		if ((!Operation.FromPinId.IsEmpty() && !Operation.ToPinId.IsEmpty()) || bPlanWildcard)
+		// through the schema check.  A plan-time wildcard or replaceExisting also
+		// needs the schema check so conversion/promotion stay refused.
+		if ((!Operation.FromPinId.IsEmpty() && !Operation.ToPinId.IsEmpty())
+			|| bPlanWildcard
+			|| Operation.bReplaceExisting)
 		{
-			if (!ValidateSchemaConnection(Graph, FromPin, ToPin, OutErrorCode, OutErrorMessage))
+			if (!ValidateSchemaConnection(
+					Graph,
+					FromPin,
+					ToPin,
+					OutErrorCode,
+					OutErrorMessage,
+					Operation.bReplaceExisting))
 			{
 				RollbackChangedEdges();
 				return false;
 			}
 		}
+
+		// Snapshot every pre-existing link incident to FromPin or ToPin when
+		// replaceExisting=true, and mark every involved node Modified so UE's
+		// Undo transaction cleanly restores all broken links.
+		struct FPreExistingLink
+		{
+			UEdGraphPin* OutPin = nullptr;
+			UEdGraphPin* InPin = nullptr;
+			FAtomicReplacedEdge Meta;
+		};
+		TArray<FPreExistingLink> PreExistingLinks;
+		FromNode->Modify();
+		ToNode->Modify();
+		if (Operation.bReplaceExisting)
+		{
+			auto RecordPreLink = [&PreExistingLinks](UEdGraphPin* OutPin, UEdGraphPin* InPin)
+			{
+				if (OutPin == nullptr || InPin == nullptr
+					|| OutPin->GetOwningNode() == nullptr
+					|| InPin->GetOwningNode() == nullptr)
+				{
+					return;
+				}
+				OutPin->GetOwningNode()->Modify();
+				InPin->GetOwningNode()->Modify();
+				FPreExistingLink Entry;
+				Entry.OutPin = OutPin;
+				Entry.InPin = InPin;
+				Entry.Meta.FromNodeGuid =
+					OutPin->GetOwningNode()->NodeGuid.ToString(EGuidFormats::DigitsWithHyphensLower);
+				Entry.Meta.FromPin = OutPin->PinName.ToString();
+				Entry.Meta.FromPinId = OutPin->PinId.ToString(EGuidFormats::DigitsWithHyphensLower);
+				Entry.Meta.ToNodeGuid =
+					InPin->GetOwningNode()->NodeGuid.ToString(EGuidFormats::DigitsWithHyphensLower);
+				Entry.Meta.ToPin = InPin->PinName.ToString();
+				Entry.Meta.ToPinId = InPin->PinId.ToString(EGuidFormats::DigitsWithHyphensLower);
+				PreExistingLinks.Add(MoveTemp(Entry));
+			};
+			for (UEdGraphPin* Linked : FromPin->LinkedTo)
+			{
+				RecordPreLink(FromPin, Linked);
+			}
+			for (UEdGraphPin* Linked : ToPin->LinkedTo)
+			{
+				RecordPreLink(Linked, ToPin);
+			}
+		}
+
 		if (!Graph->GetSchema()->TryCreateConnection(FromPin, ToPin))
 		{
 			RollbackChangedEdges();
@@ -2823,16 +3137,17 @@ bool UEAgentKitBlueprintGraphEditExperimental::TryApplyAtomicEdgeOperations(
 			RollbackChangedEdges();
 			return false;
 		}
+		const bool bToPinIsExec = CreatedToPin->PinType.PinCategory == UEdGraphSchema_K2::PC_Exec;
 		if (!CreatedFromPin->LinkedTo.Contains(CreatedToPin)
-			|| CreatedToPin->LinkedTo.Num() != 1
-			|| !CreatedToPin->LinkedTo.Contains(CreatedFromPin))
+			|| !CreatedToPin->LinkedTo.Contains(CreatedFromPin)
+			|| (!bToPinIsExec && CreatedToPin->LinkedTo.Num() != 1))
 		{
 			RollbackChangedEdges();
 			return Fail(
 				OutErrorCode,
 				OutErrorMessage,
 				TEXT("graph-edit-connection-failed"),
-				TEXT("The created edge did not read back as the only link on its target input."));
+				TEXT("The created edge did not read back cleanly on its target input."));
 		}
 		FString AppliedFromType;
 		FString AppliedToType;
@@ -2845,6 +3160,25 @@ bool UEAgentKitBlueprintGraphEditExperimental::TryApplyAtomicEdgeOperations(
 				OutErrorMessage,
 				TEXT("graph-edit-existing-pin-type-not-supported"),
 				TEXT("The connected pins carry a type this slice cannot read back."));
+		}
+		if (Operation.bReplaceExisting)
+		{
+			for (const FPreExistingLink& Snapshot : PreExistingLinks)
+			{
+				UEdGraphPin* LiveOut = nullptr;
+				UEdGraphPin* LiveIn = nullptr;
+				FindReplacedEdgePins(Graph, Snapshot.Meta, LiveOut, LiveIn);
+				const bool bStillLinked =
+					LiveOut != nullptr && LiveIn != nullptr && LiveOut->LinkedTo.Contains(LiveIn);
+				if (!bStillLinked)
+				{
+					Operation.ReplacedEdges.Add(Snapshot.Meta);
+					if (LiveOut != nullptr && LiveIn != nullptr)
+					{
+						RemovedEdges.Add(TPair<UEdGraphPin*, UEdGraphPin*>(LiveOut, LiveIn));
+					}
+				}
+			}
 		}
 		Operation.FromNodeGuid = FromNode->NodeGuid.ToString(EGuidFormats::DigitsWithHyphensLower);
 		Operation.ToNodeGuid = ToNode->NodeGuid.ToString(EGuidFormats::DigitsWithHyphensLower);
@@ -2935,6 +3269,28 @@ bool UEAgentKitBlueprintGraphEditExperimental::TryCheckAtomicEdgeOperations(
 						*Operation.ToNodeGuid,
 						*Operation.ToPin));
 			}
+			for (const FAtomicReplacedEdge& Replaced : Operation.ReplacedEdges)
+			{
+				UEdGraphPin* ReplacedFrom = nullptr;
+				UEdGraphPin* ReplacedTo = nullptr;
+				FindReplacedEdgePins(Graph, Replaced, ReplacedFrom, ReplacedTo);
+				if (ReplacedFrom == nullptr
+					|| ReplacedTo == nullptr
+					|| !ReplacedFrom->LinkedTo.Contains(ReplacedTo)
+					|| !ReplacedTo->LinkedTo.Contains(ReplacedFrom))
+				{
+					return Fail(
+						OutErrorCode,
+						OutErrorMessage,
+						TEXT("graph-edit-readback-failed"),
+						FString::Printf(
+							TEXT("Replaced edge %s.%s -> %s.%s did not come back on Undo."),
+							*Replaced.FromNodeGuid,
+							*Replaced.FromPin,
+							*Replaced.ToNodeGuid,
+							*Replaced.ToPin));
+				}
+			}
 			continue;
 		}
 		if (FromPin == nullptr || ToPin == nullptr)
@@ -2972,20 +3328,43 @@ bool UEAgentKitBlueprintGraphEditExperimental::TryCheckAtomicEdgeOperations(
 				TEXT("graph-edit-readback-failed"),
 				TEXT("The target pin no longer carries the resolved PinId."));
 		}
+		const bool bToPinIsExec = ToPin->PinType.PinCategory == UEdGraphSchema_K2::PC_Exec;
 		if (!FromPin->LinkedTo.Contains(ToPin)
-			|| ToPin->LinkedTo.Num() != 1
-			|| !ToPin->LinkedTo.Contains(FromPin))
+			|| !ToPin->LinkedTo.Contains(FromPin)
+			|| (!bToPinIsExec && ToPin->LinkedTo.Num() != 1))
 		{
 			return Fail(
 				OutErrorCode,
 				OutErrorMessage,
 				TEXT("graph-edit-readback-failed"),
 				FString::Printf(
-					TEXT("Edge %s.%s -> %s.%s is not the only link on its target input."),
+					TEXT("Edge %s.%s -> %s.%s is not cleanly linked on its target input."),
 					*Operation.FromNodeGuid,
 					*Operation.FromPin,
 					*Operation.ToNodeGuid,
 					*Operation.ToPin));
+		}
+		for (const FAtomicReplacedEdge& Replaced : Operation.ReplacedEdges)
+		{
+			UEdGraphPin* ReplacedFrom = nullptr;
+			UEdGraphPin* ReplacedTo = nullptr;
+			FindReplacedEdgePins(Graph, Replaced, ReplacedFrom, ReplacedTo);
+			if (ReplacedFrom != nullptr
+				&& ReplacedTo != nullptr
+				&& (ReplacedFrom->LinkedTo.Contains(ReplacedTo)
+					|| ReplacedTo->LinkedTo.Contains(ReplacedFrom)))
+			{
+				return Fail(
+					OutErrorCode,
+					OutErrorMessage,
+					TEXT("graph-edit-readback-failed"),
+					FString::Printf(
+						TEXT("Replaced edge %s.%s -> %s.%s is still present after Apply."),
+						*Replaced.FromNodeGuid,
+						*Replaced.FromPin,
+						*Replaced.ToNodeGuid,
+						*Replaced.ToPin));
+			}
 		}
 	}
 	return true;
@@ -3020,12 +3399,12 @@ bool UEAgentKitBlueprintGraphEditExperimental::TryRestoreAtomicEdgeOperations(
 		UEdGraphPin* FromPin = nullptr;
 		UEdGraphPin* ToPin = nullptr;
 		FindEdgePins(Graph, Operations[Index], FromPin, ToPin);
-		if (FromPin == nullptr || ToPin == nullptr)
-		{
-			continue;
-		}
 		if (Operations[Index].bDisconnect)
 		{
+			if (FromPin == nullptr || ToPin == nullptr)
+			{
+				continue;
+			}
 			// Restoring a disconnect means putting the removed edge back.
 			if (FromPin->LinkedTo.Contains(ToPin))
 			{
@@ -3037,13 +3416,40 @@ bool UEAgentKitBlueprintGraphEditExperimental::TryRestoreAtomicEdgeOperations(
 			}
 			continue;
 		}
-		if (!FromPin->LinkedTo.Contains(ToPin) && !ToPin->LinkedTo.Contains(FromPin))
+		if (FromPin != nullptr && ToPin != nullptr
+			&& (FromPin->LinkedTo.Contains(ToPin) || ToPin->LinkedTo.Contains(FromPin)))
 		{
-			continue;
+			if (!BreakEdge(FromPin, ToPin, OutErrorCode, OutErrorMessage))
+			{
+				return false;
+			}
 		}
-		if (!BreakEdge(FromPin, ToPin, OutErrorCode, OutErrorMessage))
+		for (int32 ReplacedIndex = Operations[Index].ReplacedEdges.Num() - 1;
+			ReplacedIndex >= 0;
+			--ReplacedIndex)
 		{
-			return false;
+			UEdGraphPin* ReplacedFrom = nullptr;
+			UEdGraphPin* ReplacedTo = nullptr;
+			FindReplacedEdgePins(
+				Graph,
+				Operations[Index].ReplacedEdges[ReplacedIndex],
+				ReplacedFrom,
+				ReplacedTo);
+			if (ReplacedFrom == nullptr || ReplacedTo == nullptr)
+			{
+				return Fail(
+					OutErrorCode,
+					OutErrorMessage,
+					TEXT("graph-edit-disconnect-failed"),
+					TEXT("A replaced edge's pins could not be resolved during rollback."));
+			}
+			if (!ReplacedFrom->LinkedTo.Contains(ReplacedTo))
+			{
+				if (!RelinkEdge(ReplacedFrom, ReplacedTo, OutErrorCode, OutErrorMessage))
+				{
+					return false;
+				}
+			}
 		}
 	}
 	return true;

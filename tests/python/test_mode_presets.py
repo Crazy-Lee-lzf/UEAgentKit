@@ -64,6 +64,8 @@ class ModePresetTests(unittest.TestCase):
         self.assertTrue(args.enable_live_editor)
         self.assertTrue(args.enable_write_tools)
         self.assertTrue(args.enable_commit_tools)
+        self.assertTrue(args.enable_experimental_graphpatch_edit)
+        self.assertTrue(args.enable_experimental_node_spawn)
         self.assertEqual(args.tool_profile, "live-write")
 
         config = mcp_server._build_workflow_config(args, inline_policy=inline)

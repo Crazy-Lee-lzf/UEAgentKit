@@ -28,11 +28,10 @@ namespace UEAgentKitBlueprintNodeRemoveExperimental
 	UEAGENTKITEDITOR_API bool TryComputeLiveEdgeSetHash(UEdGraph* Graph, FString& OutHash);
 
 	/**
-	 * The patch's per-node bounds: exactly one node per plan, at most this many
-	 * incident edges.
+	 * The patch's per-node bounds for removeNode operations.
 	 */
-	constexpr int32 MaxNodesPerPlan = 1;
-	constexpr int32 MaxIncidentEdgesPerNode = 1;
+	constexpr int32 MaxNodesPerPlan = 16;
+	constexpr int32 MaxIncidentEdgesPerNode = 16;
 
 	/**
 	 * One incident edge of the node being removed (0-3.4 slice 13 seam).

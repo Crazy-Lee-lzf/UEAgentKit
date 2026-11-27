@@ -1893,6 +1893,7 @@ def create_mcp_server(
             error_response=_error_response,
         )
         _enforce_strict_tool_arguments(server, STRICT_MEMORY_ARGUMENT_TOOL_NAMES)
+    consolidated_handlers: dict[str, Any] = {}
     if live_editor_service is not None:
         register_live_read_tools(
             server=registration_server,
@@ -1964,6 +1965,7 @@ def create_mcp_server(
                 tool_annotations_type=ToolAnnotations,
                 error_response=_error_response,
                 node_spawn_enabled=experimental_node_spawn,
+                handler_sink=consolidated_handlers,
             )
             _enforce_strict_tool_arguments(
                 server,
@@ -1974,9 +1976,8 @@ def create_mcp_server(
                 ),
             )
     if workflow_service is not None:
-        # Shared sink: ue_change_set reaches the checkpoint tools that the
-        # workflow registrar owns.
-        consolidated_handlers: dict[str, Any] = {}
+        # Shared sink: ue_change_set reaches checkpoint tools and ue_blueprint_edit
+        # reaches preview_patch/apply_patch handlers when enabled.
         register_workflow_tools(
             server=registration_server,
             workflow_service=workflow_service,
@@ -2199,6 +2200,8 @@ def _apply_mode_preset(args: argparse.Namespace) -> dict[str, Any] | None:
         args.enable_live_editor = True
         args.enable_write_tools = True
         args.enable_commit_tools = True
+        args.enable_experimental_graphpatch_edit = True
+        args.enable_experimental_node_spawn = True
         if not profile_explicit:
             args.tool_profile = (
                 "full"

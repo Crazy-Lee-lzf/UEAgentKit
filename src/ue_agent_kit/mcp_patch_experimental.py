@@ -79,6 +79,7 @@ def register_patch_experimental_tools(
     tool_annotations_type: Any,
     error_response: Any = _error_response,
     node_spawn_enabled: bool = False,
+    handler_sink: dict[str, Any] | None = None,
 ) -> None:
     preview_annotations = tool_annotations_type(
         readOnlyHint=True,
@@ -110,7 +111,7 @@ def register_patch_experimental_tools(
         if len(encoded) > MAX_REQUEST_BYTES:
             raise LiveEditorError(
                 "graph-patch-request-too-large",
-                f"The Blueprint patch {stage} request exceeds the 60 KiB bridge boundary.",
+                f"The Blueprint patch {stage} request exceeds the {MAX_REQUEST_BYTES // 1024} KiB bridge boundary.",
             )
         return live_editor_service.call_method(
             method,
@@ -274,6 +275,11 @@ def register_patch_experimental_tools(
             "source": "live-editor-memory",
             "result": payload,
         }
+
+    if handler_sink is not None:
+        handler_sink[PREVIEW_TOOL_NAME] = ue_preview_blueprint_patch_experimental
+        handler_sink[APPLY_TOOL_NAME] = ue_apply_blueprint_patch_experimental
+        handler_sink[SAVE_TOOL_NAME] = ue_save_blueprint_patch_experimental
 
 
 __all__ = ["register_patch_experimental_tools"]

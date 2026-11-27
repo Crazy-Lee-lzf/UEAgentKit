@@ -115,6 +115,7 @@ class DoctorTests(unittest.TestCase):
         self.assertTrue(by_id["project_and_plugin"]["details"]["editorTestsDllFound"])
         self.assertEqual(by_id["default_engine_ini"]["status"], "ok")
         self.assertTrue(by_id["default_engine_ini"]["details"]["switches"]["ExperimentalGraphPatchEdit"])
+        self.assertFalse(by_id["default_engine_ini"]["details"]["switches"]["BlueprintStructuralEdit"])
         self.assertFalse(by_id["default_engine_ini"]["details"]["switches"]["SubprocessWorkflow"])
         self.assertEqual(by_id["policy"]["status"], "ok")
         self.assertEqual(by_id["live_editor_bridge"]["status"], "warn")
@@ -187,6 +188,22 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual(by_id["project_and_plugin"]["status"], "warn")
         self.assertFalse(by_id["project_and_plugin"]["details"]["editorDllFound"])
         self.assertTrue(by_id["project_and_plugin"]["fix"])
+
+
+    def test_doctor_accepts_unified_blueprint_structural_edit_ini_switch(self) -> None:
+        (self.project_dir / "Config" / "DefaultEngine.ini").write_text(
+            "[UEAgentKit]\nBlueprintStructuralEdit=True\nExperimentalNodeSpawn=True\n",
+            encoding="utf-8",
+        )
+        report = run_doctor(
+            project_path=self.uproject,
+            database=self.db_path,
+            memory_database=self.memory_db_path,
+            policy_path=self.policy_path,
+        )
+        by_id = {item["id"]: item for item in report["checks"]}
+        self.assertEqual(by_id["default_engine_ini"]["status"], "ok")
+        self.assertTrue(by_id["default_engine_ini"]["details"]["switches"]["BlueprintStructuralEdit"])
 
 
 if __name__ == "__main__":

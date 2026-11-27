@@ -1181,6 +1181,14 @@ BLUEPRINT_EDIT_ACTIONS: dict[str, tuple[str, tuple[str, ...]]] = {
         "ue_save_authorized_asset",
         ("asset_path", "mode", "save_receipt", "confirmation", "change_set_id", "verification_mode"),
     ),
+    "preview_patch": (
+        "ue_preview_blueprint_patch_experimental",
+        ("asset_path", "graph_guid", "operations"),
+    ),
+    "apply_patch": (
+        "ue_apply_blueprint_patch_experimental",
+        ("plan_id", "asset_path", "graph_guid", "operations", "confirmation"),
+    ),
 }
 
 BLUEPRINT_EDIT_REQUIRED: dict[str, tuple[str, ...]] = {
@@ -1189,6 +1197,8 @@ BLUEPRINT_EDIT_REQUIRED: dict[str, tuple[str, ...]] = {
     "begin_session": ("asset_path", "graph_guid"),
     "end_session": ("edit_session_token",),
     "save": ("asset_path",),
+    "preview_patch": ("asset_path", "graph_guid", "operations"),
+    "apply_patch": ("plan_id", "asset_path", "graph_guid", "operations"),
 }
 
 
@@ -1286,13 +1296,20 @@ def register_blueprint_edit_tool(
         confirmation: str | None = None,
         change_set_id: str | None = None,
         verification_mode: str | None = None,
+        operations: list[dict[str, Any]] | None = None,
+        plan_id: str | None = None,
     ) -> dict[str, Any]:
-        """One Blueprint edit entry point: move_node, move_nodes, begin_session, end_session, save."""
+        """One Blueprint edit entry point: move_node, move_nodes, begin_session, end_session, save, preview_patch, apply_patch."""
 
         try:
             handler_name, params = _dispatch_with_required(
                 locals(), action, BLUEPRINT_EDIT_ACTIONS, BLUEPRINT_EDIT_REQUIRED, "ue_blueprint_edit"
             )
+            if handler_name not in handlers:
+                raise ValueError(
+                    f"ue_blueprint_edit(action={action!r}) requires Blueprint structural edit opt-in "
+                    "(--mode dev or --enable-experimental-graphpatch-edit)."
+                )
             return _normalize_facade_result(handlers[handler_name](**params), "ue_blueprint_edit", action)
         except (TypeError, ValueError, RuntimeError) as exc:
             return error_response("ue_blueprint_edit", exc, read_only=False)

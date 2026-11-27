@@ -26,6 +26,7 @@ CheckStatus = Literal["ok", "warn", "fail"]
 
 _INI_SWITCH_KEYS: tuple[str, ...] = (
     "SubprocessWorkflow",
+    "BlueprintStructuralEdit",
     "ExperimentalGraphLayoutApply",
     "ExperimentalGraphPatchEdit",
     "ExperimentalNodeSpawn",
@@ -477,12 +478,16 @@ def _check_default_engine_ini(project_path: Path | None) -> dict[str, Any]:
         canonical = key_lookup.get(key.strip().lower())
         if canonical is not None:
             switches[canonical] = value.strip().strip('"').lower() in {"true", "1"}
-    if switches["ExperimentalNodeSpawn"] and not switches["ExperimentalGraphPatchEdit"]:
+    if (
+        switches["ExperimentalNodeSpawn"]
+        and not switches["ExperimentalGraphPatchEdit"]
+        and not switches["BlueprintStructuralEdit"]
+    ):
         return _check_entry(
             "default_engine_ini",
             "warn",
-            "DefaultEngine.ini enables ExperimentalNodeSpawn=True while ExperimentalGraphPatchEdit=False (node spawn has no active patch gate).",
-            fix="Either set `ExperimentalGraphPatchEdit=True` alongside `ExperimentalNodeSpawn=True` in `[UEAgentKit]`, or disable `ExperimentalNodeSpawn`.",
+            "DefaultEngine.ini enables ExperimentalNodeSpawn=True while neither BlueprintStructuralEdit nor ExperimentalGraphPatchEdit is enabled (node spawn has no active patch gate).",
+            fix="Set `BlueprintStructuralEdit=True` (recommended) or `ExperimentalGraphPatchEdit=True` in `[UEAgentKit]`, or disable `ExperimentalNodeSpawn`.",
             details={"iniPath": str(ini_path), "exists": True, "switches": switches},
         )
     enabled = [name for name, state in switches.items() if state]

@@ -1705,6 +1705,114 @@ namespace UEAgentKitBlueprintGraphLayout
 		return true;
 	}
 
+	bool BuildTargetGraphPreflight(
+		const FString& AssetPath,
+		const FString& GraphGuidText,
+		UBlueprint*& OutBlueprint,
+		UEdGraph*& OutGraph,
+		TSharedPtr<FJsonObject>& OutPreflight,
+		FString& OutErrorCode,
+		FString& OutErrorMessage)
+	{
+		OutBlueprint = nullptr;
+		OutGraph = nullptr;
+		OutPreflight.Reset();
+		if (GEditor == nullptr)
+		{
+			return Fail(
+				OutErrorCode,
+				OutErrorMessage,
+				TEXT("graph-layout-editor-unavailable"),
+				TEXT("The Unreal Editor is unavailable."));
+		}
+
+		if (!ResolveExactTarget(
+				AssetPath,
+				GraphGuidText,
+				OutBlueprint,
+				OutGraph,
+				OutErrorCode,
+				OutErrorMessage))
+		{
+			// Allow targeting a safe /Game Blueprint that is on disk even when no
+			// Blueprint Editor window is open on it yet.
+			if (OutErrorCode.Equals(TEXT("graph-layout-asset-not-loaded"), ESearchCase::CaseSensitive)
+				&& UEAgentKitEditorBridgePrivate::IsSafeGameAssetPath(AssetPath))
+			{
+				UBlueprint* Loaded = LoadObject<UBlueprint>(nullptr, *AssetPath);
+				if (Loaded != nullptr)
+				{
+					OutErrorCode.Reset();
+					OutErrorMessage.Reset();
+					if (!ResolveExactTarget(
+							AssetPath,
+							GraphGuidText,
+							OutBlueprint,
+							OutGraph,
+							OutErrorCode,
+							OutErrorMessage))
+					{
+						return false;
+					}
+				}
+				else
+				{
+					return false;
+				}
+			}
+			else
+			{
+				return false;
+			}
+		}
+
+		if (!BuildPreflight(OutBlueprint, OutGraph, OutPreflight, OutErrorCode, OutErrorMessage))
+		{
+			return false;
+		}
+
+		bool bEditable = OutGraph->bEditable;
+		FString Source = TEXT("loaded-blueprint-target");
+		if (UAssetEditorSubsystem* AssetEditorSubsystem =
+			GEditor->GetEditorSubsystem<UAssetEditorSubsystem>())
+		{
+			if (IAssetEditorInstance* Instance =
+				AssetEditorSubsystem->FindEditorForAsset(OutBlueprint, /*bFocusIfOpen=*/false))
+			{
+				if (Instance->GetEditorName() == FName(TEXT("BlueprintEditor")))
+				{
+					FBlueprintEditor* BlueprintEditor = static_cast<FBlueprintEditor*>(Instance);
+					bEditable = bEditable && BlueprintEditor->IsEditable(OutGraph);
+					Source = TEXT("blueprint-editor-target");
+					OutPreflight->SetStringField(
+						TEXT("editorName"),
+						Instance->GetEditorName().ToString());
+				}
+			}
+		}
+
+		OutPreflight->SetStringField(TEXT("source"), Source);
+		OutPreflight->SetBoolField(TEXT("readOnly"), true);
+		OutPreflight->SetStringField(TEXT("blueprintPath"), OutBlueprint->GetPathName());
+		OutPreflight->SetStringField(TEXT("graphName"), OutGraph->GetName());
+		OutPreflight->SetBoolField(TEXT("editable"), bEditable);
+		FString RewireEdgeSetHash;
+		if (UEAgentKitBlueprintRewireExperimental::TryComputeLiveEdgeSetHash(
+				OutGraph,
+				RewireEdgeSetHash))
+		{
+			OutPreflight->SetStringField(TEXT("rewireEdgeSetHash"), RewireEdgeSetHash);
+		}
+		FString NodeRemoveEdgeSetHash;
+		if (UEAgentKitBlueprintNodeRemoveExperimental::TryComputeLiveEdgeSetHash(
+				OutGraph,
+				NodeRemoveEdgeSetHash))
+		{
+			OutPreflight->SetStringField(TEXT("nodeRemoveEdgeSetHash"), NodeRemoveEdgeSetHash);
+		}
+		return true;
+	}
+
 	bool ResolveExactTarget(
 		const FString& AssetPath,
 		const FString& GraphGuidText,

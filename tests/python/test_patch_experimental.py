@@ -629,7 +629,7 @@ class PatchContractTests(unittest.TestCase):
             validate_preview_parameters(
                 asset_path=ASSET,
                 graph_guid=GRAPH,
-                operations=[_operation(opId=f"p{index}") for index in range(17)],
+                operations=[_operation(opId=f"p{index}") for index in range(65)],
             )
         self.assertEqual(raised.exception.code, "graph-patch-invalid-operations")
 
@@ -864,20 +864,20 @@ class PatchContractTests(unittest.TestCase):
         )
         self.assertEqual(request["operations"][0]["x"], -100_000)
 
-        # The single writer's 16-node bound is inherited, not widened.
+        # Phase B1 raised the per-patch node bound to 32 (and total ops to 64).
         request = validate_preview_parameters(
             asset_path=ASSET,
             graph_guid=GRAPH,
-            operations=[_node(opId=f"n{index}") for index in range(16)],
+            operations=[_node(opId=f"n{index}") for index in range(32)],
         )
-        self.assertEqual(len(request["operations"]), 16)
+        self.assertEqual(len(request["operations"]), 32)
         with self.assertRaises(PatchError) as raised:
             validate_preview_parameters(
                 asset_path=ASSET,
                 graph_guid=GRAPH,
-                operations=[_node(opId=f"n{index}") for index in range(17)],
+                operations=[_node(opId=f"n{index}") for index in range(33)],
             )
-        self.assertEqual(raised.exception.code, "graph-patch-invalid-operations")
+        self.assertEqual(raised.exception.code, "graph-patch-create-node-limit")
 
     def test_create_node_rejects_foreign_fields(self) -> None:
         for extra in (
@@ -988,14 +988,14 @@ class PatchContractTests(unittest.TestCase):
                     )
                 self.assertEqual(raised.exception.code, code)
 
-        # Accessors count against the same 16-node bound as primitives.
+        # Accessors count against the same 32-node bound as primitives.
         with self.assertRaises(PatchError) as raised:
             validate_preview_parameters(
                 asset_path=ASSET,
                 graph_guid=GRAPH,
-                operations=[_accessor(opId=f"n{index}") for index in range(17)],
+                operations=[_accessor(opId=f"n{index}") for index in range(33)],
             )
-        self.assertEqual(raised.exception.code, "graph-patch-invalid-operations")
+        self.assertEqual(raised.exception.code, "graph-patch-create-node-limit")
 
         # The kind list itself did not grow: this is still createNode.
         preview = _preview(
@@ -1422,14 +1422,28 @@ class PatchContractTests(unittest.TestCase):
             operations=[_remove(removedEdges=[])],
         )
 
+        # Multiple incident edges (up to 16) are legal under Phase B1.
+        multi_edge_req = validate_preview_parameters(
+            asset_path=ASSET,
+            graph_guid=GRAPH,
+            operations=[
+                _remove(
+                    removedEdges=[
+                        _removed_edge(),
+                        _removed_edge(toPinName="B", toPinGuid=PIN_C),
+                    ]
+                )
+            ],
+        )
+        self.assertEqual(len(multi_edge_req["operations"][0]["removedEdges"]), 2)
+
         for mutation, code in (
             ({"nodeGuid": "not-a-guid"}, "graph-remove-invalid-identifier"),
             ({"removedEdges": None}, "graph-remove-invalid-parameters"),
             (
                 {
                     "removedEdges": [
-                        _removed_edge(),
-                        _removed_edge(toPinName="B", toPinGuid=PIN_C),
+                        _removed_edge(toPinName=f"Pin{idx}") for idx in range(17)
                     ]
                 },
                 "graph-remove-removed-edges-invalid",
@@ -1453,24 +1467,140 @@ class PatchContractTests(unittest.TestCase):
                     )
                 self.assertEqual(raised.exception.code, code)
 
-    def test_remove_node_is_limited_to_one_per_patch(self) -> None:
-        # The node-removal writer deletes one node per call, so one patch may not
-        # delete two: the seam must not widen the writer's own bound.
+    def test_remove_node_bounds_and_duplicates_are_enforced(self) -> None:
+        # Phase B1 allows up to 16 distinct removeNode ops per patch, refuses 17,
+        # and refuses removing the same node twice.
+        request = validate_preview_parameters(
+            asset_path=ASSET,
+            graph_guid=GRAPH,
+            operations=[_remove(), _remove(opId="x2", nodeGuid=NODE_C)],
+        )
+        self.assertEqual(len(request["operations"]), 2)
+
+        with self.assertRaises(PatchError) as dup_raised:
+            validate_preview_parameters(
+                asset_path=ASSET,
+                graph_guid=GRAPH,
+                operations=[_remove(opId="x1"), _remove(opId="x2")],
+            )
+        self.assertEqual(dup_raised.exception.code, "graph-patch-duplicate-target")
+
+        with self.assertRaises(PatchError) as limit_raised:
+            validate_preview_parameters(
+                asset_path=ASSET,
+                graph_guid=GRAPH,
+                operations=[
+                    _remove(
+                        opId=f"x{idx}",
+                        nodeGuid=f"{idx:08x}-0000-4000-8000-000000000001",
+                        removedEdges=[],
+                    )
+                    for idx in range(17)
+                ],
+            )
+        self.assertEqual(limit_raised.exception.code, "graph-patch-remove-node-limit")
+
+    def test_connect_replace_existing_and_wide_pin_types(self) -> None:
+        req = validate_preview_parameters(
+            asset_path=ASSET,
+            graph_guid=GRAPH,
+            operations=[
+                {
+                    "opId": "c1",
+                    "kind": "connect",
+                    "from": NODE_B,
+                    "fromPin": "ReturnValue",
+                    "to": NODE_A,
+                    "toPin": "Condition",
+                    "replaceExisting": True,
+                }
+            ],
+        )
+        self.assertTrue(req["operations"][0]["replaceExisting"])
+
+        # replaceExisting is rejected on disconnect and must be boolean on connect.
         with self.assertRaises(PatchError) as raised:
             validate_preview_parameters(
                 asset_path=ASSET,
                 graph_guid=GRAPH,
-                operations=[_remove(), _remove(opId="x2", nodeGuid=NODE_C)],
+                operations=[
+                    {
+                        "opId": "d1",
+                        "kind": "disconnect",
+                        "from": NODE_B,
+                        "fromPin": "ReturnValue",
+                        "to": NODE_A,
+                        "toPin": "Condition",
+                        "replaceExisting": True,
+                    }
+                ],
             )
-        self.assertEqual(raised.exception.code, "graph-patch-remove-node-limit")
+        self.assertEqual(raised.exception.code, "graph-patch-unknown-parameter")
 
-        # One removal is still legal.
-        request = validate_preview_parameters(
-            asset_path=ASSET,
-            graph_guid=GRAPH,
-            operations=[_remove()],
+        with self.assertRaises(PatchError) as raised:
+            validate_preview_parameters(
+                asset_path=ASSET,
+                graph_guid=GRAPH,
+                operations=[
+                    {
+                        "opId": "c1",
+                        "kind": "connect",
+                        "from": NODE_B,
+                        "fromPin": "ReturnValue",
+                        "to": NODE_A,
+                        "toPin": "Condition",
+                        "replaceExisting": "yes",
+                    }
+                ],
+            )
+        self.assertEqual(raised.exception.code, "graph-patch-invalid-parameters")
+
+        # Generalized K2 pin types (object upcast + struct + array) and replacedEdges
+        # link-count accounting are accepted in preview & apply results.
+        preview = _preview(
+            operations=[
+                _connect_preview_entry(
+                    fromTempId=None,
+                    fromNodeGuid=NODE_B,
+                    fromPinGuid=PIN_B,
+                    fromType="object:/Script/Engine.Character",
+                    toType="object:/Script/Engine.Actor",
+                    replaceExisting=True,
+                )
+            ]
         )
-        self.assertEqual(len(request["operations"]), 1)
+        # Drop None key for clean preview entry
+        preview["operations"][0].pop("fromTempId", None)
+        norm_preview = validate_preview_result(preview)
+        self.assertTrue(norm_preview["operations"][0]["replaceExisting"])
+
+        replaced_edge = {
+            "fromNodeGuid": NODE_C,
+            "fromPin": "OldOut",
+            "fromPinGuid": PIN_C,
+            "toNodeGuid": NODE_A,
+            "toPin": "execute",
+            "toPinGuid": PIN_A,
+        }
+        apply = _apply(
+            linkCountBefore=3,
+            linkCountAfter=3,
+            createdEdgeCount=1,
+            replacedEdgeCount=1,
+            results=[
+                _connect_apply_entry(
+                    fromType="struct:/Script/CoreUObject.Vector",
+                    toType="struct:/Script/CoreUObject.Vector",
+                    replacedEdges=[replaced_edge],
+                )
+            ],
+        )
+        norm_apply = validate_apply_result(apply)
+        self.assertEqual(len(norm_apply["results"][0]["replacedEdges"]), 1)
+
+        with self.assertRaises(PatchError) as raised:
+            validate_apply_result(apply | {"linkCountAfter": 4})
+        self.assertEqual(raised.exception.code, "graph-patch-apply-invalid")
 
     def test_remove_node_result_entries_are_validated(self) -> None:
         preview = _preview(operations=[_remove_entry()])
@@ -1486,7 +1616,7 @@ class PatchContractTests(unittest.TestCase):
             {"removedEdges": None},
             {"removedEdges": [{"fromNodeGuid": NODE_B}]},
             {"removedEdges": [_removed_edge()]},
-            {"removedEdges": [_removed_edge() | {"fromKind": "object", "toKind": "bool"}]},
+            {"removedEdges": [_removed_edge() | {"fromKind": "not_a_real_kind", "toKind": "bool"}]},
             {"nodePinCount": -1},
         ):
             with self.subTest(mutation=mutation):

@@ -30,7 +30,7 @@ DEFINE_LOG_CATEGORY_STATIC(LogUEAgentKitPatchExperimental, Log, All);
 
 namespace
 {
-	constexpr int32 MaxOperations = 16;
+	constexpr int32 MaxOperations = 64;
 	constexpr int32 MaxOpIdLength = 64;
 	constexpr int32 MaxAssetPath = 512;
 	const TCHAR* const PatchVersion = TEXT("ueak.blueprint-patch/1.0");
@@ -70,12 +70,29 @@ namespace
 	bool bNodeSpawnOverrideSet = false;
 	bool bNodeSpawnOverrideEnabled = false;
 
+	/** Unified Phase B1 project opt-in (`[UEAgentKit] BlueprintStructuralEdit=True`). */
+	bool IsBlueprintStructuralEditIniEnabled()
+	{
+		bool bEnabled = false;
+		return GConfig != nullptr
+			&& GConfig->GetBool(
+				TEXT("UEAgentKit"),
+				TEXT("BlueprintStructuralEdit"),
+				bEnabled,
+				GEngineIni)
+			&& bEnabled;
+	}
+
 	/** Second opt-in, readable from the parse path (the public wrapper delegates here). */
 	bool IsNodeSpawnGateOpen()
 	{
 		if (bNodeSpawnOverrideSet)
 		{
 			return bNodeSpawnOverrideEnabled;
+		}
+		if (IsBlueprintStructuralEditIniEnabled())
+		{
+			return true;
 		}
 		bool bEnabled = false;
 		if (GConfig == nullptr)
@@ -716,6 +733,7 @@ namespace
 		TSet<FString> SeenVariableNames;
 		TSet<FString> SeenTempIds;
 		TSet<FString> SeenEdgeTargets;
+		TSet<FString> SeenRemovedNodes;
 		TMap<FString, int32> ConnectionCounts;
 		int32 VariableOperationCount = 0;
 		int32 NodeOperationCount = 0;
@@ -1120,24 +1138,44 @@ namespace
 			else if (Operation.Kind.Equals(KindConnect, ESearchCase::CaseSensitive)
 				|| Operation.Kind.Equals(KindDisconnect, ESearchCase::CaseSensitive))
 			{
-				// connect and disconnect carry exactly the same endpoint fields;
-				// the kind alone decides which direction the edge moves.
+				// connect and disconnect share the same endpoint fields; connect
+				// additionally accepts optional boolean replaceExisting.
 				const bool bDisconnect =
 					Operation.Kind.Equals(KindDisconnect, ESearchCase::CaseSensitive);
+				TSet<FString> AllowedEdgeParams = {
+					TEXT("opId"),
+					TEXT("kind"),
+					TEXT("from"),
+					TEXT("fromPin"),
+					TEXT("to"),
+					TEXT("toPin"),
+				};
+				if (!bDisconnect)
+				{
+					AllowedEdgeParams.Add(TEXT("replaceExisting"));
+				}
 				if (!RejectUnknownParams(
 					*Object,
-					{
-						TEXT("opId"),
-						TEXT("kind"),
-						TEXT("from"),
-						TEXT("fromPin"),
-						TEXT("to"),
-						TEXT("toPin"),
-					},
+					AllowedEdgeParams,
 					OutErrorCode,
 					OutErrorMessage))
 				{
 					return false;
+				}
+				bool bReplaceExisting = false;
+				if (!bDisconnect && Object->Get()->HasField(TEXT("replaceExisting")))
+				{
+					const TSharedPtr<FJsonValue> ReplaceValue =
+						Object->Get()->TryGetField(TEXT("replaceExisting"));
+					if (!ReplaceValue.IsValid() || ReplaceValue->Type != EJson::Boolean)
+					{
+						return Fail(
+							OutErrorCode,
+							OutErrorMessage,
+							TEXT("graph-patch-invalid-parameters"),
+							TEXT("replaceExisting must be a boolean."));
+					}
+					bReplaceExisting = ReplaceValue->AsBool();
 				}
 				FString FromNodeGuid;
 				FString FromTempId;
@@ -1203,6 +1241,7 @@ namespace
 				Operation.Edge.ToTempId = ToTempId;
 				Operation.Edge.ToPin = ToPin;
 				Operation.Edge.bDisconnect = bDisconnect;
+				Operation.Edge.bReplaceExisting = bReplaceExisting;
 				// Two operations writing one input would make the read-back of the
 				// first one fail by construction; refuse the ambiguity up front.
 				const FString TargetKey =
@@ -1355,7 +1394,18 @@ namespace
 					}
 					Remove.RemovedEdges.Add(Edge);
 				}
-				// A patch may not remove more nodes than the single writer may.
+				// Refuse removing the same node twice in one patch.
+				const FString RemovedKey = Remove.NodeGuid.ToLower();
+				if (SeenRemovedNodes.Contains(RemovedKey))
+				{
+					return Fail(
+						OutErrorCode,
+						OutErrorMessage,
+						TEXT("graph-patch-duplicate-target"),
+						FString::Printf(TEXT("Duplicate removeNode target: %s"), *Remove.NodeGuid));
+				}
+				SeenRemovedNodes.Add(RemovedKey);
+				// A patch may not remove more nodes than the per-patch bound.
 				++RemoveNodeOperationCount;
 				if (RemoveNodeOperationCount > MaxRemoveNodeOperations)
 				{
@@ -1364,7 +1414,7 @@ namespace
 						OutErrorMessage,
 						TEXT("graph-patch-remove-node-limit"),
 						FString::Printf(
-							TEXT("A patch may remove at most %d node, the same bound as the single-writer node-removal tool."),
+							TEXT("A patch may remove at most %d nodes."),
 							MaxRemoveNodeOperations));
 				}
 			}
@@ -1546,6 +1596,10 @@ namespace
 			Operation.Detail->SetStringField(TEXT("fromType"), Operation.Edge.FromType);
 			Operation.Detail->SetStringField(TEXT("toPin"), Operation.Edge.ToPin);
 			Operation.Detail->SetStringField(TEXT("toType"), Operation.Edge.ToType);
+			if (Operation.Edge.bReplaceExisting)
+			{
+				Operation.Detail->SetBoolField(TEXT("replaceExisting"), true);
+			}
 			return true;
 		}
 		if (Operation.Kind.Equals(KindRewirePin, ESearchCase::CaseSensitive))
@@ -1753,6 +1807,23 @@ namespace
 			Operation.Detail->SetStringField(TEXT("toType"), Single[0].ToType);
 			if (Operation.Kind.Equals(KindConnect, ESearchCase::CaseSensitive))
 			{
+				if (Single[0].bReplaceExisting || !Single[0].ReplacedEdges.IsEmpty())
+				{
+					TArray<TSharedPtr<FJsonValue>> ReplacedJson;
+					for (const UEAgentKitBlueprintGraphEditExperimental::FAtomicReplacedEdge& Replaced :
+						Single[0].ReplacedEdges)
+					{
+						TSharedRef<FJsonObject> Entry = MakeShared<FJsonObject>();
+						Entry->SetStringField(TEXT("fromNodeGuid"), Replaced.FromNodeGuid);
+						Entry->SetStringField(TEXT("fromPin"), Replaced.FromPin);
+						Entry->SetStringField(TEXT("fromPinGuid"), Replaced.FromPinId);
+						Entry->SetStringField(TEXT("toNodeGuid"), Replaced.ToNodeGuid);
+						Entry->SetStringField(TEXT("toPin"), Replaced.ToPin);
+						Entry->SetStringField(TEXT("toPinGuid"), Replaced.ToPinId);
+						ReplacedJson.Add(MakeShared<FJsonValueObject>(Entry));
+					}
+					Operation.Detail->SetArrayField(TEXT("replacedEdges"), ReplacedJson);
+				}
 				// Phase B: report what the connection actually produced.  A wildcard
 				// endpoint rebuilds its pins, so the caller must read the real types
 				// here instead of trusting the plan-time wildcard token.
@@ -2061,6 +2132,10 @@ namespace
 			// itself is already in the hash, so the direction is covered too.
 			Canonical += EndpointCanonical(Operation, /*bFrom=*/true, AllOperations);
 			Canonical += EndpointCanonical(Operation, /*bFrom=*/false, AllOperations);
+			if (Operation.Edge.bReplaceExisting)
+			{
+				Canonical = AppendField(Canonical, TEXT("replaceExisting:true"));
+			}
 		}
 		else if (Operation.Kind.Equals(KindRewirePin, ESearchCase::CaseSensitive))
 		{
@@ -2182,30 +2257,19 @@ namespace
 				TEXT("graph-patch-pie-active"),
 				TEXT("A Blueprint patch is unavailable while PIE or SIE is active."));
 		}
+		UBlueprint* Blueprint = nullptr;
+		UEdGraph* Graph = nullptr;
 		TSharedPtr<FJsonObject> Preflight;
-		if (!UEAgentKitBlueprintGraphLayout::BuildFocusedEditorPreflight(
+		if (!UEAgentKitBlueprintGraphLayout::BuildTargetGraphPreflight(
+			AssetPath,
+			GraphGuid,
+			Blueprint,
+			Graph,
 			Preflight,
 			OutErrorCode,
 			OutErrorMessage))
 		{
 			return false;
-		}
-		if (!Preflight->GetStringField(TEXT("assetPath")).Equals(AssetPath, ESearchCase::CaseSensitive)
-			|| !Preflight->GetStringField(TEXT("graphGuid")).Equals(GraphGuid, ESearchCase::CaseSensitive))
-		{
-			return Fail(
-				OutErrorCode,
-				OutErrorMessage,
-				TEXT("graph-patch-focused-graph-mismatch"),
-				TEXT("The focused Blueprint editor is not showing the exact assetPath/graphGuid from the request."));
-		}
-		if (Preflight->GetBoolField(TEXT("packageDirty")))
-		{
-			return Fail(
-				OutErrorCode,
-				OutErrorMessage,
-				TEXT("graph-patch-package-dirty"),
-				TEXT("A Blueprint patch requires a clean package before Apply."));
 		}
 		if (!Preflight->GetBoolField(TEXT("editable")))
 		{
@@ -2213,20 +2277,7 @@ namespace
 				OutErrorCode,
 				OutErrorMessage,
 				TEXT("graph-patch-graph-not-editable"),
-				TEXT("The focused graph is not editable."));
-		}
-
-		UBlueprint* Blueprint = nullptr;
-		UEdGraph* Graph = nullptr;
-		if (!UEAgentKitBlueprintGraphLayout::ResolveExactTarget(
-			AssetPath,
-			GraphGuid,
-			Blueprint,
-			Graph,
-			OutErrorCode,
-			OutErrorMessage))
-		{
-			return false;
+				TEXT("The target graph is not editable."));
 		}
 		if (Graph == nullptr || Blueprint == nullptr || Graph->GetSchema() == nullptr
 			|| !Graph->GetSchema()->IsA<UEdGraphSchema_K2>())
@@ -2472,6 +2523,10 @@ bool UEAgentKitBlueprintPatchExperimental::IsExperimentalWriteAvailable()
 	if (bTestOverrideSet)
 	{
 		return bTestOverrideEnabled;
+	}
+	if (IsBlueprintStructuralEditIniEnabled())
+	{
+		return true;
 	}
 	bool bEnabled = false;
 	if (GConfig == nullptr)
@@ -2958,6 +3013,7 @@ bool UEAgentKitBlueprintPatchExperimental::TryApplyExperimental(
 	int32 RemovedNodeEdgeCount = 0;
 	int32 CreatedEdgeCount = 0;
 	int32 RemovedEdgeCount = 0;
+	int32 ReplacedEdgeCount = 0;
 	for (const FPatchOperation& Operation : Plan.Operations)
 	{
 		if (Operation.Kind.Equals(KindCreateNode, ESearchCase::CaseSensitive))
@@ -2972,19 +3028,21 @@ bool UEAgentKitBlueprintPatchExperimental::TryApplyExperimental(
 		else if (Operation.Kind.Equals(KindConnect, ESearchCase::CaseSensitive))
 		{
 			++CreatedEdgeCount;
+			ReplacedEdgeCount += Operation.Edge.ReplacedEdges.Num();
 		}
 		else if (Operation.Kind.Equals(KindDisconnect, ESearchCase::CaseSensitive))
 		{
 			++RemovedEdgeCount;
 		}
 	}
-	// createNode/removeNode change nodes; connect/disconnect move one edge each, a
-	// rewire swaps one edge for another and a removed node takes its enumerated
-	// edges with it.  Both deltas are therefore exact, which is the "nothing extra
-	// was created or lost" proof.
+	// createNode/removeNode change nodes; connect/disconnect move one edge each
+	// (with replaceExisting accounting for every broken existing link), a rewire
+	// swaps one edge for another and a removed node takes its enumerated edges
+	// with it.  Both deltas are therefore exact, which is the "nothing extra was
+	// created or lost" proof.
 	if (NodeCountAfter != Plan.NodeCountBefore + CreatedNodeCount - RemovedNodeCount
 		|| LinkCountAfter
-			!= Plan.LinkCountBefore + CreatedEdgeCount - RemovedEdgeCount - RemovedNodeEdgeCount)
+			!= Plan.LinkCountBefore + CreatedEdgeCount - RemovedEdgeCount - RemovedNodeEdgeCount - ReplacedEdgeCount)
 	{
 		if (GEditor->Trans != nullptr)
 		{
@@ -3086,8 +3144,14 @@ bool UEAgentKitBlueprintPatchExperimental::TryApplyExperimental(
 				*Detail));
 	}
 
+	UBlueprint* FinalBlueprint = nullptr;
+	UEdGraph* FinalGraph = nullptr;
 	TSharedPtr<FJsonObject> FinalPreflight;
-	if (!UEAgentKitBlueprintGraphLayout::BuildFocusedEditorPreflight(
+	if (!UEAgentKitBlueprintGraphLayout::BuildTargetGraphPreflight(
+		Plan.AssetPath,
+		Plan.GraphGuid,
+		FinalBlueprint,
+		FinalGraph,
 		FinalPreflight,
 		OutErrorCode,
 		OutErrorMessage)
@@ -3171,6 +3235,7 @@ bool UEAgentKitBlueprintPatchExperimental::TryApplyExperimental(
 	Result->SetNumberField(TEXT("removedNodeEdgeCount"), RemovedNodeEdgeCount);
 	Result->SetNumberField(TEXT("createdEdgeCount"), CreatedEdgeCount);
 	Result->SetNumberField(TEXT("removedEdgeCount"), RemovedEdgeCount);
+	Result->SetNumberField(TEXT("replacedEdgeCount"), ReplacedEdgeCount);
 	Result->SetNumberField(TEXT("linkCountBefore"), Plan.LinkCountBefore);
 	Result->SetNumberField(TEXT("linkCountAfter"), LinkCountAfter);
 	Result->SetNumberField(TEXT("operationCount"), Plan.Operations.Num());
@@ -3304,8 +3369,14 @@ bool UEAgentKitBlueprintPatchExperimental::TrySaveExperimental(
 			TEXT("Save parameters do not match the receipt recorded by the preceding Apply."));
 	}
 
+	UBlueprint* Blueprint = nullptr;
+	UEdGraph* Graph = nullptr;
 	TSharedPtr<FJsonObject> Preflight;
-	if (!UEAgentKitBlueprintGraphLayout::BuildFocusedEditorPreflight(
+	if (!UEAgentKitBlueprintGraphLayout::BuildTargetGraphPreflight(
+		AssetPath,
+		GraphGuid,
+		Blueprint,
+		Graph,
 		Preflight,
 		OutErrorCode,
 		OutErrorMessage))
@@ -3323,19 +3394,7 @@ bool UEAgentKitBlueprintPatchExperimental::TrySaveExperimental(
 			OutErrorCode,
 			OutErrorMessage,
 			TEXT("graph-patch-save-plan-mismatch"),
-			TEXT("The focused graph is no longer the dirty post-Apply graph."));
-	}
-	UBlueprint* Blueprint = nullptr;
-	UEdGraph* Graph = nullptr;
-	if (!UEAgentKitBlueprintGraphLayout::ResolveExactTarget(
-		AssetPath,
-		GraphGuid,
-		Blueprint,
-		Graph,
-		OutErrorCode,
-		OutErrorMessage))
-	{
-		return false;
+			TEXT("The target graph is no longer the dirty post-Apply graph."));
 	}
 	if (Blueprint == nullptr || Graph == nullptr
 		|| Graph->Nodes.Num() != ExpectedNodeCount
@@ -3411,10 +3470,16 @@ bool UEAgentKitBlueprintPatchExperimental::TrySaveExperimental(
 			TEXT("Could not hash the saved Blueprint package."));
 	}
 	AssetDigest = AssetDigest.ToLower();
+	UBlueprint* PostBlueprint = nullptr;
+	UEdGraph* PostGraph = nullptr;
 	TSharedPtr<FJsonObject> PostSavePreflight;
 	FString PostCode;
 	FString PostMessage;
-	if (!UEAgentKitBlueprintGraphLayout::BuildFocusedEditorPreflight(
+	if (!UEAgentKitBlueprintGraphLayout::BuildTargetGraphPreflight(
+		AssetPath,
+		GraphGuid,
+		PostBlueprint,
+		PostGraph,
 		PostSavePreflight,
 		PostCode,
 		PostMessage)

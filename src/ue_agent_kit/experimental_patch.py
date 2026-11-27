@@ -95,8 +95,8 @@ SAVE_CONFIRMATION_PREFIX = "SAVE EXPERIMENTAL BLUEPRINT PATCH "
 
 PREVIEW_SCHEMA_VERSION = "ueak.blueprint-patch-preview/1.0"
 APPLY_SCHEMA_VERSION = "ueak.blueprint-patch-apply/1.0"
-MAX_REQUEST_BYTES = 60 * 1024
-MAX_OPERATIONS = 16
+MAX_REQUEST_BYTES = 128 * 1024
+MAX_OPERATIONS = 64
 MAX_OP_ID = 64
 MAX_ASSET_PATH = 512
 
@@ -133,11 +133,9 @@ REMOVED_EDGE_FIELDS = (
     "toPinName",
     "toPinGuid",
 )
-# The node-removal writer removes one node per call; a patch keeps that bound
-# instead of letting one transaction delete a whole neighbourhood.
-MAX_REMOVE_NODE_OPERATIONS = 1
-# The writer breaks at most one incident edge per node removal.
-MAX_REMOVED_EDGES_PER_NODE = 1
+# Per-patch bounds for generalized removeNode (Phase B1).
+MAX_REMOVE_NODE_OPERATIONS = 16
+MAX_REMOVED_EDGES_PER_NODE = 16
 # The rewire writer's own nine field names, so one request object can move
 # between the single-writer rewire tool and a patch operation.
 REWIRE_FIELDS = (
@@ -156,9 +154,96 @@ MAX_TEMP_ID_LENGTH = 64
 PATCH_PIN_TYPES = ("exec", "bool", "int", "double", "string")
 # Phase B: a PC_Wildcard endpoint (K2Node_Select / K2Node_PromotableOperator) has
 # no type until Apply derives it, so a PREVIEW may honestly report `wildcard`.
-# It is a distinct token, never "any type": at most one side may be wildcard and
-# the APPLY result must carry the concrete type the schema derived.
 PATCH_PREVIEW_PIN_TYPES = (*PATCH_PIN_TYPES, "wildcard")
+# Phase B1: generalized K2 pin tokens for connect/disconnect/removeNode.
+_BASE_PIN_TYPES = frozenset(
+    (
+        "exec",
+        "bool",
+        "byte",
+        "int",
+        "int64",
+        "float",
+        "double",
+        "string",
+        "name",
+        "text",
+        "struct",
+        "object",
+        "class",
+        "softobject",
+        "softclass",
+        "interface",
+        "enum",
+        "delegate",
+        "mcdelegate",
+    )
+)
+_QUALIFIED_PIN_PREFIXES = (
+    "struct:",
+    "object:",
+    "class:",
+    "softobject:",
+    "softclass:",
+    "interface:",
+    "enum:",
+)
+_FAMILY_PIN_PREFIXES = (
+    "object:",
+    "class:",
+    "softobject:",
+    "softclass:",
+    "interface:",
+)
+REPLACED_EDGE_FIELDS = (
+    "fromNodeGuid",
+    "fromPin",
+    "fromPinGuid",
+    "toNodeGuid",
+    "toPin",
+    "toPinGuid",
+)
+
+
+def _is_valid_base_pin_type(token: str) -> bool:
+    if token in _BASE_PIN_TYPES:
+        return True
+    for prefix in _QUALIFIED_PIN_PREFIXES:
+        if token.startswith(prefix) and len(token) > len(prefix):
+            return True
+    return False
+
+
+def _is_valid_k2_pin_type(token: str, *, allow_wildcard: bool = False) -> bool:
+    if not token or len(token) > 256:
+        return False
+    if token == "wildcard":
+        return allow_wildcard
+    if _is_valid_base_pin_type(token):
+        return True
+    if token.startswith("array<") and token.endswith(">"):
+        return _is_valid_base_pin_type(token[6:-1])
+    if token.startswith("set<") and token.endswith(">"):
+        return _is_valid_base_pin_type(token[4:-1])
+    if token.startswith("map<") and token.endswith(">"):
+        inner = token[4:-1]
+        if "," in inner:
+            key_tok, val_tok = inner.split(",", 1)
+            return _is_valid_base_pin_type(key_tok) and _is_valid_base_pin_type(val_tok)
+    return False
+
+
+def _pin_types_compatible(from_type: str, to_type: str) -> bool:
+    if from_type == to_type or "wildcard" in (from_type, to_type):
+        return True
+    for prefix in _FAMILY_PIN_PREFIXES:
+        if from_type.startswith(prefix) and to_type.startswith(prefix):
+            return True
+    if (from_type.startswith("object:") or from_type.startswith("interface:")) and (
+        to_type.startswith("object:") or to_type.startswith("interface:")
+    ):
+        return True
+    return False
 
 _GUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 _SHA1 = re.compile(r"^sha1:[0-9a-f]{40}$")
@@ -538,6 +623,7 @@ def validate_preview_parameters(
     seen_targets: set[tuple[str, str, str]] = set()
     seen_variable_names: set[str] = set()
     seen_edge_targets: set[str] = set()
+    seen_removed_nodes: set[str] = set()
     declared_temp_ids: dict[str, int] = {}
     connection_counts: dict[str, int] = {}
     create_variable_count = 0
@@ -726,13 +812,25 @@ def validate_preview_parameters(
             normalized_operations.append(normalized_node)
             continue
         if kind in ("connect", "disconnect"):
-            # Same four endpoint fields; the kind alone decides which way the edge
-            # moves, so the shape and tempId rules are shared verbatim.
+            # Same four endpoint fields; connect additionally accepts optional
+            # boolean replaceExisting.
+            allowed_edge_fields = {"opId", "kind", *CONNECT_FIELDS}
+            if kind == "connect":
+                allowed_edge_fields.add("replaceExisting")
             _reject_unknown(
                 item,
-                {"opId", "kind", *CONNECT_FIELDS},
+                allowed_edge_fields,
                 f"operations[{index}]",
             )
+            replace_existing = False
+            if kind == "connect" and "replaceExisting" in item:
+                raw_replace = item.get("replaceExisting")
+                if not isinstance(raw_replace, bool):
+                    raise PatchError(
+                        "graph-patch-invalid-parameters",
+                        f"operations[{index}].replaceExisting must be a boolean.",
+                    )
+                replace_existing = raw_replace
             from_guid, from_temp = _endpoint_ref(item.get("from"), f"operations[{index}].from")
             to_guid, to_temp = _endpoint_ref(item.get("to"), f"operations[{index}].to")
             for temp_id, label in (
@@ -765,8 +863,6 @@ def validate_preview_parameters(
             )
             edge_operation_count += 1
             if edge_operation_count > MAX_CONNECTIONS:
-                # Unreachable while the patch is capped at 16 operations; kept so
-                # the bound is explicit rather than implied by another limit.
                 raise PatchError(
                     "graph-patch-connect-limit",
                     f"A patch may change at most {MAX_CONNECTIONS} connections, the same "
@@ -804,6 +900,8 @@ def validate_preview_parameters(
                 normalized_edge["to"] = to_temp
             else:
                 normalized_edge["to"] = to_guid
+            if replace_existing:
+                normalized_edge["replaceExisting"] = True
             normalized_operations.append(normalized_edge)
             continue
         if kind == "rewirePin":
@@ -895,13 +993,18 @@ def validate_preview_parameters(
                     )
                 seen_edge_keys.add(edge_key)
                 normalized_edges.append(normalized_edge)
-            # A patch may not remove more nodes than the single writer may.
+            if node_guid in seen_removed_nodes:
+                raise PatchError(
+                    "graph-patch-duplicate-target",
+                    f"Duplicate removeNode target: {node_guid}.",
+                )
+            seen_removed_nodes.add(node_guid)
+            # A patch may not remove more nodes than the per-patch bound.
             remove_node_count += 1
             if remove_node_count > MAX_REMOVE_NODE_OPERATIONS:
                 raise PatchError(
                     "graph-patch-remove-node-limit",
-                    f"A patch may remove at most {MAX_REMOVE_NODE_OPERATIONS} node, the "
-                    "same bound as the single-writer node-removal tool.",
+                    f"A patch may remove at most {MAX_REMOVE_NODE_OPERATIONS} nodes.",
                 )
             normalized_operations.append(
                 {
@@ -1042,14 +1145,16 @@ def _canonical_edge_preview_fields(
     to_guid, to_temp, to_pin_guid = endpoint("to")
     from_pin = _string(entry.get("fromPin"), f"{label}.fromPin", maximum=128)
     to_pin = _string(entry.get("toPin"), f"{label}.toPin", maximum=128)
-    from_type = _string(entry.get("fromType"), f"{label}.fromType", maximum=16)
-    to_type = _string(entry.get("toType"), f"{label}.toType", maximum=16)
-    if from_type not in PATCH_PREVIEW_PIN_TYPES or to_type not in PATCH_PREVIEW_PIN_TYPES:
+    from_type = _string(entry.get("fromType"), f"{label}.fromType", maximum=256)
+    to_type = _string(entry.get("toType"), f"{label}.toType", maximum=256)
+    if not _is_valid_k2_pin_type(from_type, allow_wildcard=True) or not _is_valid_k2_pin_type(
+        to_type, allow_wildcard=True
+    ):
         raise PatchError(
             "graph-patch-preview-invalid",
-            f"{label} carries a pin type outside {', '.join(PATCH_PREVIEW_PIN_TYPES)}.",
+            f"{label} carries an unsupported K2 pin type ({from_type} -> {to_type}).",
         )
-    if from_type != to_type and "wildcard" not in (from_type, to_type):
+    if not _pin_types_compatible(from_type, to_type):
         raise PatchError(
             "graph-patch-preview-invalid",
             f"{label} connects {from_type} to {to_type}; data kinds must match.",
@@ -1070,6 +1175,40 @@ def _canonical_edge_preview_fields(
     else:
         normalized["toNodeGuid"] = to_guid
         normalized["toPinGuid"] = to_pin_guid
+    if "replaceExisting" in entry:
+        raw_replace = entry.get("replaceExisting")
+        if not isinstance(raw_replace, bool):
+            raise PatchError(
+                "graph-patch-preview-invalid",
+                f"{label}.replaceExisting must be a boolean.",
+            )
+        if raw_replace:
+            normalized["replaceExisting"] = True
+    return normalized
+
+
+def _canonical_replaced_edges(value: Any, label: str) -> list[dict[str, str]]:
+    if not isinstance(value, list):
+        raise PatchError("graph-patch-apply-invalid", f"{label} must be an array.")
+    normalized: list[dict[str, str]] = []
+    for index, raw in enumerate(value):
+        entry = _object(raw, f"{label}[{index}]")
+        _reject_unknown(entry, set(REPLACED_EDGE_FIELDS), f"{label}[{index}]")
+        item: dict[str, str] = {}
+        for field in REPLACED_EDGE_FIELDS:
+            if field in ("fromPin", "toPin"):
+                item[field] = _string(
+                    entry.get(field),
+                    f"{label}[{index}].{field}",
+                    maximum=128,
+                )
+            else:
+                item[field] = _guid_with_code(
+                    entry.get(field),
+                    f"{label}[{index}].{field}",
+                    error_code="graph-patch-apply-invalid",
+                )
+        normalized.append(item)
     return normalized
 
 
@@ -1098,19 +1237,19 @@ def _canonical_edge_apply_fields(entry: dict[str, Any], label: str) -> dict[str,
     )
     from_pin = _string(entry.get("fromPin"), f"{label}.fromPin", maximum=128)
     to_pin = _string(entry.get("toPin"), f"{label}.toPin", maximum=128)
-    from_type = _string(entry.get("fromType"), f"{label}.fromType", maximum=16)
-    to_type = _string(entry.get("toType"), f"{label}.toType", maximum=16)
-    if from_type not in PATCH_PIN_TYPES or to_type not in PATCH_PIN_TYPES:
+    from_type = _string(entry.get("fromType"), f"{label}.fromType", maximum=256)
+    to_type = _string(entry.get("toType"), f"{label}.toType", maximum=256)
+    if not _is_valid_k2_pin_type(from_type) or not _is_valid_k2_pin_type(to_type):
         raise PatchError(
             "graph-patch-apply-invalid",
-            f"{label} carries a pin type outside {', '.join(PATCH_PIN_TYPES)}.",
+            f"{label} carries an unsupported K2 pin type ({from_type} -> {to_type}).",
         )
-    if from_type != to_type:
+    if not _pin_types_compatible(from_type, to_type):
         raise PatchError(
             "graph-patch-apply-invalid",
             f"{label} connects {from_type} to {to_type}; data kinds must match.",
         )
-    return {
+    normalized: dict[str, Any] = {
         "fromNodeGuid": from_node,
         "fromPin": from_pin,
         "fromPinGuid": from_pin_guid,
@@ -1120,6 +1259,12 @@ def _canonical_edge_apply_fields(entry: dict[str, Any], label: str) -> dict[str,
         "toPinGuid": to_pin_guid,
         "toType": to_type,
     }
+    if "replacedEdges" in entry:
+        normalized["replacedEdges"] = _canonical_replaced_edges(
+            entry.get("replacedEdges"),
+            f"{label}.replacedEdges",
+        )
+    return normalized
 
 
 def _canonical_rewire_fields(
@@ -1192,11 +1337,11 @@ def _canonical_removed_edges(
                     error_code=error_code,
                 )
         for side in ("fromKind", "toKind"):
-            kind = _string(entry.get(side), f"{label}[{index}].{side}", maximum=16)
-            if kind not in PATCH_PIN_TYPES:
+            kind = _string(entry.get(side), f"{label}[{index}].{side}", maximum=32)
+            if not _is_valid_k2_pin_type(kind, allow_wildcard=True):
                 raise PatchError(
                     error_code,
-                    f"{label}[{index}].{side} is outside {', '.join(PATCH_PIN_TYPES)}.",
+                    f"{label}[{index}].{side} carries an unsupported K2 pin kind: {kind}.",
                 )
             item[side] = kind
         normalized.append(item)
@@ -1513,6 +1658,7 @@ def validate_apply_result(apply_result: Any) -> dict[str, Any]:
     removed_node_edges = 0
     created_edges = 0
     removed_edges = 0
+    replaced_edges = 0
     for index, raw in enumerate(results):
         entry = _object(raw, f"applyResult.results[{index}]")
         if entry.get("status") != "applied" or entry.get("rolledBack") is not False:
@@ -1561,6 +1707,7 @@ def validate_apply_result(apply_result: Any) -> dict[str, Any]:
                 raise PatchError("graph-patch-apply-invalid", exc.message) from exc
             if kind == "connect":
                 created_edges += 1
+                replaced_edges += len(normalized.get("replacedEdges", ()))
             else:
                 removed_edges += 1
             normalized_results.append({"opId": op_id, "kind": kind, **normalized})
@@ -1630,6 +1777,16 @@ def validate_apply_result(apply_result: Any) -> dict[str, Any]:
             "graph-patch-apply-invalid",
             "Apply node counts must match the createNode/removeNode results.",
         )
+    reported_replaced = item.get("replacedEdgeCount")
+    if reported_replaced is not None and (
+        isinstance(reported_replaced, bool)
+        or not isinstance(reported_replaced, int)
+        or reported_replaced != replaced_edges
+    ):
+        raise PatchError(
+            "graph-patch-apply-invalid",
+            "Apply replacedEdgeCount must match the connect replacedEdges results.",
+        )
     if (
         isinstance(item.get("createdEdgeCount"), bool)
         or not isinstance(item.get("createdEdgeCount"), int)
@@ -1638,7 +1795,11 @@ def validate_apply_result(apply_result: Any) -> dict[str, Any]:
         or not isinstance(item.get("removedEdgeCount"), int)
         or item.get("removedEdgeCount") != removed_edges
         or item.get("linkCountAfter")
-        != item.get("linkCountBefore") + created_edges - removed_edges - removed_node_edges
+        != item.get("linkCountBefore")
+        + created_edges
+        - removed_edges
+        - removed_node_edges
+        - replaced_edges
     ):
         raise PatchError(
             "graph-patch-apply-invalid",
