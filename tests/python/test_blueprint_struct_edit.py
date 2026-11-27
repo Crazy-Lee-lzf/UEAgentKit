@@ -17,11 +17,16 @@ from ue_agent_kit.blueprint_struct_edit import (  # noqa: E402
     STRUCT_EDIT_CAPABILITY,
     STRUCT_EDIT_METHOD,
     BlueprintStructEditError,
+    build_add_component_params,
+    build_add_interface_params,
     build_create_function_params,
     build_create_local_variable_params,
     build_edit_function_params,
+    build_remove_component_params,
     build_remove_function_params,
+    build_remove_interface_params,
     build_remove_local_variable_params,
+    build_reparent_component_params,
     register_blueprint_struct_edit_handlers,
 )
 
@@ -181,6 +186,67 @@ class BlueprintStructFunctionContractTests(unittest.TestCase):
         self.assertTrue(ok_resp["ok"])
         self.assertFalse(ok_resp["saved"])
         self.assertEqual(live_ok.calls[0][0], STRUCT_EDIT_METHOD)
+
+    def test_scs_component_and_interface_builders(self) -> None:
+        add_comp = build_add_component_params(
+            asset_path=ASSET,
+            component_class="/Script/Engine.StaticMeshComponent",
+            component_name="WeaponMesh",
+            parent_component_name="WeaponRoot",
+            attach_socket_name="GripSocket",
+        )
+        self.assertEqual(add_comp["operation"], "addComponent")
+        self.assertEqual(add_comp["parentComponentName"], "WeaponRoot")
+        self.assertEqual(add_comp["attachSocketName"], "GripSocket")
+
+        with self.assertRaises(BlueprintStructEditError) as raised_root:
+            build_add_component_params(
+                asset_path=ASSET,
+                component_class="/Script/Engine.SceneComponent",
+                component_name="RootComp",
+                parent_component_name="Other",
+                is_scene_root=True,
+            )
+        self.assertEqual(raised_root.exception.code, "blueprint-struct-invalid-parameters")
+
+        rem_comp = build_remove_component_params(
+            asset_path=ASSET,
+            component_name="WeaponRoot",
+            promote_children=True,
+        )
+        self.assertEqual(rem_comp["operation"], "removeComponent")
+        self.assertTrue(rem_comp["promoteChildren"])
+
+        with self.assertRaises(BlueprintStructEditError) as raised_cycle:
+            build_reparent_component_params(
+                asset_path=ASSET,
+                component_name="WeaponRoot",
+                new_parent_component_name="weaponroot",
+            )
+        self.assertEqual(raised_cycle.exception.code, "blueprint-struct-component-cycle")
+
+        rep = build_reparent_component_params(
+            asset_path=ASSET,
+            component_name="WeaponMesh",
+            new_parent_component_name="OtherRoot",
+            attach_socket_name="",
+        )
+        self.assertEqual(rep["operation"], "reparentComponent")
+        self.assertEqual(rep["attachSocketName"], "")
+
+        add_if = build_add_interface_params(
+            asset_path=ASSET,
+            interface_class="/Game/Interfaces/BPI_Interact.BPI_Interact_C",
+        )
+        self.assertEqual(add_if["operation"], "addInterface")
+
+        rem_if = build_remove_interface_params(
+            asset_path=ASSET,
+            interface_class="/Script/Engine.BlendableInterface",
+            preserve_functions=True,
+        )
+        self.assertEqual(rem_if["operation"], "removeInterface")
+        self.assertTrue(rem_if["preserveFunctions"])
 
 
 if __name__ == "__main__":

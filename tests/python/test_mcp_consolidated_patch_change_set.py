@@ -175,6 +175,28 @@ class BlueprintEditDispatchTests(unittest.TestCase):
                 "function_name": "ComputeDamage",
                 "name": "TempSum",
             },
+            "add_component": {
+                "asset_path": "/Game/BP",
+                "component_class": "/Script/Engine.StaticMeshComponent",
+                "component_name": "BodyMesh",
+            },
+            "remove_component": {
+                "asset_path": "/Game/BP",
+                "component_name": "BodyMesh",
+            },
+            "reparent_component": {
+                "asset_path": "/Game/BP",
+                "component_name": "BodyMesh",
+                "new_parent_component_name": "WeaponRoot",
+            },
+            "add_interface": {
+                "asset_path": "/Game/BP",
+                "interface_class": "/Script/Engine.BlendableInterface",
+            },
+            "remove_interface": {
+                "asset_path": "/Game/BP",
+                "interface_class": "/Script/Engine.BlendableInterface",
+            },
         }
         self.assertEqual(set(cases), set(BLUEPRINT_EDIT_ACTIONS))
         for action, kwargs in cases.items():

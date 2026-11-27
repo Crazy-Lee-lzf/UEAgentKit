@@ -3,6 +3,8 @@
 #include "BlueprintK2PinTypeHelper.h"
 #include "BlueprintPatchExperimental.h"
 
+#include "Components/ActorComponent.h"
+#include "Components/SceneComponent.h"
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
 #include "EdGraph/EdGraph.h"
@@ -12,12 +14,15 @@
 #include "Editor.h"
 #include "Editor/Transactor.h"
 #include "Engine/Blueprint.h"
+#include "Engine/SCS_Node.h"
+#include "Engine/SimpleConstructionScript.h"
 #include "K2Node_CallFunction.h"
 #include "K2Node_CustomEvent.h"
 #include "K2Node_FunctionEntry.h"
 #include "K2Node_FunctionResult.h"
 #include "K2Node_Variable.h"
 #include "Kismet2/BlueprintEditorUtils.h"
+#include "Misc/PackageName.h"
 #include "ScopedTransaction.h"
 #include "UObject/Package.h"
 
@@ -1484,6 +1489,695 @@ namespace
 		OutResult = Result;
 		return true;
 	}
+
+	UClass* ResolveSafeClassPath(const FString& ClassPath)
+	{
+		if (ClassPath.IsEmpty()
+			|| ClassPath.Len() > MaxAssetPathLength
+			|| ClassPath.Contains(TEXT("\\"))
+			|| ClassPath.Contains(TEXT("..")))
+		{
+			return nullptr;
+		}
+		const bool bSafeRoot =
+			ClassPath.StartsWith(TEXT("/Script/"), ESearchCase::CaseSensitive)
+			|| ClassPath.StartsWith(TEXT("/Game/"), ESearchCase::CaseSensitive);
+		if (!bSafeRoot)
+		{
+			return nullptr;
+		}
+		if (UClass* Found = FindObject<UClass>(nullptr, *ClassPath))
+		{
+			return Found;
+		}
+		if (UClass* Loaded = LoadObject<UClass>(nullptr, *ClassPath))
+		{
+			return Loaded;
+		}
+		if (ClassPath.StartsWith(TEXT("/Game/"), ESearchCase::CaseSensitive))
+		{
+			if (UBlueprint* BP = LoadObject<UBlueprint>(nullptr, *ClassPath))
+			{
+				return BP->GeneratedClass;
+			}
+			// Handle bare package path /Game/Path/BP_Foo -> /Game/Path/BP_Foo.BP_Foo_C
+			if (!ClassPath.Contains(TEXT(".")))
+			{
+				const FString ShortName = FPackageName::GetShortName(ClassPath);
+				const FString GeneratedPath = FString::Printf(TEXT("%s.%s_C"), *ClassPath, *ShortName);
+				if (UClass* LoadedGenerated = LoadObject<UClass>(nullptr, *GeneratedPath))
+				{
+					return LoadedGenerated;
+				}
+			}
+		}
+		return nullptr;
+	}
+
+	bool HandleAddComponent(
+		UBlueprint* Blueprint,
+		const FString& AssetPath,
+		const TSharedPtr<FJsonObject>& Params,
+		TSharedPtr<FJsonObject>& OutResult,
+		FString& OutErrorCode,
+		FString& OutErrorMessage)
+	{
+		if (!RejectUnknownParams(
+				Params,
+				{
+					TEXT("operation"),
+					TEXT("assetPath"),
+					TEXT("componentClass"),
+					TEXT("componentName"),
+					TEXT("parentComponentName"),
+					TEXT("attachSocketName"),
+					TEXT("isSceneRoot"),
+				},
+				OutErrorCode,
+				OutErrorMessage))
+		{
+			return false;
+		}
+		USimpleConstructionScript* SCS = Blueprint->SimpleConstructionScript;
+		if (SCS == nullptr)
+		{
+			return Fail(
+				OutErrorCode,
+				OutErrorMessage,
+				TEXT("blueprint-struct-no-scs"),
+				TEXT("This Blueprint does not have a SimpleConstructionScript (only Actor Blueprints support SCS components)."));
+		}
+		FString ComponentClassPath;
+		FString ComponentName;
+		if (!ReadString(Params, TEXT("componentClass"), ComponentClassPath, OutErrorCode, OutErrorMessage, MaxAssetPathLength)
+			|| !ReadString(Params, TEXT("componentName"), ComponentName, OutErrorCode, OutErrorMessage, MaxIdentifierLength))
+		{
+			return false;
+		}
+		if (!IsCanonicalIdentifier(ComponentName) || IsReservedPinName(ComponentName))
+		{
+			return Fail(
+				OutErrorCode,
+				OutErrorMessage,
+				TEXT("blueprint-struct-invalid-name"),
+				FString::Printf(TEXT("componentName '%s' is invalid or reserved."), *ComponentName));
+		}
+		UClass* CompClass = ResolveSafeClassPath(ComponentClassPath);
+		if (CompClass == nullptr
+			|| !CompClass->IsChildOf(UActorComponent::StaticClass())
+			|| CompClass->HasAnyClassFlags(CLASS_Abstract | CLASS_Deprecated | CLASS_NewerVersionExists))
+		{
+			return Fail(
+				OutErrorCode,
+				OutErrorMessage,
+				TEXT("blueprint-struct-invalid-component-class"),
+				FString::Printf(TEXT("componentClass '%s' is not a concrete UActorComponent subclass."), *ComponentClassPath));
+		}
+		if (SCS->FindSCSNode(FName(*ComponentName)) != nullptr || BlueprintHasNameCollision(Blueprint, ComponentName))
+		{
+			return Fail(
+				OutErrorCode,
+				OutErrorMessage,
+				TEXT("blueprint-struct-duplicate-name"),
+				FString::Printf(TEXT("Component or member name '%s' already exists on this Blueprint."), *ComponentName));
+		}
+
+		FString ParentComponentName;
+		if (Params->HasField(TEXT("parentComponentName"))
+			&& !ReadString(Params, TEXT("parentComponentName"), ParentComponentName, OutErrorCode, OutErrorMessage, MaxIdentifierLength, /*bAllowEmpty=*/true))
+		{
+			return false;
+		}
+		FString AttachSocketName;
+		if (Params->HasField(TEXT("attachSocketName"))
+			&& !ReadString(Params, TEXT("attachSocketName"), AttachSocketName, OutErrorCode, OutErrorMessage, MaxIdentifierLength, /*bAllowEmpty=*/true))
+		{
+			return false;
+		}
+		bool bHasSceneRoot = false;
+		bool bIsSceneRoot = false;
+		if (!ReadOptionalBool(Params, TEXT("isSceneRoot"), bHasSceneRoot, bIsSceneRoot, OutErrorCode, OutErrorMessage))
+		{
+			return false;
+		}
+
+		const bool bIsSceneComp = CompClass->IsChildOf(USceneComponent::StaticClass());
+		if (bIsSceneRoot && (!bIsSceneComp || !ParentComponentName.IsEmpty()))
+		{
+			return Fail(
+				OutErrorCode,
+				OutErrorMessage,
+				TEXT("blueprint-struct-invalid-parameters"),
+				TEXT("isSceneRoot=true requires a USceneComponent subclass and no parentComponentName."));
+		}
+		USCS_Node* ParentNode = nullptr;
+		if (!ParentComponentName.IsEmpty())
+		{
+			if (!bIsSceneComp)
+			{
+				return Fail(
+					OutErrorCode,
+					OutErrorMessage,
+					TEXT("blueprint-struct-non-scene-attachment"),
+					FString::Printf(TEXT("Component '%s' (%s) is not a USceneComponent and cannot be attached to a parent."), *ComponentName, *CompClass->GetName()));
+			}
+			ParentNode = SCS->FindSCSNode(FName(*ParentComponentName));
+			if (ParentNode == nullptr)
+			{
+				return Fail(
+					OutErrorCode,
+					OutErrorMessage,
+					TEXT("blueprint-struct-parent-not-found"),
+					FString::Printf(TEXT("Parent SCS component '%s' does not exist on this Blueprint."), *ParentComponentName));
+			}
+			if (ParentNode->ComponentClass == nullptr || !ParentNode->ComponentClass->IsChildOf(USceneComponent::StaticClass()))
+			{
+				return Fail(
+					OutErrorCode,
+					OutErrorMessage,
+					TEXT("blueprint-struct-non-scene-attachment"),
+					FString::Printf(TEXT("Parent component '%s' is not a USceneComponent."), *ParentComponentName));
+			}
+		}
+
+		FScopedTransaction Transaction(FText::FromString(TEXT("UEAgentKit Add Blueprint Component")));
+		if (!Transaction.IsOutstanding())
+		{
+			return Fail(OutErrorCode, OutErrorMessage, TEXT("blueprint-struct-transaction-unavailable"), TEXT("Failed to open Editor transaction."));
+		}
+		Blueprint->Modify();
+		SCS->Modify();
+
+		USCS_Node* NewNode = SCS->CreateNode(CompClass, FName(*ComponentName));
+		if (NewNode == nullptr)
+		{
+			Transaction.Cancel();
+			return Fail(OutErrorCode, OutErrorMessage, TEXT("blueprint-struct-create-failed"), TEXT("SCS->CreateNode failed."));
+		}
+		NewNode->Modify();
+		if (bIsSceneComp && !AttachSocketName.IsEmpty())
+		{
+			NewNode->AttachToName = FName(*AttachSocketName);
+		}
+		if (ParentNode != nullptr)
+		{
+			ParentNode->Modify();
+			ParentNode->AddChildNode(NewNode);
+		}
+		else if (bIsSceneRoot)
+		{
+			TArray<USCS_Node*> OldSceneRoots;
+			for (USCS_Node* Root : SCS->GetRootNodes())
+			{
+				if (Root != nullptr
+					&& Root != SCS->GetDefaultSceneRootNode()
+					&& Root->ComponentClass != nullptr
+					&& Root->ComponentClass->IsChildOf(USceneComponent::StaticClass()))
+				{
+					OldSceneRoots.Add(Root);
+				}
+			}
+			SCS->AddNode(NewNode);
+			for (USCS_Node* OldRoot : OldSceneRoots)
+			{
+				SCS->RemoveNode(OldRoot, /*bValidateSceneRootNodes=*/false);
+				NewNode->AddChildNode(OldRoot);
+			}
+			SCS->ValidateSceneRootNodes();
+		}
+		else
+		{
+			SCS->AddNode(NewNode);
+		}
+
+		FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(Blueprint);
+		if (UPackage* Package = Blueprint->GetOutermost())
+		{
+			Package->MarkPackageDirty();
+		}
+
+		USCS_Node* ActualParent = SCS->FindParentNode(NewNode);
+		TSharedRef<FJsonObject> Result = MakeShared<FJsonObject>();
+		Result->SetStringField(TEXT("operation"), TEXT("addComponent"));
+		Result->SetStringField(TEXT("assetPath"), AssetPath);
+		Result->SetStringField(TEXT("componentName"), NewNode->GetVariableName().ToString());
+		Result->SetStringField(TEXT("componentClass"), CompClass->GetPathName());
+		Result->SetStringField(TEXT("variableGuid"), NewNode->VariableGuid.ToString(EGuidFormats::DigitsWithHyphensLower));
+		Result->SetStringField(TEXT("parentComponentName"), ActualParent != nullptr ? ActualParent->GetVariableName().ToString() : FString());
+		Result->SetStringField(TEXT("attachSocketName"), NewNode->AttachToName.IsNone() ? FString() : NewNode->AttachToName.ToString());
+		Result->SetBoolField(TEXT("isRoot"), NewNode->IsRootNode());
+		Result->SetBoolField(TEXT("saved"), false);
+		Result->SetBoolField(TEXT("autoSave"), false);
+		OutResult = Result;
+		return true;
+	}
+
+	bool HandleRemoveComponent(
+		UBlueprint* Blueprint,
+		const FString& AssetPath,
+		const TSharedPtr<FJsonObject>& Params,
+		TSharedPtr<FJsonObject>& OutResult,
+		FString& OutErrorCode,
+		FString& OutErrorMessage)
+	{
+		if (!RejectUnknownParams(
+				Params,
+				{
+					TEXT("operation"),
+					TEXT("assetPath"),
+					TEXT("componentName"),
+					TEXT("promoteChildren"),
+					TEXT("reparentChildrenTo"),
+				},
+				OutErrorCode,
+				OutErrorMessage))
+		{
+			return false;
+		}
+		USimpleConstructionScript* SCS = Blueprint->SimpleConstructionScript;
+		if (SCS == nullptr)
+		{
+			return Fail(OutErrorCode, OutErrorMessage, TEXT("blueprint-struct-no-scs"), TEXT("This Blueprint does not have a SimpleConstructionScript."));
+		}
+		FString ComponentName;
+		if (!ReadString(Params, TEXT("componentName"), ComponentName, OutErrorCode, OutErrorMessage, MaxIdentifierLength))
+		{
+			return false;
+		}
+		bool bHasPromote = false;
+		bool bPromoteChildren = false;
+		if (!ReadOptionalBool(Params, TEXT("promoteChildren"), bHasPromote, bPromoteChildren, OutErrorCode, OutErrorMessage))
+		{
+			return false;
+		}
+		FString ReparentChildrenTo;
+		if (Params->HasField(TEXT("reparentChildrenTo"))
+			&& !ReadString(Params, TEXT("reparentChildrenTo"), ReparentChildrenTo, OutErrorCode, OutErrorMessage, MaxIdentifierLength, /*bAllowEmpty=*/true))
+		{
+			return false;
+		}
+
+		USCS_Node* Target = SCS->FindSCSNode(FName(*ComponentName));
+		if (Target == nullptr)
+		{
+			return Fail(
+				OutErrorCode,
+				OutErrorMessage,
+				TEXT("blueprint-struct-component-not-found"),
+				FString::Printf(TEXT("SCS component '%s' does not exist on this Blueprint."), *ComponentName));
+		}
+		if (Target == SCS->GetDefaultSceneRootNode())
+		{
+			return Fail(
+				OutErrorCode,
+				OutErrorMessage,
+				TEXT("blueprint-struct-protected-component"),
+				TEXT("DefaultSceneRoot cannot be removed directly; add a new root SceneComponent instead."));
+		}
+
+		USCS_Node* NewParentForChildren = nullptr;
+		if (Target->GetChildNodes().Num() > 0)
+		{
+			if (!ReparentChildrenTo.IsEmpty())
+			{
+				NewParentForChildren = SCS->FindSCSNode(FName(*ReparentChildrenTo));
+				if (NewParentForChildren == nullptr
+					|| NewParentForChildren == Target
+					|| NewParentForChildren->IsChildOf(Target)
+					|| NewParentForChildren->ComponentClass == nullptr
+					|| !NewParentForChildren->ComponentClass->IsChildOf(USceneComponent::StaticClass()))
+				{
+					return Fail(
+						OutErrorCode,
+						OutErrorMessage,
+						TEXT("blueprint-struct-invalid-parameters"),
+						FString::Printf(TEXT("reparentChildrenTo '%s' must be an existing non-descendant USceneComponent."), *ReparentChildrenTo));
+				}
+			}
+			else if (!bPromoteChildren)
+			{
+				return Fail(
+					OutErrorCode,
+					OutErrorMessage,
+					TEXT("blueprint-struct-component-has-children"),
+					FString::Printf(
+						TEXT("Component '%s' has %d child component(s); pass promoteChildren=true or reparentChildrenTo to remove safely."),
+						*ComponentName,
+						Target->GetChildNodes().Num()));
+			}
+		}
+
+		const FString RemovedName = Target->GetVariableName().ToString();
+		FScopedTransaction Transaction(FText::FromString(TEXT("UEAgentKit Remove Blueprint Component")));
+		if (!Transaction.IsOutstanding())
+		{
+			return Fail(OutErrorCode, OutErrorMessage, TEXT("blueprint-struct-transaction-unavailable"), TEXT("Failed to open Editor transaction."));
+		}
+		Blueprint->Modify();
+		SCS->Modify();
+		Target->SaveToTransactionBuffer();
+
+		if (NewParentForChildren != nullptr)
+		{
+			NewParentForChildren->Modify();
+			NewParentForChildren->MoveChildNodes(Target);
+			SCS->RemoveNode(Target);
+		}
+		else if (bPromoteChildren)
+		{
+			SCS->RemoveNodeAndPromoteChildren(Target);
+		}
+		else
+		{
+			SCS->RemoveNode(Target);
+		}
+		FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(Blueprint);
+		if (UPackage* Package = Blueprint->GetOutermost())
+		{
+			Package->MarkPackageDirty();
+		}
+
+		TSharedRef<FJsonObject> Result = MakeShared<FJsonObject>();
+		Result->SetStringField(TEXT("operation"), TEXT("removeComponent"));
+		Result->SetStringField(TEXT("assetPath"), AssetPath);
+		Result->SetStringField(TEXT("componentName"), RemovedName);
+		Result->SetBoolField(TEXT("removed"), true);
+		Result->SetBoolField(TEXT("saved"), false);
+		Result->SetBoolField(TEXT("autoSave"), false);
+		OutResult = Result;
+		return true;
+	}
+
+	bool HandleReparentComponent(
+		UBlueprint* Blueprint,
+		const FString& AssetPath,
+		const TSharedPtr<FJsonObject>& Params,
+		TSharedPtr<FJsonObject>& OutResult,
+		FString& OutErrorCode,
+		FString& OutErrorMessage)
+	{
+		if (!RejectUnknownParams(
+				Params,
+				{
+					TEXT("operation"),
+					TEXT("assetPath"),
+					TEXT("componentName"),
+					TEXT("newParentComponentName"),
+					TEXT("attachSocketName"),
+				},
+				OutErrorCode,
+				OutErrorMessage))
+		{
+			return false;
+		}
+		USimpleConstructionScript* SCS = Blueprint->SimpleConstructionScript;
+		if (SCS == nullptr)
+		{
+			return Fail(OutErrorCode, OutErrorMessage, TEXT("blueprint-struct-no-scs"), TEXT("This Blueprint does not have a SimpleConstructionScript."));
+		}
+		FString ComponentName;
+		FString NewParentName;
+		if (!ReadString(Params, TEXT("componentName"), ComponentName, OutErrorCode, OutErrorMessage, MaxIdentifierLength)
+			|| !ReadString(Params, TEXT("newParentComponentName"), NewParentName, OutErrorCode, OutErrorMessage, MaxIdentifierLength, /*bAllowEmpty=*/true))
+		{
+			return false;
+		}
+		const bool bHasSocket = Params->HasField(TEXT("attachSocketName"));
+		FString AttachSocketName;
+		if (bHasSocket
+			&& !ReadString(Params, TEXT("attachSocketName"), AttachSocketName, OutErrorCode, OutErrorMessage, MaxIdentifierLength, /*bAllowEmpty=*/true))
+		{
+			return false;
+		}
+
+		USCS_Node* Target = SCS->FindSCSNode(FName(*ComponentName));
+		if (Target == nullptr)
+		{
+			return Fail(
+				OutErrorCode,
+				OutErrorMessage,
+				TEXT("blueprint-struct-component-not-found"),
+				FString::Printf(TEXT("SCS component '%s' does not exist on this Blueprint."), *ComponentName));
+		}
+		if (Target == SCS->GetDefaultSceneRootNode())
+		{
+			return Fail(OutErrorCode, OutErrorMessage, TEXT("blueprint-struct-protected-component"), TEXT("DefaultSceneRoot cannot be reparented."));
+		}
+		if (Target->ComponentClass == nullptr || !Target->ComponentClass->IsChildOf(USceneComponent::StaticClass()))
+		{
+			return Fail(
+				OutErrorCode,
+				OutErrorMessage,
+				TEXT("blueprint-struct-non-scene-attachment"),
+				FString::Printf(TEXT("Component '%s' is not a USceneComponent and cannot be reparented."), *ComponentName));
+		}
+
+		USCS_Node* NewParent = nullptr;
+		if (!NewParentName.IsEmpty())
+		{
+			NewParent = SCS->FindSCSNode(FName(*NewParentName));
+			if (NewParent == nullptr)
+			{
+				return Fail(
+					OutErrorCode,
+					OutErrorMessage,
+					TEXT("blueprint-struct-parent-not-found"),
+					FString::Printf(TEXT("New parent component '%s' does not exist."), *NewParentName));
+			}
+			if (NewParent == Target || NewParent->IsChildOf(Target))
+			{
+				return Fail(
+					OutErrorCode,
+					OutErrorMessage,
+					TEXT("blueprint-struct-component-cycle"),
+					FString::Printf(TEXT("Cannot reparent '%s' under itself or its descendant '%s'."), *ComponentName, *NewParentName));
+			}
+			if (NewParent->ComponentClass == nullptr || !NewParent->ComponentClass->IsChildOf(USceneComponent::StaticClass()))
+			{
+				return Fail(
+					OutErrorCode,
+					OutErrorMessage,
+					TEXT("blueprint-struct-non-scene-attachment"),
+					FString::Printf(TEXT("New parent component '%s' is not a USceneComponent."), *NewParentName));
+			}
+		}
+
+		FScopedTransaction Transaction(FText::FromString(TEXT("UEAgentKit Reparent Blueprint Component")));
+		if (!Transaction.IsOutstanding())
+		{
+			return Fail(OutErrorCode, OutErrorMessage, TEXT("blueprint-struct-transaction-unavailable"), TEXT("Failed to open Editor transaction."));
+		}
+		Blueprint->Modify();
+		SCS->Modify();
+		Target->SaveToTransactionBuffer();
+
+		SCS->RemoveNode(Target, /*bValidateSceneRootNodes=*/false);
+		if (bHasSocket)
+		{
+			Target->AttachToName = AttachSocketName.IsEmpty() ? NAME_None : FName(*AttachSocketName);
+		}
+		if (NewParent != nullptr)
+		{
+			NewParent->Modify();
+			NewParent->AddChildNode(Target, /*bAddToAllNodes=*/true);
+			SCS->ValidateSceneRootNodes();
+		}
+		else
+		{
+			SCS->AddNode(Target);
+		}
+		FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(Blueprint);
+		if (UPackage* Package = Blueprint->GetOutermost())
+		{
+			Package->MarkPackageDirty();
+		}
+
+		USCS_Node* ActualParent = SCS->FindParentNode(Target);
+		TSharedRef<FJsonObject> Result = MakeShared<FJsonObject>();
+		Result->SetStringField(TEXT("operation"), TEXT("reparentComponent"));
+		Result->SetStringField(TEXT("assetPath"), AssetPath);
+		Result->SetStringField(TEXT("componentName"), Target->GetVariableName().ToString());
+		Result->SetStringField(TEXT("parentComponentName"), ActualParent != nullptr ? ActualParent->GetVariableName().ToString() : FString());
+		Result->SetStringField(TEXT("attachSocketName"), Target->AttachToName.IsNone() ? FString() : Target->AttachToName.ToString());
+		Result->SetBoolField(TEXT("isRoot"), Target->IsRootNode());
+		Result->SetBoolField(TEXT("saved"), false);
+		Result->SetBoolField(TEXT("autoSave"), false);
+		OutResult = Result;
+		return true;
+	}
+
+	bool HandleAddInterface(
+		UBlueprint* Blueprint,
+		const FString& AssetPath,
+		const TSharedPtr<FJsonObject>& Params,
+		TSharedPtr<FJsonObject>& OutResult,
+		FString& OutErrorCode,
+		FString& OutErrorMessage)
+	{
+		if (!RejectUnknownParams(
+				Params,
+				{ TEXT("operation"), TEXT("assetPath"), TEXT("interfaceClass") },
+				OutErrorCode,
+				OutErrorMessage))
+		{
+			return false;
+		}
+		FString InterfaceClassPath;
+		if (!ReadString(Params, TEXT("interfaceClass"), InterfaceClassPath, OutErrorCode, OutErrorMessage, MaxAssetPathLength))
+		{
+			return false;
+		}
+		UClass* InterfaceClass = ResolveSafeClassPath(InterfaceClassPath);
+		if (InterfaceClass == nullptr || !InterfaceClass->HasAnyClassFlags(CLASS_Interface))
+		{
+			return Fail(
+				OutErrorCode,
+				OutErrorMessage,
+				TEXT("blueprint-struct-invalid-interface"),
+				FString::Printf(TEXT("interfaceClass '%s' could not be resolved to a UInterface class."), *InterfaceClassPath));
+		}
+		for (const FBPInterfaceDescription& Existing : Blueprint->ImplementedInterfaces)
+		{
+			if (Existing.Interface == InterfaceClass)
+			{
+				return Fail(
+					OutErrorCode,
+					OutErrorMessage,
+					TEXT("blueprint-struct-interface-already-implemented"),
+					FString::Printf(TEXT("Blueprint already implements interface '%s'."), *InterfaceClass->GetPathName()));
+			}
+		}
+
+		FScopedTransaction Transaction(FText::FromString(TEXT("UEAgentKit Add Blueprint Interface")));
+		if (!Transaction.IsOutstanding())
+		{
+			return Fail(OutErrorCode, OutErrorMessage, TEXT("blueprint-struct-transaction-unavailable"), TEXT("Failed to open Editor transaction."));
+		}
+		Blueprint->Modify();
+
+		if (!FBlueprintEditorUtils::ImplementNewInterface(Blueprint, InterfaceClass->GetClassPathName()))
+		{
+			Transaction.Cancel();
+			return Fail(
+				OutErrorCode,
+				OutErrorMessage,
+				TEXT("blueprint-struct-interface-failed"),
+				FString::Printf(TEXT("Engine rejected implementing interface '%s'."), *InterfaceClass->GetPathName()));
+		}
+		FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(Blueprint);
+		if (UPackage* Package = Blueprint->GetOutermost())
+		{
+			Package->MarkPackageDirty();
+		}
+
+		TArray<TSharedPtr<FJsonValue>> InterfaceGraphs;
+		for (const FBPInterfaceDescription& Desc : Blueprint->ImplementedInterfaces)
+		{
+			if (Desc.Interface == InterfaceClass)
+			{
+				for (const TObjectPtr<UEdGraph>& GraphPtr : Desc.Graphs)
+				{
+					if (const UEdGraph* Graph = GraphPtr.Get())
+					{
+						TSharedRef<FJsonObject> GraphObj = MakeShared<FJsonObject>();
+						GraphObj->SetStringField(TEXT("name"), Graph->GetName());
+						GraphObj->SetStringField(TEXT("graphGuid"), Graph->GraphGuid.ToString(EGuidFormats::DigitsWithHyphensLower));
+						InterfaceGraphs.Add(MakeShared<FJsonValueObject>(GraphObj));
+					}
+				}
+				break;
+			}
+		}
+
+		TSharedRef<FJsonObject> Result = MakeShared<FJsonObject>();
+		Result->SetStringField(TEXT("operation"), TEXT("addInterface"));
+		Result->SetStringField(TEXT("assetPath"), AssetPath);
+		Result->SetStringField(TEXT("interfaceClass"), InterfaceClass->GetPathName());
+		Result->SetArrayField(TEXT("graphs"), InterfaceGraphs);
+		Result->SetBoolField(TEXT("saved"), false);
+		Result->SetBoolField(TEXT("autoSave"), false);
+		OutResult = Result;
+		return true;
+	}
+
+	bool HandleRemoveInterface(
+		UBlueprint* Blueprint,
+		const FString& AssetPath,
+		const TSharedPtr<FJsonObject>& Params,
+		TSharedPtr<FJsonObject>& OutResult,
+		FString& OutErrorCode,
+		FString& OutErrorMessage)
+	{
+		if (!RejectUnknownParams(
+				Params,
+				{ TEXT("operation"), TEXT("assetPath"), TEXT("interfaceClass"), TEXT("preserveFunctions") },
+				OutErrorCode,
+				OutErrorMessage))
+		{
+			return false;
+		}
+		FString InterfaceClassPath;
+		if (!ReadString(Params, TEXT("interfaceClass"), InterfaceClassPath, OutErrorCode, OutErrorMessage, MaxAssetPathLength))
+		{
+			return false;
+		}
+		bool bHasPreserve = false;
+		bool bPreserveFunctions = false;
+		if (!ReadOptionalBool(Params, TEXT("preserveFunctions"), bHasPreserve, bPreserveFunctions, OutErrorCode, OutErrorMessage))
+		{
+			return false;
+		}
+		UClass* InterfaceClass = ResolveSafeClassPath(InterfaceClassPath);
+		if (InterfaceClass == nullptr || !InterfaceClass->HasAnyClassFlags(CLASS_Interface))
+		{
+			return Fail(
+				OutErrorCode,
+				OutErrorMessage,
+				TEXT("blueprint-struct-invalid-interface"),
+				FString::Printf(TEXT("interfaceClass '%s' could not be resolved to a UInterface class."), *InterfaceClassPath));
+		}
+		bool bImplemented = false;
+		for (const FBPInterfaceDescription& Existing : Blueprint->ImplementedInterfaces)
+		{
+			if (Existing.Interface == InterfaceClass)
+			{
+				bImplemented = true;
+				break;
+			}
+		}
+		if (!bImplemented)
+		{
+			return Fail(
+				OutErrorCode,
+				OutErrorMessage,
+				TEXT("blueprint-struct-interface-not-implemented"),
+				FString::Printf(TEXT("Blueprint does not implement interface '%s'."), *InterfaceClass->GetPathName()));
+		}
+
+		FScopedTransaction Transaction(FText::FromString(TEXT("UEAgentKit Remove Blueprint Interface")));
+		if (!Transaction.IsOutstanding())
+		{
+			return Fail(OutErrorCode, OutErrorMessage, TEXT("blueprint-struct-transaction-unavailable"), TEXT("Failed to open Editor transaction."));
+		}
+		Blueprint->Modify();
+		FBlueprintEditorUtils::RemoveInterface(Blueprint, InterfaceClass->GetClassPathName(), bPreserveFunctions);
+		FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(Blueprint);
+		if (UPackage* Package = Blueprint->GetOutermost())
+		{
+			Package->MarkPackageDirty();
+		}
+
+		TSharedRef<FJsonObject> Result = MakeShared<FJsonObject>();
+		Result->SetStringField(TEXT("operation"), TEXT("removeInterface"));
+		Result->SetStringField(TEXT("assetPath"), AssetPath);
+		Result->SetStringField(TEXT("interfaceClass"), InterfaceClass->GetPathName());
+		Result->SetBoolField(TEXT("preserveFunctions"), bPreserveFunctions);
+		Result->SetBoolField(TEXT("removed"), true);
+		Result->SetBoolField(TEXT("saved"), false);
+		Result->SetBoolField(TEXT("autoSave"), false);
+		OutResult = Result;
+		return true;
+	}
 }
 
 bool UEAgentKitBlueprintStructEditExperimental::TryApplyStructEdit(
@@ -1567,12 +2261,32 @@ bool UEAgentKitBlueprintStructEditExperimental::TryApplyStructEdit(
 	{
 		return HandleRemoveLocalVariable(Blueprint, AssetPath, Params, OutResult, OutErrorCode, OutErrorMessage);
 	}
+	if (Operation.Equals(TEXT("addComponent"), ESearchCase::CaseSensitive))
+	{
+		return HandleAddComponent(Blueprint, AssetPath, Params, OutResult, OutErrorCode, OutErrorMessage);
+	}
+	if (Operation.Equals(TEXT("removeComponent"), ESearchCase::CaseSensitive))
+	{
+		return HandleRemoveComponent(Blueprint, AssetPath, Params, OutResult, OutErrorCode, OutErrorMessage);
+	}
+	if (Operation.Equals(TEXT("reparentComponent"), ESearchCase::CaseSensitive))
+	{
+		return HandleReparentComponent(Blueprint, AssetPath, Params, OutResult, OutErrorCode, OutErrorMessage);
+	}
+	if (Operation.Equals(TEXT("addInterface"), ESearchCase::CaseSensitive))
+	{
+		return HandleAddInterface(Blueprint, AssetPath, Params, OutResult, OutErrorCode, OutErrorMessage);
+	}
+	if (Operation.Equals(TEXT("removeInterface"), ESearchCase::CaseSensitive))
+	{
+		return HandleRemoveInterface(Blueprint, AssetPath, Params, OutResult, OutErrorCode, OutErrorMessage);
+	}
 
 	return Fail(
 		OutErrorCode,
 		OutErrorMessage,
 		TEXT("blueprint-struct-operation-not-allowed"),
 		FString::Printf(
-			TEXT("Unsupported structural edit operation '%s'. Supported: createFunction, editFunctionSignature, removeFunction, createLocalVariable, removeLocalVariable."),
+			TEXT("Unsupported structural edit operation '%s'. Supported: createFunction, editFunctionSignature, removeFunction, createLocalVariable, removeLocalVariable, addComponent, removeComponent, reparentComponent, addInterface, removeInterface."),
 			*Operation));
 }

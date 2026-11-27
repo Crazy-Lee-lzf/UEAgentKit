@@ -173,4 +173,105 @@ bool FUEAgentKitBlueprintStructFunctionTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FUEAgentKitBlueprintStructScsAndInterfaceTest,
+	"UEAgentKit.BlueprintStruct.ScsAndInterfaces",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FUEAgentKitBlueprintStructScsAndInterfaceTest::RunTest(const FString& Parameters)
+{
+	UEAgentKitBlueprintPatchExperimental::SetExperimentalWriteEnabledForTest(true);
+	ON_SCOPE_EXIT
+	{
+		UEAgentKitBlueprintPatchExperimental::ResetExperimentalWriteForTest();
+	};
+
+	const FString PackageName = FString::Printf(
+		TEXT("/Game/UEAgentKitTemp/BP_StructScsTest_%s"),
+		*FGuid::NewGuid().ToString(EGuidFormats::Digits));
+	UPackage* Package = CreatePackage(*PackageName);
+	UBlueprint* Blueprint = FKismetEditorUtilities::CreateBlueprint(
+		AActor::StaticClass(),
+		Package,
+		TEXT("BP_StructScsTest"),
+		BPTYPE_Normal,
+		UBlueprint::StaticClass(),
+		UBlueprintGeneratedClass::StaticClass());
+	if (!TestNotNull(TEXT("temp actor blueprint created"), Blueprint))
+	{
+		return false;
+	}
+	const FString AssetPath = Blueprint->GetPathName();
+
+	FString ErrorCode;
+	FString ErrorMessage;
+	TSharedPtr<FJsonObject> Result;
+
+	// 1. addComponent: root SceneComponent + child StaticMeshComponent
+	TSharedRef<FJsonObject> AddRoot = MakeShared<FJsonObject>();
+	AddRoot->SetStringField(TEXT("operation"), TEXT("addComponent"));
+	AddRoot->SetStringField(TEXT("assetPath"), AssetPath);
+	AddRoot->SetStringField(TEXT("componentClass"), TEXT("/Script/Engine.SceneComponent"));
+	AddRoot->SetStringField(TEXT("componentName"), TEXT("WeaponRoot"));
+	AddRoot->SetBoolField(TEXT("isSceneRoot"), true);
+	TestTrue(
+		TEXT("addComponent root succeeds"),
+		UEAgentKitBlueprintStructEditExperimental::TryApplyStructEdit(AddRoot, Result, ErrorCode, ErrorMessage));
+
+	TSharedRef<FJsonObject> AddMesh = MakeShared<FJsonObject>();
+	AddMesh->SetStringField(TEXT("operation"), TEXT("addComponent"));
+	AddMesh->SetStringField(TEXT("assetPath"), AssetPath);
+	AddMesh->SetStringField(TEXT("componentClass"), TEXT("/Script/Engine.StaticMeshComponent"));
+	AddMesh->SetStringField(TEXT("componentName"), TEXT("WeaponMesh"));
+	AddMesh->SetStringField(TEXT("parentComponentName"), TEXT("WeaponRoot"));
+	AddMesh->SetStringField(TEXT("attachSocketName"), TEXT("GripSocket"));
+	TestTrue(
+		TEXT("addComponent child succeeds"),
+		UEAgentKitBlueprintStructEditExperimental::TryApplyStructEdit(AddMesh, Result, ErrorCode, ErrorMessage));
+
+	// 2. reparentComponent cycle refusal (cannot reparent WeaponRoot under its child WeaponMesh)
+	TSharedRef<FJsonObject> BadReparent = MakeShared<FJsonObject>();
+	BadReparent->SetStringField(TEXT("operation"), TEXT("reparentComponent"));
+	BadReparent->SetStringField(TEXT("assetPath"), AssetPath);
+	BadReparent->SetStringField(TEXT("componentName"), TEXT("WeaponRoot"));
+	BadReparent->SetStringField(TEXT("newParentComponentName"), TEXT("WeaponMesh"));
+	TestFalse(
+		TEXT("cyclic reparentComponent is refused"),
+		UEAgentKitBlueprintStructEditExperimental::TryApplyStructEdit(BadReparent, Result, ErrorCode, ErrorMessage));
+	TestEqual(TEXT("cycle error code"), ErrorCode, FString(TEXT("blueprint-struct-component-cycle")));
+
+	// 3. removeComponent refuses deleting parent with children unless promoteChildren=true
+	TSharedRef<FJsonObject> BadDelete = MakeShared<FJsonObject>();
+	BadDelete->SetStringField(TEXT("operation"), TEXT("removeComponent"));
+	BadDelete->SetStringField(TEXT("assetPath"), AssetPath);
+	BadDelete->SetStringField(TEXT("componentName"), TEXT("WeaponRoot"));
+	TestFalse(
+		TEXT("removeComponent with children refused by default"),
+		UEAgentKitBlueprintStructEditExperimental::TryApplyStructEdit(BadDelete, Result, ErrorCode, ErrorMessage));
+	TestEqual(TEXT("has-children error code"), ErrorCode, FString(TEXT("blueprint-struct-component-has-children")));
+
+	BadDelete->SetBoolField(TEXT("promoteChildren"), true);
+	TestTrue(
+		TEXT("removeComponent with promoteChildren=true succeeds"),
+		UEAgentKitBlueprintStructEditExperimental::TryApplyStructEdit(BadDelete, Result, ErrorCode, ErrorMessage));
+
+	// 4. addInterface & removeInterface (native BlendableInterface)
+	TSharedRef<FJsonObject> AddIface = MakeShared<FJsonObject>();
+	AddIface->SetStringField(TEXT("operation"), TEXT("addInterface"));
+	AddIface->SetStringField(TEXT("assetPath"), AssetPath);
+	AddIface->SetStringField(TEXT("interfaceClass"), TEXT("/Script/Engine.BlendableInterface"));
+	TestTrue(
+		TEXT("addInterface succeeds"),
+		UEAgentKitBlueprintStructEditExperimental::TryApplyStructEdit(AddIface, Result, ErrorCode, ErrorMessage));
+
+	TSharedRef<FJsonObject> RemoveIface = MakeShared<FJsonObject>();
+	RemoveIface->SetStringField(TEXT("operation"), TEXT("removeInterface"));
+	RemoveIface->SetStringField(TEXT("assetPath"), AssetPath);
+	RemoveIface->SetStringField(TEXT("interfaceClass"), TEXT("/Script/Engine.BlendableInterface"));
+	TestTrue(
+		TEXT("removeInterface succeeds"),
+		UEAgentKitBlueprintStructEditExperimental::TryApplyStructEdit(RemoveIface, Result, ErrorCode, ErrorMessage));
+	return true;
+}
+
 #endif

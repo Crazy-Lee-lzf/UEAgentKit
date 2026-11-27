@@ -407,6 +407,175 @@ def build_remove_local_variable_params(
     return params
 
 
+def _check_safe_class_path(value: Any, label: str) -> str:
+    if (
+        not isinstance(value, str)
+        or not value
+        or len(value) > 512
+        or not (value.startswith("/Script/") or value.startswith("/Game/"))
+        or "\\" in value
+        or ".." in value
+        or any(ord(ch) < 32 or ord(ch) == 0x7F for ch in value)
+    ):
+        raise BlueprintStructEditError(
+            "blueprint-struct-invalid-parameters",
+            f"{label} must be a valid /Script/... or /Game/... class path.",
+        )
+    return value
+
+
+def build_add_component_params(
+    *,
+    asset_path: str,
+    component_class: str,
+    component_name: str,
+    parent_component_name: str = "",
+    attach_socket_name: str = "",
+    is_scene_root: bool = False,
+) -> dict[str, Any]:
+    normalized_asset = _check_game_blueprint_path(asset_path)
+    normalized_class = _check_safe_class_path(component_class, "component_class")
+    normalized_name = _check_identifier(
+        component_name, "component_name", forbid_reserved_pins=True
+    )
+    if not isinstance(is_scene_root, bool):
+        raise BlueprintStructEditError(
+            "blueprint-struct-invalid-parameters",
+            "is_scene_root must be a boolean.",
+        )
+    if not isinstance(parent_component_name, str) or len(parent_component_name) > 64:
+        raise BlueprintStructEditError(
+            "blueprint-struct-invalid-parameters",
+            "parent_component_name must be a string of at most 64 characters.",
+        )
+    if not isinstance(attach_socket_name, str) or len(attach_socket_name) > 64:
+        raise BlueprintStructEditError(
+            "blueprint-struct-invalid-parameters",
+            "attach_socket_name must be a string of at most 64 characters.",
+        )
+    if is_scene_root and parent_component_name:
+        raise BlueprintStructEditError(
+            "blueprint-struct-invalid-parameters",
+            "is_scene_root=true cannot be combined with parent_component_name.",
+        )
+    params: dict[str, Any] = {
+        "operation": "addComponent",
+        "assetPath": normalized_asset,
+        "componentClass": normalized_class,
+        "componentName": normalized_name,
+    }
+    if parent_component_name:
+        params["parentComponentName"] = parent_component_name
+    if attach_socket_name:
+        params["attachSocketName"] = attach_socket_name
+    if is_scene_root:
+        params["isSceneRoot"] = True
+    return params
+
+
+def build_remove_component_params(
+    *,
+    asset_path: str,
+    component_name: str,
+    promote_children: bool = False,
+    reparent_children_to: str = "",
+) -> dict[str, Any]:
+    normalized_asset = _check_game_blueprint_path(asset_path)
+    normalized_name = _check_identifier(component_name, "component_name")
+    if not isinstance(promote_children, bool):
+        raise BlueprintStructEditError(
+            "blueprint-struct-invalid-parameters",
+            "promote_children must be a boolean.",
+        )
+    if not isinstance(reparent_children_to, str) or len(reparent_children_to) > 64:
+        raise BlueprintStructEditError(
+            "blueprint-struct-invalid-parameters",
+            "reparent_children_to must be a string of at most 64 characters.",
+        )
+    params: dict[str, Any] = {
+        "operation": "removeComponent",
+        "assetPath": normalized_asset,
+        "componentName": normalized_name,
+    }
+    if promote_children:
+        params["promoteChildren"] = True
+    if reparent_children_to:
+        params["reparentChildrenTo"] = reparent_children_to
+    return params
+
+
+def build_reparent_component_params(
+    *,
+    asset_path: str,
+    component_name: str,
+    new_parent_component_name: str = "",
+    attach_socket_name: str | None = None,
+) -> dict[str, Any]:
+    normalized_asset = _check_game_blueprint_path(asset_path)
+    normalized_name = _check_identifier(component_name, "component_name")
+    if not isinstance(new_parent_component_name, str) or len(new_parent_component_name) > 64:
+        raise BlueprintStructEditError(
+            "blueprint-struct-invalid-parameters",
+            "new_parent_component_name must be a string of at most 64 characters.",
+        )
+    if new_parent_component_name and new_parent_component_name.lower() == normalized_name.lower():
+        raise BlueprintStructEditError(
+            "blueprint-struct-component-cycle",
+            f"Component '{normalized_name}' cannot be reparented to itself.",
+        )
+    params: dict[str, Any] = {
+        "operation": "reparentComponent",
+        "assetPath": normalized_asset,
+        "componentName": normalized_name,
+        "newParentComponentName": new_parent_component_name,
+    }
+    if attach_socket_name is not None:
+        if not isinstance(attach_socket_name, str) or len(attach_socket_name) > 64:
+            raise BlueprintStructEditError(
+                "blueprint-struct-invalid-parameters",
+                "attach_socket_name must be a string of at most 64 characters.",
+            )
+        params["attachSocketName"] = attach_socket_name
+    return params
+
+
+def build_add_interface_params(
+    *,
+    asset_path: str,
+    interface_class: str,
+) -> dict[str, Any]:
+    normalized_asset = _check_game_blueprint_path(asset_path)
+    normalized_interface = _check_safe_class_path(interface_class, "interface_class")
+    return {
+        "operation": "addInterface",
+        "assetPath": normalized_asset,
+        "interfaceClass": normalized_interface,
+    }
+
+
+def build_remove_interface_params(
+    *,
+    asset_path: str,
+    interface_class: str,
+    preserve_functions: bool = False,
+) -> dict[str, Any]:
+    normalized_asset = _check_game_blueprint_path(asset_path)
+    normalized_interface = _check_safe_class_path(interface_class, "interface_class")
+    if not isinstance(preserve_functions, bool):
+        raise BlueprintStructEditError(
+            "blueprint-struct-invalid-parameters",
+            "preserve_functions must be a boolean.",
+        )
+    params: dict[str, Any] = {
+        "operation": "removeInterface",
+        "assetPath": normalized_asset,
+        "interfaceClass": normalized_interface,
+    }
+    if preserve_functions:
+        params["preserveFunctions"] = True
+    return params
+
+
 def register_blueprint_struct_edit_handlers(
     *,
     live_editor_service: Any,
@@ -598,21 +767,149 @@ def register_blueprint_struct_edit_handlers(
         ) as exc:
             return error_response("ue_blueprint_edit", exc, read_only=False)
 
+    def ue_blueprint_add_component(
+        asset_path: str,
+        component_class: str,
+        component_name: str,
+        parent_component_name: str = "",
+        attach_socket_name: str = "",
+        is_scene_root: bool = False,
+    ) -> dict[str, Any]:
+        try:
+            params = build_add_component_params(
+                asset_path=asset_path,
+                component_class=component_class,
+                component_name=component_name,
+                parent_component_name=parent_component_name,
+                attach_socket_name=attach_socket_name,
+                is_scene_root=is_scene_root,
+            )
+            return _call("ue_blueprint_edit", params)
+        except (
+            LiveEditorError,
+            BlueprintStructEditError,
+            FileNotFoundError,
+            OSError,
+            ValueError,
+            RuntimeError,
+        ) as exc:
+            return error_response("ue_blueprint_edit", exc, read_only=False)
+
+    def ue_blueprint_remove_component(
+        asset_path: str,
+        component_name: str,
+        promote_children: bool = False,
+        reparent_children_to: str = "",
+    ) -> dict[str, Any]:
+        try:
+            params = build_remove_component_params(
+                asset_path=asset_path,
+                component_name=component_name,
+                promote_children=promote_children,
+                reparent_children_to=reparent_children_to,
+            )
+            return _call("ue_blueprint_edit", params)
+        except (
+            LiveEditorError,
+            BlueprintStructEditError,
+            FileNotFoundError,
+            OSError,
+            ValueError,
+            RuntimeError,
+        ) as exc:
+            return error_response("ue_blueprint_edit", exc, read_only=False)
+
+    def ue_blueprint_reparent_component(
+        asset_path: str,
+        component_name: str,
+        new_parent_component_name: str = "",
+        attach_socket_name: str | None = None,
+    ) -> dict[str, Any]:
+        try:
+            params = build_reparent_component_params(
+                asset_path=asset_path,
+                component_name=component_name,
+                new_parent_component_name=new_parent_component_name,
+                attach_socket_name=attach_socket_name,
+            )
+            return _call("ue_blueprint_edit", params)
+        except (
+            LiveEditorError,
+            BlueprintStructEditError,
+            FileNotFoundError,
+            OSError,
+            ValueError,
+            RuntimeError,
+        ) as exc:
+            return error_response("ue_blueprint_edit", exc, read_only=False)
+
+    def ue_blueprint_add_interface(
+        asset_path: str,
+        interface_class: str,
+    ) -> dict[str, Any]:
+        try:
+            params = build_add_interface_params(
+                asset_path=asset_path,
+                interface_class=interface_class,
+            )
+            return _call("ue_blueprint_edit", params)
+        except (
+            LiveEditorError,
+            BlueprintStructEditError,
+            FileNotFoundError,
+            OSError,
+            ValueError,
+            RuntimeError,
+        ) as exc:
+            return error_response("ue_blueprint_edit", exc, read_only=False)
+
+    def ue_blueprint_remove_interface(
+        asset_path: str,
+        interface_class: str,
+        preserve_functions: bool = False,
+    ) -> dict[str, Any]:
+        try:
+            params = build_remove_interface_params(
+                asset_path=asset_path,
+                interface_class=interface_class,
+                preserve_functions=preserve_functions,
+            )
+            return _call("ue_blueprint_edit", params)
+        except (
+            LiveEditorError,
+            BlueprintStructEditError,
+            FileNotFoundError,
+            OSError,
+            ValueError,
+            RuntimeError,
+        ) as exc:
+            return error_response("ue_blueprint_edit", exc, read_only=False)
+
     handler_sink["ue_blueprint_create_function"] = ue_blueprint_create_function
     handler_sink["ue_blueprint_edit_function"] = ue_blueprint_edit_function
     handler_sink["ue_blueprint_remove_function"] = ue_blueprint_remove_function
     handler_sink["ue_blueprint_create_local_variable"] = ue_blueprint_create_local_variable
     handler_sink["ue_blueprint_remove_local_variable"] = ue_blueprint_remove_local_variable
+    handler_sink["ue_blueprint_add_component"] = ue_blueprint_add_component
+    handler_sink["ue_blueprint_remove_component"] = ue_blueprint_remove_component
+    handler_sink["ue_blueprint_reparent_component"] = ue_blueprint_reparent_component
+    handler_sink["ue_blueprint_add_interface"] = ue_blueprint_add_interface
+    handler_sink["ue_blueprint_remove_interface"] = ue_blueprint_remove_interface
 
 
 __all__ = [
     "BlueprintStructEditError",
     "STRUCT_EDIT_CAPABILITY",
     "STRUCT_EDIT_METHOD",
+    "build_add_component_params",
+    "build_add_interface_params",
     "build_create_function_params",
     "build_create_local_variable_params",
     "build_edit_function_params",
+    "build_remove_component_params",
     "build_remove_function_params",
+    "build_remove_interface_params",
     "build_remove_local_variable_params",
+    "build_reparent_component_params",
     "register_blueprint_struct_edit_handlers",
 ]

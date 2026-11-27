@@ -10,9 +10,12 @@
 
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "Components/ActorComponent.h"
+#include "EdGraph/EdGraph.h"
 #include "Editor.h"
 #include "Engine/Blueprint.h"
+#include "Engine/SCS_Node.h"
 #include "Engine/Selection.h"
+#include "Engine/SimpleConstructionScript.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
 #include "HAL/FileManager.h"
@@ -339,6 +342,69 @@ namespace UEAgentKitEditorBridgePrivate
 		Item->SetNumberField(TEXT("ubergraphCount"), Blueprint->UbergraphPages.Num());
 		Item->SetNumberField(TEXT("functionGraphCount"), Blueprint->FunctionGraphs.Num());
 		Item->SetNumberField(TEXT("macroGraphCount"), Blueprint->MacroGraphs.Num());
+
+		// Phase B4: expose graph GUIDs, SCS component tree, and implemented interfaces
+		// additively so live inspection gives Agents a zero-guesswork structural view.
+		auto DescribeGraphs = [](const TArray<TObjectPtr<UEdGraph>>& Graphs) -> TArray<TSharedPtr<FJsonValue>>
+		{
+			TArray<TSharedPtr<FJsonValue>> Out;
+			for (const TObjectPtr<UEdGraph>& GraphPtr : Graphs)
+			{
+				if (const UEdGraph* Graph = GraphPtr.Get())
+				{
+					TSharedRef<FJsonObject> Obj = MakeShared<FJsonObject>();
+					Obj->SetStringField(TEXT("name"), Graph->GetName());
+					Obj->SetStringField(TEXT("graphGuid"), Graph->GraphGuid.ToString(EGuidFormats::DigitsWithHyphensLower));
+					Obj->SetNumberField(TEXT("nodeCount"), Graph->Nodes.Num());
+					Out.Add(MakeShared<FJsonValueObject>(Obj));
+				}
+			}
+			return Out;
+		};
+		Item->SetArrayField(TEXT("ubergraphPages"), DescribeGraphs(Blueprint->UbergraphPages));
+		Item->SetArrayField(TEXT("functionGraphs"), DescribeGraphs(Blueprint->FunctionGraphs));
+
+		TArray<TSharedPtr<FJsonValue>> InterfaceEntries;
+		for (const FBPInterfaceDescription& IfaceDesc : Blueprint->ImplementedInterfaces)
+		{
+			if (IfaceDesc.Interface != nullptr)
+			{
+				TSharedRef<FJsonObject> IfaceObj = MakeShared<FJsonObject>();
+				IfaceObj->SetStringField(TEXT("interfaceClass"), IfaceDesc.Interface->GetPathName());
+				IfaceObj->SetArrayField(TEXT("graphs"), DescribeGraphs(IfaceDesc.Graphs));
+				InterfaceEntries.Add(MakeShared<FJsonValueObject>(IfaceObj));
+			}
+		}
+		Item->SetArrayField(TEXT("implementedInterfaces"), InterfaceEntries);
+
+		TArray<TSharedPtr<FJsonValue>> ComponentEntries;
+		if (const USimpleConstructionScript* SCS = Blueprint->SimpleConstructionScript)
+		{
+			for (USCS_Node* Node : SCS->GetAllNodes())
+			{
+				if (Node == nullptr)
+				{
+					continue;
+				}
+				const USCS_Node* ParentNode = SCS->FindParentNode(Node);
+				TSharedRef<FJsonObject> CompObj = MakeShared<FJsonObject>();
+				CompObj->SetStringField(TEXT("variableName"), Node->GetVariableName().ToString());
+				CompObj->SetStringField(
+					TEXT("componentClass"),
+					Node->ComponentClass != nullptr ? Node->ComponentClass->GetPathName() : FString());
+				CompObj->SetStringField(TEXT("variableGuid"), Node->VariableGuid.ToString(EGuidFormats::DigitsWithHyphensLower));
+				CompObj->SetStringField(
+					TEXT("parentName"),
+					ParentNode != nullptr ? ParentNode->GetVariableName().ToString() : FString());
+				CompObj->SetStringField(
+					TEXT("attachSocketName"),
+					Node->AttachToName.IsNone() ? FString() : Node->AttachToName.ToString());
+				CompObj->SetBoolField(TEXT("isRoot"), Node->IsRootNode());
+				CompObj->SetBoolField(TEXT("isDefaultSceneRoot"), Node == SCS->GetDefaultSceneRootNode());
+				ComponentEntries.Add(MakeShared<FJsonValueObject>(CompObj));
+			}
+		}
+		Item->SetArrayField(TEXT("components"), ComponentEntries);
 		return Item;
 	}
 

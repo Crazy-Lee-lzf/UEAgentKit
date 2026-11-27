@@ -1241,6 +1241,33 @@ BLUEPRINT_EDIT_ACTIONS: dict[str, tuple[str, tuple[str, ...]]] = {
         "ue_blueprint_remove_local_variable",
         ("asset_path", "name", "function_name", "graph_guid"),
     ),
+    "add_component": (
+        "ue_blueprint_add_component",
+        (
+            "asset_path",
+            "component_class",
+            "component_name",
+            "parent_component_name",
+            "attach_socket_name",
+            "is_scene_root",
+        ),
+    ),
+    "remove_component": (
+        "ue_blueprint_remove_component",
+        ("asset_path", "component_name", "promote_children", "reparent_children_to"),
+    ),
+    "reparent_component": (
+        "ue_blueprint_reparent_component",
+        ("asset_path", "component_name", "new_parent_component_name", "attach_socket_name"),
+    ),
+    "add_interface": (
+        "ue_blueprint_add_interface",
+        ("asset_path", "interface_class"),
+    ),
+    "remove_interface": (
+        "ue_blueprint_remove_interface",
+        ("asset_path", "interface_class", "preserve_functions"),
+    ),
 }
 
 BLUEPRINT_EDIT_REQUIRED: dict[str, tuple[str, ...]] = {
@@ -1256,6 +1283,11 @@ BLUEPRINT_EDIT_REQUIRED: dict[str, tuple[str, ...]] = {
     "remove_function": ("asset_path",),
     "create_local_variable": ("asset_path", "name", "variable_type"),
     "remove_local_variable": ("asset_path", "name"),
+    "add_component": ("asset_path", "component_class", "component_name"),
+    "remove_component": ("asset_path", "component_name"),
+    "reparent_component": ("asset_path", "component_name"),
+    "add_interface": ("asset_path", "interface_class"),
+    "remove_interface": ("asset_path", "interface_class"),
 }
 
 
@@ -1372,8 +1404,18 @@ def register_blueprint_edit_tool(
         container_type: str | None = None,
         value_type: str | None = None,
         default_value: str | None = None,
+        component_class: str | None = None,
+        component_name: str | None = None,
+        parent_component_name: str | None = None,
+        new_parent_component_name: str | None = None,
+        attach_socket_name: str | None = None,
+        is_scene_root: bool | None = None,
+        promote_children: bool | None = None,
+        reparent_children_to: str | None = None,
+        interface_class: str | None = None,
+        preserve_functions: bool | None = None,
     ) -> dict[str, Any]:
-        """One Blueprint edit entry point: move_node, move_nodes, begin_session, end_session, save, preview_patch, apply_patch, create_function, edit_function, remove_function, create_local_variable, remove_local_variable."""
+        """One Blueprint edit entry point: move_node, move_nodes, begin_session, end_session, save, preview_patch, apply_patch, create_function, edit_function, remove_function, create_local_variable, remove_local_variable, add_component, remove_component, reparent_component, add_interface, remove_interface."""
 
         try:
             handler_name, params = _dispatch_with_required(
