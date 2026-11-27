@@ -53,7 +53,7 @@
 | `ue_asset_property` | `live-action` | R1 | `set`, `set_reference`, `set_structured`, `apply`, `undo`, `discard` | 通用 UObject 标量/引用/结构化属性 Plan 与 Live 事务 Apply/Undo/Discard |
 | `ue_datatable` | `live-action` | R2 | `set_cell`, `set_row_fields`, `add_row`, `remove_row`, `rename_row` | DataTable 行与单元格 Plan |
 | `ue_live_write` | `live-action` | R2 | `plan_batch`, `apply_batch`, `recover_batch`, `verify`, `verify_fast`, `verify_checkpoint` | 批量 Plan/Apply/整批恢复与独立验证 |
-| `ue_blueprint_edit` | `live-action` | R3 | `move_node`, `move_nodes`, `begin_session`, `end_session`, `save` | 蓝图节点坐标移动（R2/R3 事务会话）与历史兼容保存入口（推荐用 `ue_save_asset`） |
+| `ue_blueprint_edit` | `live-action` | R3 | `move_node`, `move_nodes`, `begin_session`, `end_session`, `save`, `preview_patch`, `apply_patch`, `create_function`, `edit_function`, `remove_function`, `create_local_variable`, `remove_local_variable`, `add_component`, `remove_component`, `reparent_component`, `add_interface`, `remove_interface` | 蓝图结构编辑统一入口：节点布局/会话、原子图 Patch 预览与应用、函数/局部变量、Actor SCS 组件树与实现接口（原子事务，绝不自动 Save） |
 | `ue_change_set` | `live-action` | R3 | `create`, `get`, `save_checkpoint`, `verify_checkpoint` | 多资产变更集日志、检查点保存与独立检验 |
 | `ue_patch` | `workflow` | R2 | `plan`, `state`, `refresh_index` | 底层 Patch Plan（用于高层工具未覆盖的 Operation）、多源状态与快照刷新 |
 

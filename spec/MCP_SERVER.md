@@ -61,7 +61,7 @@
 - `ue_asset_property` [`live-action`, R1]：`set`, `set_reference`, `set_structured`, `apply`, `undo`, `discard`
 - `ue_datatable` [`live-action`, R2]：`set_cell`, `set_row_fields`, `add_row`, `remove_row`, `rename_row`
 - `ue_live_write` [`live-action`, R2]：`plan_batch`, `apply_batch`, `recover_batch`, `verify`, `verify_fast`, `verify_checkpoint`
-- `ue_blueprint_edit` [`live-action`, R3]：`move_node`, `move_nodes`, `begin_session`, `end_session`, `save`
+- `ue_blueprint_edit` [`live-action`, R3]：`move_node`, `move_nodes`, `begin_session`, `end_session`, `save`, `preview_patch`, `apply_patch`, `create_function`, `edit_function`, `remove_function`, `create_local_variable`, `remove_local_variable`, `add_component`, `remove_component`, `reparent_component`, `add_interface`, `remove_interface`
 - `ue_change_set` [`live-action`, R3]：`create`, `get`, `save_checkpoint`, `verify_checkpoint`
 - `ue_patch` [`workflow`, R2]：`plan`, `state`, `refresh_index`
 

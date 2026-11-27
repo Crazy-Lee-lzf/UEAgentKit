@@ -19,30 +19,37 @@
 
 ---
 
-## 2. Experimental GraphPatch & Layout Apply (Dual Opt-In)
+## 2. Blueprint Structural Editing (GraphPatch, Functions, SCS Components & Interfaces)
 
-### Opt-In Gates (`Config/DefaultEngine.ini` `[UEAgentKit]` + Server CLI)
+### Unified Opt-In Gates (`Config/DefaultEngine.ini` `[UEAgentKit]` + Server CLI)
 
 | Capability | MCP Server Flag | Project INI Setting |
 |---|---|---|
-| Atomic Blueprint Patch | `--enable-experimental-graphpatch-edit` | `ExperimentalGraphPatchEdit=True` |
-| General Action Registry node spawn | `--enable-experimental-node-spawn` (add-on) | `ExperimentalNodeSpawn=True` |
+| Blueprint structural editing (GraphPatch + Action Registry node spawn + Functions/SCS/Interfaces) | Enabled by default in `--mode dev`, or explicit `--enable-experimental-graphpatch-edit --enable-experimental-node-spawn` | **`BlueprintStructuralEdit=True`** (backward-compatible with legacy `ExperimentalGraphPatchEdit=True` / `ExperimentalNodeSpawn=True`) |
 | Graph Layout Apply/Save | `--enable-experimental-graph-layout-apply` | `ExperimentalGraphLayoutApply=True` |
 
-Verify availability first via `ue_get_capabilities` (`experimentalAtomicPatch.available` / `experimentalGraphLayoutApply.available`).
+Verify availability via `ue_get_capabilities`, and read graph GUIDs (`ubergraphPages`, `functionGraphs`), SCS `components`, and `implementedInterfaces` directly from `ue_inspect_asset_live`.
 
-### Supported Atomic Patch Operations (Max `16` per patch)
+### Supported Atomic Patch Operations (Max `64` ops / `32` nodes / `64` edges / `16` variables or removals per patch)
 
-- `setPinDefault`, `createVariable`, `createNode` (primitives, plus `actionId` from `ue_search_node_actions` when `ExperimentalNodeSpawn` is enabled), `connect`, `disconnect`, `rewirePin`, `removeNode`.
+- **Continuous multi-turn editing**: dirty Blueprints are accepted across consecutive patches without intermediate saves, and `(assetPath, graphGuid)` resolves unfocused EventGraphs and FunctionGraphs directly.
+- **10 operation kinds**: `setPinDefault`, `createVariable`, `removeVariable`, `createNode` (primitives, full-type member & function-local `variable_get`/`variable_set`, and `actionId` covering `callFunction` incl. WorldContext and EventGraph Latent actions like `Delay`, `cast`, `macro`, `special`, `makeStruct`, `breakStruct`), `createCustomEvent`, `createEvent`, `connect` (with optional `replaceExisting: true`), `disconnect`, `rewirePin`, and generalized `removeNode` (up to 16 incident edges).
+
+### Structural Facade Actions (`ue_blueprint_edit`)
+
+- **Functions & locals**: `create_function`, `edit_function`, `remove_function`, `create_local_variable`, `remove_local_variable`.
+- **Actor SCS component tree**: `add_component`, `remove_component`, `reparent_component`.
+- **Blueprint interfaces**: `add_interface`, `remove_interface`.
 
 ### Execution Flow
 
 ```text
-  1. ue_focus_blueprint_graph / focus graph tab in Editor
-  2. ue_preview_blueprint_patch_experimental   [R0: binds live fingerprints -> planId + confirmation]
-  3. ue_apply_blueprint_patch_experimental     [R2: single FScopedTransaction, full rollback on failure]
-  4. ue_compile_blueprint + ue_validate_asset
-  5. ue_save_blueprint_patch_experimental      [R3: explicit save with post-apply fingerprint check]
+  1. ue_inspect_asset_live / ue_get_blueprint_graph_context
+  2. ue_blueprint_edit(action="create_function" | "add_component" | "add_interface" | ...) [optional]
+  3. ue_blueprint_edit(action="preview_patch", ...)   [R0: binds live fingerprints -> planId + confirmation]
+  4. ue_blueprint_edit(action="apply_patch", ...)     [R2: single FScopedTransaction, multi-turn dirty OK]
+  5. ue_compile_blueprint + ue_validate_asset
+  6. ue_save_asset(asset_path, mode="Preview" -> "Commit") [R3: explicit single-package save]
 ```
 
 Example read-only preview payload (`ue_preview_blueprint_patch_experimental`):

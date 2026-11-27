@@ -26,7 +26,7 @@ AI-Native UE 开发环境围绕三类**正交且互补的事实源**运转：
 |---|---|---|
 | **0.4–0.9.0 基线** | 已发布 | 离线只读索引（Blueprint/Asset/C++/Reflection）、Live Editor Bridge、PIE 只读、DataTable/Material/Niagara、P4 协助与原子 GraphPatch 原型 |
 | **0.10.0 架构整合** | 当前发布 | 移除离线写盘 Commandlet 与专用动画族；双模块插件（`UEAgentKitEditor` + `UEAgentKitEditorTests`）；工具面整合为 67 个工具 / 10 个聚合 Facade；R0–R3 风险分级与 `--mode dev/read/live/ci`；`policyMode: "directory"`；Project Memory v8 实时召回与多资产 `LiveAssetOverlay`；`ue-agent doctor` |
-| **0.11+ 下一阶段演进** | 计划中 | **资产全生命周期（Create / Duplicate / Rename / Delete）**、**蓝图结构编辑（节点 / 连线 / 组件 / 函数）**，以及 UE 5.6 完整真机闭环复验与 UE 5.7 原生实测认证 |
+| **0.11 蓝图结构编辑（开发中）** | 开发中 | **蓝图结构深度编辑 B1–B4 已落地**（多轮脏包编辑、高频 K2 节点/事件/全类型与容器变量、函数与局部变量、Actor SCS 组件树与蓝图接口，统一 `[UEAgentKit] BlueprintStructuralEdit=True` 门禁与 `ue_blueprint_edit` Facade）；后续推进 UE 5.6 完整真机闭环复验与 UE 5.7 原生实测认证 |
 
 ---
 

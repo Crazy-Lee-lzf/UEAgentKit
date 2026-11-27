@@ -61,9 +61,11 @@
 - **单/多属性与 Niagara**：`editor.applyAssetPropertyLive`、`editor.undoAssetPropertyLive`、`editor.discardAssetPropertyLive`、`editor.verifyAssetPropertyLiveFast`、`editor.setNiagaraModuleInput`
 - **节点坐标移动**：`editor.beginBlueprintEditSession`、`editor.moveBlueprintNode`、`editor.moveBlueprintNodes`、`editor.endBlueprintEditSession`
 - **显式授权保存（R3）**：`editor.saveAuthorizedAsset`（强制校验单包 `/Game/` 路径、包脏状态与确认收据，**永不 Save All**）
-- **实验性图编辑与布局（默认关闭，双门禁）**：
+- **蓝图结构编辑与布局（统一门禁 `[UEAgentKit] BlueprintStructuralEdit=True`，向后兼容旧实验开关）**：
   - `editor.focusBlueprintGraph`
-  - `editor.previewBlueprintPatchExperimental` / `editor.applyBlueprintPatchExperimental` / `editor.saveBlueprintPatchExperimental`
+  - `editor.previewBlueprintPatchExperimental` / `editor.applyBlueprintPatchExperimental` / `editor.saveBlueprintPatchExperimental`（支持 10 种原子操作、多轮脏包连续修改、`replaceExisting` 换线与泛化删节点）
+  - `editor.applyBlueprintStructEdit`（覆盖 `createFunction`、`editFunctionSignature`、`removeFunction`、`createLocalVariable`、`removeLocalVariable`、`addComponent`、`removeComponent`、`reparentComponent`、`addInterface`、`removeInterface`）
   - `editor.applyBlueprintGraphLayoutExperimental` / `editor.saveBlueprintGraphLayoutExperimental`
+  - `editor.inspectAssetLive` 针对 Blueprint 额外返回 `ubergraphPages`、`functionGraphs`、`implementedInterfaces` 与 `components`（SCS 组件树）。
 
 > 运行安全不变量：任何时候 PIE 处于运行态时拒绝持久化或破坏性资产修改；每次写入均在单次 `FScopedTransaction` 中完成并自动校验可读回。

@@ -24,7 +24,7 @@ Current version: **0.10.0** (`pyproject.toml` and `Plugin/UEAgentKit/UEAgentKit.
 |---|---|---|
 | **0.4–0.9.0 Baseline** | Released | Read-only asset/C++/reflection indexing, Live Editor Bridge, read-only PIE, DataTable/Material/Niagara writes, advisory P4, experimental atomic Blueprint patch |
 | **0.10.0 Consolidation** | Current Release | Removed offline write Commandlets and specialized animation families; split plugin into `UEAgentKitEditor` + `UEAgentKitEditorTests`; consolidated MCP surface to 67 exposed tools / 10 facades; R0–R3 risk tiers & `--mode dev/read/live/ci`; `policyMode: "directory"`; Project Memory v8 real-time recall & multi-asset `LiveAssetOverlay`; `ue-agent doctor` |
-| **0.11+ Next Capabilities** | Planned | **Bounded asset lifecycle (Create / Duplicate / Rename / Delete)**, **Blueprint structural editing (nodes / wiring / components / functions)**, plus full UE 5.6 live-Editor acceptance re-verification and UE 5.7 native testing |
+| **0.11 Blueprint Structural Editing (In Progress)** | In Progress | **Blueprint structural editing Phases B1–B4 implemented** (continuous multi-turn dirty-package patching, high-frequency K2 nodes/events/full variable types & containers, functions & local variables, Actor SCS component tree & Blueprint interfaces behind unified `[UEAgentKit] BlueprintStructuralEdit=True` gate and `ue_blueprint_edit` facade); next: full live UE 5.6 interactive smoke testing and native UE 5.7 verification |
 
 ---
 

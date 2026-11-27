@@ -33,7 +33,7 @@
 | **PIE 运行期诊断** | **可用（严格只读，R0）** | `ue_pie` 支持 Server/Client World、Actor、Transform、NetRole、组件与受限标量（含声明类来源）；**不支持启动/停止 PIE 或注入输入/改值**。 |
 | **DataTable / DataAsset / 材质 / 蓝图属性** | **可用（需启用写入，R1/R2）** | `ue_set_property`、`ue_asset_property`、`ue_datatable`、`ue_live_write`、`ue_set_niagara_module_input`；在 Editor 原子事务内执行，**不自动 Save**。 |
 | **显式 Save 与独立验证** | **可用（R3）** | 顶层 `ue_save_asset`（默认 `verification_mode="resident"` 不拉起子进程）与 `ue_change_set` 检验点；单包备份、恢复点与按需独立进程验证。 |
-| **实验性蓝图图修改与自动布局** | **默认关闭（R0/R2/R3）** | 需服务端 `--enable-experimental-graphpatch-edit` / `--enable-experimental-graph-layout-apply` 与工程 `[UEAgentKit]` INI **双重开启**。 |
+| **蓝图结构编辑与自动布局** | **需开启开关（R0/R2/R3）** | 统一工程开关 `[UEAgentKit] BlueprintStructuralEdit=True`（向后兼容旧 `ExperimentalGraphPatchEdit`/`ExperimentalNodeSpawn`）；`--mode dev` 默认启用蓝图结构编辑。通过 `ue_blueprint_edit` Facade 与原子 Patch 支持连续多轮脏包编辑、高频 K2 节点（宏/Make&BreakStruct/Select/Promotable/Knot/Latent/WorldContext）、自定义与继承事件、全类型与容器变量、函数/局部变量、SCS 组件树与蓝图接口。 |
 | **Project Memory v8** | **可用（R0/R1）** | 需 `--enable-project-memory`（或 `--mode read|live`）与有效索引构建出的 `projectKey`；支持 Knowledge Web UI 本地只读浏览。 |
 | **Perforce 协作辅助** | **可用（需启用源控，R0/R3）** | 支持只读状态/变更列表查看、按需准备写入与受限纯文本冲突解决；**P4 submit / revert / delete 与二进制 `.uasset`/`.umap` resolve 永远由人执行**。 |
 
