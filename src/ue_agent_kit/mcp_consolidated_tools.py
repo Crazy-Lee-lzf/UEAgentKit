@@ -1189,6 +1189,58 @@ BLUEPRINT_EDIT_ACTIONS: dict[str, tuple[str, tuple[str, ...]]] = {
         "ue_apply_blueprint_patch_experimental",
         ("plan_id", "asset_path", "graph_guid", "operations", "confirmation"),
     ),
+    "create_function": (
+        "ue_blueprint_create_function",
+        (
+            "asset_path",
+            "function_name",
+            "inputs",
+            "outputs",
+            "is_pure",
+            "is_const",
+            "access_specifier",
+            "category",
+            "tooltip",
+        ),
+    ),
+    "edit_function": (
+        "ue_blueprint_edit_function",
+        (
+            "asset_path",
+            "function_name",
+            "graph_guid",
+            "add_inputs",
+            "remove_inputs",
+            "add_outputs",
+            "remove_outputs",
+            "is_pure",
+            "is_const",
+            "access_specifier",
+            "category",
+            "tooltip",
+        ),
+    ),
+    "remove_function": (
+        "ue_blueprint_remove_function",
+        ("asset_path", "function_name", "graph_guid"),
+    ),
+    "create_local_variable": (
+        "ue_blueprint_create_local_variable",
+        (
+            "asset_path",
+            "name",
+            "variable_type",
+            "function_name",
+            "graph_guid",
+            "container_type",
+            "value_type",
+            "default_value",
+        ),
+    ),
+    "remove_local_variable": (
+        "ue_blueprint_remove_local_variable",
+        ("asset_path", "name", "function_name", "graph_guid"),
+    ),
 }
 
 BLUEPRINT_EDIT_REQUIRED: dict[str, tuple[str, ...]] = {
@@ -1199,6 +1251,11 @@ BLUEPRINT_EDIT_REQUIRED: dict[str, tuple[str, ...]] = {
     "save": ("asset_path",),
     "preview_patch": ("asset_path", "graph_guid", "operations"),
     "apply_patch": ("plan_id", "asset_path", "graph_guid", "operations"),
+    "create_function": ("asset_path", "function_name"),
+    "edit_function": ("asset_path",),
+    "remove_function": ("asset_path",),
+    "create_local_variable": ("asset_path", "name", "variable_type"),
+    "remove_local_variable": ("asset_path", "name"),
 }
 
 
@@ -1298,8 +1355,25 @@ def register_blueprint_edit_tool(
         verification_mode: str | None = None,
         operations: list[dict[str, Any]] | None = None,
         plan_id: str | None = None,
+        function_name: str | None = None,
+        inputs: list[dict[str, Any]] | None = None,
+        outputs: list[dict[str, Any]] | None = None,
+        add_inputs: list[dict[str, Any]] | None = None,
+        remove_inputs: list[str] | None = None,
+        add_outputs: list[dict[str, Any]] | None = None,
+        remove_outputs: list[str] | None = None,
+        is_pure: bool | None = None,
+        is_const: bool | None = None,
+        access_specifier: str | None = None,
+        category: str | None = None,
+        tooltip: str | None = None,
+        name: str | None = None,
+        variable_type: str | None = None,
+        container_type: str | None = None,
+        value_type: str | None = None,
+        default_value: str | None = None,
     ) -> dict[str, Any]:
-        """One Blueprint edit entry point: move_node, move_nodes, begin_session, end_session, save, preview_patch, apply_patch."""
+        """One Blueprint edit entry point: move_node, move_nodes, begin_session, end_session, save, preview_patch, apply_patch, create_function, edit_function, remove_function, create_local_variable, remove_local_variable."""
 
         try:
             handler_name, params = _dispatch_with_required(

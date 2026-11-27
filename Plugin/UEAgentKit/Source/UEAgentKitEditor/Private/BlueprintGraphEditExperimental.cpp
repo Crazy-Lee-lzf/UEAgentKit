@@ -24,6 +24,7 @@
 #include "K2Node_CustomEvent.h"
 #include "K2Node_Event.h"
 #include "K2Node_ExecutionSequence.h"
+#include "K2Node_FunctionEntry.h"
 #include "K2Node_IfThenElse.h"
 #include "K2Node_Variable.h"
 #include "K2Node_VariableGet.h"
@@ -85,6 +86,7 @@ namespace
 		// node is bound to one existing top-level member variable by GUID, name
 		// and one of the four primitive types the rest of this slice supports.
 		bool bVariableAccessor = false;
+		bool bLocalVariable = false;
 		FString VariableName;
 		FString VariableGuid;
 		FString VariableType;
@@ -348,13 +350,54 @@ namespace
 				|| Blueprint->MacroGraphs.Contains(Graph));
 	}
 
+	const FBPVariableDescription* FindLocalVariableDescription(
+		UEdGraph* Graph,
+		const FGuid& VarGuid,
+		const FString& VarName,
+		bool& OutNameSeenWithOtherGuid,
+		FString& OutMismatchedName)
+	{
+		OutNameSeenWithOtherGuid = false;
+		OutMismatchedName.Reset();
+		if (Graph == nullptr)
+		{
+			return nullptr;
+		}
+		for (UEdGraphNode* Node : Graph->Nodes)
+		{
+			const UK2Node_FunctionEntry* Entry = Cast<UK2Node_FunctionEntry>(Node);
+			if (Entry == nullptr)
+			{
+				continue;
+			}
+			for (const FBPVariableDescription& LocalVar : Entry->LocalVariables)
+			{
+				if (LocalVar.VarGuid == VarGuid)
+				{
+					if (!LocalVar.VarName.ToString().Equals(VarName, ESearchCase::CaseSensitive))
+					{
+						OutMismatchedName = LocalVar.VarName.ToString();
+						return nullptr;
+					}
+					return &LocalVar;
+				}
+				if (LocalVar.VarName.ToString().Equals(VarName, ESearchCase::CaseSensitive))
+				{
+					OutNameSeenWithOtherGuid = true;
+				}
+			}
+		}
+		return nullptr;
+	}
+
 	/**
-	 * Resolve one existing member variable and fill the exact engine pin
-	 * contract.  Nothing here mutates the Blueprint or the graph.
+	 * Resolve one existing member variable (or function local variable when Graph
+	 * is a FunctionGraph) and fill the exact engine pin contract.  Read-only.
 	 */
 	bool ResolveVariableNode(
 		FNodeSpec& Node,
 		UBlueprint* Blueprint,
+		UEdGraph* Graph,
 		FString& OutErrorCode,
 		FString& OutErrorMessage)
 	{
@@ -412,6 +455,7 @@ namespace
 
 		const FBPVariableDescription* Found = nullptr;
 		bool bNameSeenWithOtherGuid = false;
+		bool bFoundLocal = false;
 		for (const FBPVariableDescription& Variable : Blueprint->NewVariables)
 		{
 			if (Variable.VarGuid == Guid)
@@ -436,6 +480,37 @@ namespace
 				bNameSeenWithOtherGuid = true;
 			}
 		}
+		if (Found == nullptr && Blueprint->FunctionGraphs.Contains(Graph))
+		{
+			bool bLocalNameSeenWithOtherGuid = false;
+			FString LocalMismatchedName;
+			Found = FindLocalVariableDescription(
+				Graph,
+				Guid,
+				Node.VariableName,
+				bLocalNameSeenWithOtherGuid,
+				LocalMismatchedName);
+			if (!LocalMismatchedName.IsEmpty())
+			{
+				return Fail(
+					OutErrorCode,
+					OutErrorMessage,
+					TEXT("graph-edit-variable-identity-mismatch"),
+					FString::Printf(
+						TEXT("variableGuid %s is bound to local variable %s, not %s."),
+						*Node.VariableGuid,
+						*LocalMismatchedName,
+						*Node.VariableName));
+			}
+			if (Found != nullptr)
+			{
+				bFoundLocal = true;
+			}
+			else if (bLocalNameSeenWithOtherGuid)
+			{
+				bNameSeenWithOtherGuid = true;
+			}
+		}
 		if (Found == nullptr)
 		{
 			if (bNameSeenWithOtherGuid)
@@ -454,7 +529,7 @@ namespace
 				OutErrorMessage,
 				TEXT("graph-edit-variable-not-found"),
 				FString::Printf(
-					TEXT("No top-level member variable %s (%s) exists on the exact Blueprint."),
+					TEXT("No member or local variable %s (%s) exists on the target Blueprint/Function."),
 					*Node.VariableName,
 					*Node.VariableGuid));
 		}
@@ -483,39 +558,43 @@ namespace
 					*Node.VariableType));
 		}
 
-		FProperty* Property = FindMemberVariableProperty(Blueprint, Found->VarName);
-		if (Property == nullptr)
+		if (!bFoundLocal)
 		{
-			return Fail(
-				OutErrorCode,
-				OutErrorMessage,
-				TEXT("graph-edit-variable-property-unavailable"),
-				FString::Printf(
-					TEXT("Variable %s has no generated/skeleton property; compile the Blueprint before adding an accessor."),
-					*Node.VariableName));
+			FProperty* Property = FindMemberVariableProperty(Blueprint, Found->VarName);
+			if (Property == nullptr)
+			{
+				return Fail(
+					OutErrorCode,
+					OutErrorMessage,
+					TEXT("graph-edit-variable-property-unavailable"),
+					FString::Printf(
+						TEXT("Variable %s has no generated/skeleton property; compile the Blueprint before adding an accessor."),
+						*Node.VariableName));
+			}
+			FEdGraphPinType PropertyType;
+			if (!GetDefault<UEdGraphSchema_K2>()->ConvertPropertyToPinType(Property, PropertyType))
+			{
+				return Fail(
+					OutErrorCode,
+					OutErrorMessage,
+					TEXT("graph-edit-variable-property-unavailable"),
+					FString::Printf(
+						TEXT("The generated property for %s has no K2 pin type."),
+						*Node.VariableName));
+			}
+			if (!UEAgentKitK2PinType::PinTypeMatchesToken(PropertyType, Node.VariableType))
+			{
+				return Fail(
+					OutErrorCode,
+					OutErrorMessage,
+					TEXT("graph-edit-variable-type-mismatch"),
+					FString::Printf(
+						TEXT("The generated property for %s does not match the declared %s type (stale skeleton?)."),
+						*Node.VariableName,
+						*Node.VariableType));
+			}
 		}
-		FEdGraphPinType PropertyType;
-		if (!GetDefault<UEdGraphSchema_K2>()->ConvertPropertyToPinType(Property, PropertyType))
-		{
-			return Fail(
-				OutErrorCode,
-				OutErrorMessage,
-				TEXT("graph-edit-variable-property-unavailable"),
-				FString::Printf(
-					TEXT("The generated property for %s has no K2 pin type."),
-					*Node.VariableName));
-		}
-		if (!UEAgentKitK2PinType::PinTypeMatchesToken(PropertyType, Node.VariableType))
-		{
-			return Fail(
-				OutErrorCode,
-				OutErrorMessage,
-				TEXT("graph-edit-variable-type-mismatch"),
-				FString::Printf(
-					TEXT("The generated property for %s does not match the declared %s type (stale skeleton?)."),
-					*Node.VariableName,
-					*Node.VariableType));
-		}
+		Node.bLocalVariable = bFoundLocal;
 
 		Node.InputPins.Reset();
 		Node.OutputPins.Reset();
@@ -1040,7 +1119,15 @@ namespace
 			OutReason = TEXT("The spawned node is not a UK2Node_Variable.");
 			return false;
 		}
-		if (!VariableNode->VariableReference.IsSelfContext())
+		if (Spec.bLocalVariable)
+		{
+			if (!VariableNode->VariableReference.IsLocalScope())
+			{
+				OutReason = TEXT("The variable accessor is not a local-scope variable reference.");
+				return false;
+			}
+		}
+		else if (!VariableNode->VariableReference.IsSelfContext())
 		{
 			OutReason = TEXT("The variable accessor is not a self-context member reference.");
 			return false;
@@ -1254,8 +1341,10 @@ namespace
 		UBlueprint* Blueprint,
 		UEdGraph* Graph,
 		const FString& VariableName,
+		const FString& VariableGuid,
 		const FString& VariableType,
 		const bool bGet,
+		const bool bLocalVariable,
 		const int32 X,
 		const int32 Y,
 		UEdGraphNode*& OutNode,
@@ -1271,36 +1360,70 @@ namespace
 				TEXT("graph-edit-graph-unavailable"),
 				TEXT("The exact Blueprint graph is unavailable."));
 		}
-		FProperty* Property = FindMemberVariableProperty(Blueprint, FName(*VariableName));
-		if (Property == nullptr)
-		{
-			return Fail(
-				OutErrorCode,
-				OutErrorMessage,
-				TEXT("graph-edit-variable-property-unavailable"),
-				FString::Printf(
-					TEXT("Variable %s no longer has a generated/skeleton property."),
-					*VariableName));
-		}
-		FEdGraphPinType PropertyType;
-		if (!GetDefault<UEdGraphSchema_K2>()->ConvertPropertyToPinType(Property, PropertyType)
-			|| !UEAgentKitK2PinType::PinTypeMatchesToken(PropertyType, VariableType))
-		{
-			return Fail(
-				OutErrorCode,
-				OutErrorMessage,
-				TEXT("graph-edit-variable-type-mismatch"),
-				FString::Printf(
-					TEXT("Variable %s changed type after Preview."),
-					*VariableName));
-		}
 		TSubclassOf<UK2Node_Variable> VariableNodeClass = bGet
 			? UK2Node_VariableGet::StaticClass()
 			: UK2Node_VariableSet::StaticClass();
-		UBlueprintVariableNodeSpawner* VariableSpawner =
-			UBlueprintVariableNodeSpawner::CreateFromMemberOrParam(
+		UBlueprintVariableNodeSpawner* VariableSpawner = nullptr;
+		if (bLocalVariable)
+		{
+			FGuid ParsedGuid;
+			bool bIgnoredNameOtherGuid = false;
+			FString IgnoredMismatch;
+			const FBPVariableDescription* LocalDesc =
+				FGuid::ParseExact(VariableGuid, EGuidFormats::DigitsWithHyphensLower, ParsedGuid)
+				? FindLocalVariableDescription(Graph, ParsedGuid, VariableName, bIgnoredNameOtherGuid, IgnoredMismatch)
+				: nullptr;
+			if (LocalDesc == nullptr)
+			{
+				return Fail(
+					OutErrorCode,
+					OutErrorMessage,
+					TEXT("graph-edit-variable-not-found"),
+					FString::Printf(TEXT("Local variable %s disappeared before Apply."), *VariableName));
+			}
+			if (!UEAgentKitK2PinType::PinTypeMatchesToken(LocalDesc->VarType, VariableType))
+			{
+				return Fail(
+					OutErrorCode,
+					OutErrorMessage,
+					TEXT("graph-edit-variable-type-mismatch"),
+					FString::Printf(TEXT("Local variable %s changed type after Preview."), *VariableName));
+			}
+			VariableSpawner = UBlueprintVariableNodeSpawner::CreateFromLocal(
+				VariableNodeClass,
+				Graph,
+				*LocalDesc,
+				nullptr);
+		}
+		else
+		{
+			FProperty* Property = FindMemberVariableProperty(Blueprint, FName(*VariableName));
+			if (Property == nullptr)
+			{
+				return Fail(
+					OutErrorCode,
+					OutErrorMessage,
+					TEXT("graph-edit-variable-property-unavailable"),
+					FString::Printf(
+						TEXT("Variable %s no longer has a generated/skeleton property."),
+						*VariableName));
+			}
+			FEdGraphPinType PropertyType;
+			if (!GetDefault<UEdGraphSchema_K2>()->ConvertPropertyToPinType(Property, PropertyType)
+				|| !UEAgentKitK2PinType::PinTypeMatchesToken(PropertyType, VariableType))
+			{
+				return Fail(
+					OutErrorCode,
+					OutErrorMessage,
+					TEXT("graph-edit-variable-type-mismatch"),
+					FString::Printf(
+						TEXT("Variable %s changed type after Preview."),
+						*VariableName));
+			}
+			VariableSpawner = UBlueprintVariableNodeSpawner::CreateFromMemberOrParam(
 				VariableNodeClass,
 				Property);
+		}
 		if (VariableSpawner == nullptr)
 		{
 			return Fail(
@@ -1676,6 +1799,7 @@ namespace
 			// writer's check, reused here.
 			FNodeSpec AccessorSpec;
 			AccessorSpec.bVariableAccessor = true;
+			AccessorSpec.bLocalVariable = Operation.bLocalVariable;
 			AccessorSpec.NodeType = Operation.NodeType;
 			AccessorSpec.NodeClassPath = Operation.NodeClassPath;
 			AccessorSpec.VariableName = Operation.VariableName;
@@ -2311,11 +2435,12 @@ bool UEAgentKitBlueprintGraphEditExperimental::TryResolveAtomicNodeOperation(
 		Spec.VariableName = InOutOperation.VariableName;
 		Spec.VariableGuid = InOutOperation.VariableGuid;
 		Spec.VariableType = InOutOperation.VariableType;
-		if (!ResolveVariableNode(Spec, Blueprint, OutErrorCode, OutErrorMessage))
+		if (!ResolveVariableNode(Spec, Blueprint, Graph, OutErrorCode, OutErrorMessage))
 		{
 			return false;
 		}
 		InOutOperation.bVariableAccessor = true;
+		InOutOperation.bLocalVariable = Spec.bLocalVariable;
 		InOutOperation.VariableName = Spec.VariableName;
 		InOutOperation.VariableGuid = Spec.VariableGuid;
 		InOutOperation.VariableType = Spec.VariableType;
@@ -2423,8 +2548,10 @@ bool UEAgentKitBlueprintGraphEditExperimental::TryApplyAtomicNodeOperations(
 					Blueprint,
 					Graph,
 					Operation.VariableName,
+					Operation.VariableGuid,
 					Operation.VariableType,
 					Operation.NodeType.Equals(TEXT("variable_get"), ESearchCase::CaseSensitive),
+					Operation.bLocalVariable,
 					Operation.X,
 					Operation.Y,
 					Node,

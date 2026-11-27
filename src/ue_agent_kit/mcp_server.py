@@ -53,6 +53,7 @@ from .mcp_pure_live_tools import (
     PURE_LIVE_READ_TOOL_NAMES,
     register_pure_live_meta_tools,
 )
+from .blueprint_struct_edit import register_blueprint_struct_edit_handlers
 from .mcp_graph_layout_experimental import register_graph_layout_experimental_tools
 from .mcp_patch_experimental import register_patch_experimental_tools
 from .mcp_node_spawn_read import (
@@ -1966,6 +1967,11 @@ def create_mcp_server(
                 error_response=_error_response,
                 node_spawn_enabled=experimental_node_spawn,
                 handler_sink=consolidated_handlers,
+            )
+            register_blueprint_struct_edit_handlers(
+                live_editor_service=live_editor_service,
+                handler_sink=consolidated_handlers,
+                error_response=_error_response,
             )
             _enforce_strict_tool_arguments(
                 server,

@@ -150,6 +150,31 @@ class BlueprintEditDispatchTests(unittest.TestCase):
                 "operations": [{"opId": "n1", "kind": "createNode"}],
                 "confirmation": "SET EXPERIMENTAL BLUEPRINT PATCH sha256:" + "a" * 64,
             },
+            "create_function": {
+                "asset_path": "/Game/BP",
+                "function_name": "ComputeDamage",
+                "is_pure": True,
+            },
+            "edit_function": {
+                "asset_path": "/Game/BP",
+                "function_name": "ComputeDamage",
+                "add_inputs": [{"name": "Bonus", "type": "float"}],
+            },
+            "remove_function": {
+                "asset_path": "/Game/BP",
+                "function_name": "ComputeDamage",
+            },
+            "create_local_variable": {
+                "asset_path": "/Game/BP",
+                "function_name": "ComputeDamage",
+                "name": "TempSum",
+                "variable_type": "int",
+            },
+            "remove_local_variable": {
+                "asset_path": "/Game/BP",
+                "function_name": "ComputeDamage",
+                "name": "TempSum",
+            },
         }
         self.assertEqual(set(cases), set(BLUEPRINT_EDIT_ACTIONS))
         for action, kwargs in cases.items():

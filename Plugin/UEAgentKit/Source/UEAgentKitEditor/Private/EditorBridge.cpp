@@ -6,6 +6,7 @@
 #include "Native/NativeNodeRegistry.h"
 #include "BlueprintGraphLayoutExperimental.h"
 #include "BlueprintPatchExperimental.h"
+#include "BlueprintStructEditExperimental.h"
 
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "Components/ActorComponent.h"
@@ -45,7 +46,7 @@ namespace UEAgentKitEditorBridgePrivate
 	const TCHAR* const PluginVersion = TEXT("0.10.0");
 	const TCHAR* const DevelopmentLine = TEXT("0.10.0");
 	constexpr int32 MaxClients = 8;
-	constexpr int32 MaxRequestBytes = 64 * 1024;
+	constexpr int32 MaxRequestBytes = 128 * 1024;
 
 	const TCHAR* Capabilities[] = {
 		TEXT("editor.status"),
@@ -1191,6 +1192,32 @@ void FUEAgentKitEditorBridge::ProcessLine(FClientConnection& Client, const TArra
 				ErrorMessage);
 		}
 	}
+	else if (Method == UEAgentKitBlueprintStructEditExperimental::ApplyMethod)
+	{
+		if (!UEAgentKitBlueprintPatchExperimental::IsExperimentalWriteAvailable())
+		{
+			SendError(
+				Client.Socket,
+				RequestId,
+				TEXT("blueprint-struct-edit-disabled"),
+				TEXT("Blueprint structural editing is not opted in for this project ([UEAgentKit] BlueprintStructuralEdit=True)."));
+		}
+		else
+		{
+			TSharedPtr<FJsonObject> Result;
+			FString ErrorCode;
+			FString ErrorMessage;
+			SendActionResult(
+				UEAgentKitBlueprintStructEditExperimental::TryApplyStructEdit(
+					Params,
+					Result,
+					ErrorCode,
+					ErrorMessage),
+				Result,
+				ErrorCode,
+				ErrorMessage);
+		}
+	}
 	else if (Method == TEXT("editor.getEditorContext"))
 	{
 		SendResult(Client.Socket, RequestId, BuildEditorContextResult());
@@ -1776,6 +1803,8 @@ TArray<TSharedPtr<FJsonValue>> FUEAgentKitEditorBridge::BuildCapabilityValues() 
 			UEAgentKitBlueprintPatchExperimental::ApplyMethod));
 		Values.Add(MakeShared<FJsonValueString>(
 			UEAgentKitBlueprintPatchExperimental::SaveMethod));
+		Values.Add(MakeShared<FJsonValueString>(
+			UEAgentKitBlueprintStructEditExperimental::ApplyMethod));
 	}
 	if (FNativeNodeRegistry::Get().IsAvailable())
 	{

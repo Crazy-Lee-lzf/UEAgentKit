@@ -75,6 +75,7 @@ namespace UEAgentKitBlueprintGraphEditExperimental
 		 * calls (a `createVariable` patch and then this one).
 		 */
 		bool bVariableAccessor = false;
+		bool bLocalVariable = false;
 		FString VariableName;
 		FString VariableGuid;
 		FString VariableType;
