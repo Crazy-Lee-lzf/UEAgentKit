@@ -77,6 +77,7 @@ from .experimental_pin_default_edit import (
 from .experimental_variable_write import (
     MAX_VARIABLES as MAX_CREATE_VARIABLES,
     VariableWriteError,
+    canonical_k2_type_token,
     canonical_variable_name,
     canonical_variable_value,
 )
@@ -111,10 +112,29 @@ MIGRATED_KINDS = (
     "disconnect",
     "rewirePin",
     "removeNode",
+    "removeVariable",
+    "createCustomEvent",
+    "createEvent",
 )
+TEMP_ID_DECLARING_KINDS = ("createNode", "createCustomEvent", "createEvent")
 
 PIN_DEFAULT_FIELDS = ("nodeGuid", "pinName", "pinGuid", "type", "value")
 CREATE_VARIABLE_FIELDS = ("name", "type", "defaultValue")
+CREATE_VARIABLE_OPTIONAL_FIELDS = (
+    "containerType",
+    "valueType",
+    "instanceEditable",
+    "exposeOnSpawn",
+    "category",
+    "tooltip",
+)
+REMOVE_VARIABLE_FIELDS = ("name",)
+CREATE_CUSTOM_EVENT_FIELDS = ("eventName", "x", "y")
+CREATE_CUSTOM_EVENT_OPTIONAL_FIELDS = ("tempId", "parameters", "isCallInEditor")
+CREATE_EVENT_FIELDS = ("eventName", "x", "y")
+CREATE_EVENT_OPTIONAL_FIELDS = ("ownerClass", "tempId")
+MAX_EVENT_PARAMETERS = 16
+RESERVED_EVENT_PIN_NAMES = frozenset(("execute", "then", "outputdelegate", "self"))
 CREATE_NODE_FIELDS = ("nodeType", "x", "y")
 # The three identity fields a variable accessor nodeType adds to createNode.  A
 # primitive nodeType must not carry them (graph-edit-variable-field-not-allowed).
@@ -453,7 +473,14 @@ def _canonical_node_fields(
             "x": x,
             "y": y,
         }
-        for optional in ("function", "targetClass", "actionKind", "spawnerClass"):
+        for optional in (
+            "function",
+            "targetClass",
+            "macroGraph",
+            "structType",
+            "actionKind",
+            "spawnerClass",
+        ):
             if entry.get(optional) is not None:
                 normalized[optional] = _string(
                     entry.get(optional),
@@ -636,7 +663,11 @@ def validate_preview_parameters(
     # reported as a forward reference rather than as an unknown label (the
     # Editor makes the same distinction).
     for index, raw in enumerate(operations):
-        if isinstance(raw, dict) and raw.get("kind") == "createNode" and "tempId" in raw:
+        if (
+            isinstance(raw, dict)
+            and raw.get("kind") in TEMP_ID_DECLARING_KINDS
+            and "tempId" in raw
+        ):
             try:
                 preview_temp = _temp_id(raw.get("tempId"), f"operations[{index}].tempId")
             except PatchError:
@@ -668,28 +699,78 @@ def validate_preview_parameters(
         if kind == "createVariable":
             _reject_unknown(
                 item,
-                {"opId", "kind", *CREATE_VARIABLE_FIELDS},
+                {"opId", "kind", *CREATE_VARIABLE_FIELDS, *CREATE_VARIABLE_OPTIONAL_FIELDS},
                 f"operations[{index}]",
             )
-            # Reuse the single-writer validators so the atomic patch and
-            # ue_apply_blueprint_variable_create_experimental cannot disagree about
-            # what a legal variable is.  Their error codes are kept verbatim; only
-            # the exception type is normalized.
             try:
                 name = canonical_variable_name(item.get("name"))
                 variable_type, default_value = canonical_variable_value(
                     item.get("type"),
                     item.get("defaultValue"),
+                    container_type=item.get("containerType"),
+                    value_type=item.get("valueType"),
                 )
+            except VariableWriteError as exc:
+                raise PatchError(exc.code, exc.message) from exc
+            normalized_var: dict[str, Any] = {
+                "opId": op_id,
+                "kind": kind,
+                "name": name,
+                "type": variable_type,
+                "defaultValue": default_value,
+            }
+            for bool_field in ("instanceEditable", "exposeOnSpawn"):
+                if bool_field in item:
+                    raw_bool = item.get(bool_field)
+                    if not isinstance(raw_bool, bool):
+                        raise PatchError(
+                            "graph-patch-invalid-parameters",
+                            f"operations[{index}].{bool_field} must be a boolean.",
+                        )
+                    if raw_bool:
+                        normalized_var[bool_field] = True
+            for text_field, max_len in (("category", 128), ("tooltip", 512)):
+                if text_field in item:
+                    text_val = _string(
+                        item.get(text_field),
+                        f"operations[{index}].{text_field}",
+                        maximum=max_len,
+                        allow_empty=True,
+                    )
+                    if text_val:
+                        normalized_var[text_field] = text_val
+            create_variable_count += 1
+            if create_variable_count > MAX_CREATE_VARIABLES:
+                raise PatchError(
+                    "graph-patch-create-variable-limit",
+                    f"A patch may create or remove at most {MAX_CREATE_VARIABLES} variables, the "
+                    "same bound as the variable writer.",
+                )
+            name_key = name.lower()
+            if name_key in seen_variable_names:
+                raise PatchError(
+                    "graph-patch-duplicate-target",
+                    f"Duplicate variable name: {name}.",
+                )
+            seen_variable_names.add(name_key)
+            normalized_operations.append(normalized_var)
+            continue
+        if kind == "removeVariable":
+            _reject_unknown(
+                item,
+                {"opId", "kind", *REMOVE_VARIABLE_FIELDS},
+                f"operations[{index}]",
+            )
+            try:
+                name = canonical_variable_name(item.get("name"))
             except VariableWriteError as exc:
                 raise PatchError(exc.code, exc.message) from exc
             create_variable_count += 1
             if create_variable_count > MAX_CREATE_VARIABLES:
-                # One patch may not create more variables than the single writer.
                 raise PatchError(
                     "graph-patch-create-variable-limit",
-                    f"A patch may create at most {MAX_CREATE_VARIABLES} variables, the "
-                    "same bound as the single-writer variable tool.",
+                    f"A patch may create or remove at most {MAX_CREATE_VARIABLES} variables, the "
+                    "same bound as the variable writer.",
                 )
             name_key = name.lower()
             if name_key in seen_variable_names:
@@ -703,10 +784,128 @@ def validate_preview_parameters(
                     "opId": op_id,
                     "kind": kind,
                     "name": name,
-                    "type": variable_type,
-                    "defaultValue": default_value,
                 }
             )
+            continue
+        if kind in ("createCustomEvent", "createEvent"):
+            is_custom = kind == "createCustomEvent"
+            allowed_event_fields = {
+                "opId",
+                "kind",
+                *(CREATE_CUSTOM_EVENT_FIELDS if is_custom else CREATE_EVENT_FIELDS),
+                *(
+                    CREATE_CUSTOM_EVENT_OPTIONAL_FIELDS
+                    if is_custom
+                    else CREATE_EVENT_OPTIONAL_FIELDS
+                ),
+            }
+            _reject_unknown(item, allowed_event_fields, f"operations[{index}]")
+            try:
+                event_name = canonical_variable_name(item.get("eventName"))
+            except VariableWriteError as exc:
+                raise PatchError(
+                    "graph-event-name-invalid",
+                    f"operations[{index}].eventName must be 1-64 ASCII letters, digits or '_' and start with a letter or '_'.",
+                ) from exc
+            x = _coordinate(
+                item.get("x"),
+                f"operations[{index}].x",
+                error_code="graph-edit-invalid-parameters",
+            )
+            y = _coordinate(
+                item.get("y"),
+                f"operations[{index}].y",
+                error_code="graph-edit-invalid-parameters",
+            )
+            create_node_count += 1
+            if create_node_count > MAX_CREATE_NODES:
+                raise PatchError(
+                    "graph-patch-create-node-limit",
+                    f"A patch may create at most {MAX_CREATE_NODES} nodes, the same "
+                    "bound as the single-writer graph edit tool.",
+                )
+            normalized_event: dict[str, Any] = {
+                "opId": op_id,
+                "kind": kind,
+                "eventName": event_name,
+                "x": x,
+                "y": y,
+            }
+            if is_custom:
+                if "isCallInEditor" in item:
+                    raw_call = item.get("isCallInEditor")
+                    if not isinstance(raw_call, bool):
+                        raise PatchError(
+                            "graph-patch-invalid-parameters",
+                            f"operations[{index}].isCallInEditor must be a boolean.",
+                        )
+                    if raw_call:
+                        normalized_event["isCallInEditor"] = True
+                if "parameters" in item:
+                    raw_params = item.get("parameters")
+                    if not isinstance(raw_params, list):
+                        raise PatchError(
+                            "graph-patch-invalid-parameters",
+                            f"operations[{index}].parameters must be an array of {{name, type}} objects.",
+                        )
+                    if len(raw_params) > MAX_EVENT_PARAMETERS:
+                        raise PatchError(
+                            "graph-event-parameter-limit",
+                            f"A custom event may declare at most {MAX_EVENT_PARAMETERS} parameters.",
+                        )
+                    normalized_params: list[dict[str, str]] = []
+                    seen_param_names: set[str] = set()
+                    for p_idx, raw_param in enumerate(raw_params):
+                        param_obj = _object(
+                            raw_param, f"operations[{index}].parameters[{p_idx}]"
+                        )
+                        _reject_unknown(
+                            param_obj,
+                            {"name", "type"},
+                            f"operations[{index}].parameters[{p_idx}]",
+                        )
+                        try:
+                            p_name = canonical_variable_name(param_obj.get("name"))
+                        except VariableWriteError as exc:
+                            raise PatchError(
+                                "graph-event-parameter-invalid",
+                                f"operations[{index}].parameters[{p_idx}].name is invalid.",
+                            ) from exc
+                        if p_name.lower() in RESERVED_EVENT_PIN_NAMES:
+                            raise PatchError(
+                                "graph-event-parameter-invalid",
+                                f"Event parameter name '{p_name}' is reserved.",
+                            )
+                        if p_name.lower() in seen_param_names:
+                            raise PatchError(
+                                "graph-event-parameter-invalid",
+                                f"Duplicate event parameter name: {p_name}.",
+                            )
+                        seen_param_names.add(p_name.lower())
+                        try:
+                            p_type = canonical_k2_type_token(
+                                param_obj.get("type"),
+                                f"operations[{index}].parameters[{p_idx}].type",
+                            )
+                        except VariableWriteError as exc:
+                            raise PatchError(exc.code, exc.message) from exc
+                        normalized_params.append({"name": p_name, "type": p_type})
+                    if normalized_params:
+                        normalized_event["parameters"] = normalized_params
+            elif "ownerClass" in item:
+                owner_class = _string(
+                    item.get("ownerClass"),
+                    f"operations[{index}].ownerClass",
+                    maximum=256,
+                    allow_empty=True,
+                )
+                if owner_class:
+                    normalized_event["ownerClass"] = owner_class
+            if "tempId" in item:
+                normalized_event["tempId"] = _temp_id(
+                    item.get("tempId"), f"operations[{index}].tempId"
+                )
+            normalized_operations.append(normalized_event)
             continue
         if kind == "createNode":
             _reject_unknown(
@@ -1101,6 +1300,72 @@ def _canonical_variable_fields(
     return {"name": name, "type": variable_type, "defaultValue": default_value}
 
 
+def _canonical_remove_variable_fields(
+    entry: dict[str, Any],
+    label: str,
+    *,
+    error_code: str,
+) -> dict[str, Any]:
+    try:
+        name = canonical_variable_name(entry.get("name"))
+        var_type = canonical_k2_type_token(entry.get("type"), f"{label}.type")
+    except VariableWriteError as exc:
+        raise PatchError(error_code, f"{label}: {exc.message}") from exc
+    if entry.get("existedBefore") is not True:
+        raise PatchError(error_code, f"{label}.existedBefore must be true for removeVariable.")
+    return {"name": name, "type": var_type}
+
+
+def _canonical_event_fields(
+    entry: dict[str, Any],
+    label: str,
+    *,
+    error_code: str,
+    expect_node_guid: bool,
+) -> dict[str, Any]:
+    event_name = _string(entry.get("eventName"), f"{label}.eventName", maximum=64)
+    node_class = _string(entry.get("nodeClass"), f"{label}.nodeClass", maximum=256)
+    x = _coordinate(entry.get("x"), f"{label}.x", error_code=error_code)
+    y = _coordinate(entry.get("y"), f"{label}.y", error_code=error_code)
+    output_pins = entry.get("outputPins")
+    output_pin_types = entry.get("outputPinTypes")
+    if (
+        not isinstance(output_pins, list)
+        or "then" not in output_pins
+        or not isinstance(output_pin_types, dict)
+        or output_pin_types.get("then") != "exec"
+    ):
+        raise PatchError(
+            error_code,
+            f"{label} must carry valid outputPins/outputPinTypes starting with 'then' (exec).",
+        )
+    normalized: dict[str, Any] = {
+        "eventName": event_name,
+        "nodeClass": node_class,
+        "x": x,
+        "y": y,
+        "outputPins": list(output_pins),
+        "outputPinTypes": dict(output_pin_types),
+    }
+    for opt in ("ownerClass", "functionName"):
+        if entry.get(opt) is not None:
+            normalized[opt] = _string(entry.get(opt), f"{label}.{opt}", maximum=256, allow_empty=True)
+    if entry.get("isCallInEditor") is True:
+        normalized["isCallInEditor"] = True
+    if expect_node_guid:
+        normalized["nodeGuid"] = _guid_with_code(
+            entry.get("nodeGuid"),
+            f"{label}.nodeGuid",
+            error_code=error_code,
+        )
+    elif entry.get("nodeGuid") is not None:
+        raise PatchError(
+            error_code,
+            f"{label} must not carry a created nodeGuid before Apply.",
+        )
+    return normalized
+
+
 def _canonical_edge_preview_fields(
     entry: dict[str, Any],
     label: str,
@@ -1464,6 +1729,38 @@ def validate_preview_result(preview: Any) -> dict[str, Any]:
             seen_variable_names.add(normalized["name"].lower())
             normalized_operations.append({"opId": op_id, "kind": kind, **normalized})
             continue
+        if kind == "removeVariable":
+            normalized = _canonical_remove_variable_fields(
+                entry,
+                f"preview.operations[{index}]",
+                error_code="graph-patch-preview-invalid",
+            )
+            if normalized["name"].lower() in seen_variable_names:
+                raise PatchError(
+                    "graph-patch-preview-invalid",
+                    f"Preview repeats the variable name {normalized['name']}.",
+                )
+            seen_variable_names.add(normalized["name"].lower())
+            normalized_operations.append({"opId": op_id, "kind": kind, **normalized})
+            continue
+        if kind in ("createCustomEvent", "createEvent"):
+            normalized = _canonical_event_fields(
+                entry,
+                f"preview.operations[{index}]",
+                error_code="graph-patch-preview-invalid",
+                expect_node_guid=False,
+            )
+            if "tempId" in entry:
+                temp_id = _temp_id(entry.get("tempId"), f"preview.operations[{index}].tempId")
+                if temp_id in declared_temp_ids:
+                    raise PatchError(
+                        "graph-patch-preview-invalid",
+                        f"Preview repeats the tempId {temp_id}.",
+                    )
+                declared_temp_ids[temp_id] = index
+                normalized["tempId"] = temp_id
+            normalized_operations.append({"opId": op_id, "kind": kind, **normalized})
+            continue
         if kind == "createNode":
             normalized = _canonical_node_fields(
                 entry,
@@ -1653,6 +1950,7 @@ def validate_apply_result(apply_result: Any) -> dict[str, Any]:
     normalized_graph = _guid(item.get("graphGuid"), "applyResult.graphGuid")
     normalized_results: list[dict[str, Any]] = []
     created_variables = 0
+    removed_variables = 0
     created_nodes = 0
     removed_nodes = 0
     removed_node_edges = 0
@@ -1686,6 +1984,25 @@ def validate_apply_result(apply_result: Any) -> dict[str, Any]:
             )
             created_variables += 1
             normalized_results.append({"opId": op_id, "kind": kind, **normalized, "guid": guid})
+            continue
+        if kind == "removeVariable":
+            normalized = _canonical_remove_variable_fields(
+                entry,
+                f"applyResult.results[{index}]",
+                error_code="graph-patch-apply-invalid",
+            )
+            removed_variables += 1
+            normalized_results.append({"opId": op_id, "kind": kind, **normalized, "removed": True})
+            continue
+        if kind in ("createCustomEvent", "createEvent"):
+            normalized = _canonical_event_fields(
+                entry,
+                f"applyResult.results[{index}]",
+                error_code="graph-patch-apply-invalid",
+                expect_node_guid=True,
+            )
+            created_nodes += 1
+            normalized_results.append({"opId": op_id, "kind": kind, **normalized})
             continue
         if kind == "createNode":
             normalized = _canonical_node_fields(
@@ -1756,10 +2073,23 @@ def validate_apply_result(apply_result: Any) -> dict[str, Any]:
                 "graph-patch-apply-invalid",
                 f"applyResult.{key} must be a non-negative integer.",
             )
-    if item.get("variableCountAfter") != item.get("variableCountBefore") + created_variables:
+    if (
+        item.get("variableCountAfter")
+        != item.get("variableCountBefore") + created_variables - removed_variables
+    ):
         raise PatchError(
             "graph-patch-apply-invalid",
-            "Apply variable counts must match the number of createVariable results.",
+            "Apply variable counts must match the createVariable/removeVariable results.",
+        )
+    reported_removed_vars = item.get("removedVariableCount")
+    if reported_removed_vars is not None and (
+        isinstance(reported_removed_vars, bool)
+        or not isinstance(reported_removed_vars, int)
+        or reported_removed_vars != removed_variables
+    ):
+        raise PatchError(
+            "graph-patch-apply-invalid",
+            "Apply removedVariableCount must match the removeVariable results.",
         )
     if (
         isinstance(item.get("createdNodeCount"), bool)

@@ -545,7 +545,7 @@ class SearchToolTests(unittest.TestCase):
         self.assertEqual(params["arguments"]["query"], "AddNumbers")
         self.assertEqual(params["arguments"]["maxItems"], 5)
 
-    def test_latent_world_and_variadic_are_reported_not_hidden(self) -> None:
+    def test_latent_world_are_creatable_while_variadic_is_refused(self) -> None:
         latent = _descriptor(
             actionId="action:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
             constraints={
@@ -586,17 +586,17 @@ class SearchToolTests(unittest.TestCase):
                 "hiddenByDefault": [],
             },
         )
-        for descriptor, reason in (
-            (latent, "latent"),
-            (world, "requiresWorldContext"),
-            (variadic, "variadic"),
-        ):
+        for descriptor in (latent, world):
             shaped = _shape_action(descriptor)
             self.assertIsNotNone(shaped)
-            self.assertFalse(shaped["canCreate"])
-            self.assertEqual(shaped["rejectReason"], reason)
+            self.assertTrue(shaped["canCreate"])
+            self.assertIsNone(shaped["rejectReason"])
+        shaped_var = _shape_action(variadic)
+        self.assertIsNotNone(shaped_var)
+        self.assertFalse(shaped_var["canCreate"])
+        self.assertEqual(shaped_var["rejectReason"], "variadic")
 
-    def test_binding_spawner_and_other_action_kinds_are_not_creatable(self) -> None:
+    def test_binding_spawner_refused_and_phase_b2_action_kinds_creatable(self) -> None:
         bound = _descriptor(
             actionId="action:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
             discoveryKey={
@@ -610,19 +610,39 @@ class SearchToolTests(unittest.TestCase):
         shaped = _shape_action(bound)
         self.assertFalse(shaped["canCreate"])
         self.assertEqual(shaped["rejectReason"], "requires-binding")
-        macro = _descriptor(
-            actionId="action:ffffffffffffffffffffffffffffffff",
+        for action_kind, node_class, payload in (
+            ("macro", "/Script/BlueprintGraph.K2Node_MacroInstance", {"macroGraph": "ForEachLoop"}),
+            ("makeStruct", "/Script/BlueprintGraph.K2Node_MakeStruct", {"structPath": "/Script/CoreUObject.Vector"}),
+            ("breakStruct", "/Script/BlueprintGraph.K2Node_BreakStruct", {"structPath": "/Script/CoreUObject.Vector"}),
+            ("special", "/Script/BlueprintGraph.K2Node_Select", {"special": "select"}),
+        ):
+            with self.subTest(action_kind=action_kind):
+                desc = _descriptor(
+                    actionId="action:ffffffffffffffffffffffffffffffff",
+                    discoveryKey={
+                        "nodeClass": node_class,
+                        "spawnerClass": "/Script/BlueprintGraph.BlueprintNodeSpawner",
+                        "graphSchema": "/Script/BlueprintGraph.EdGraphSchema_K2",
+                        "actionKind": action_kind,
+                        "payload": payload,
+                    },
+                )
+                shaped = _shape_action(desc)
+                self.assertTrue(shaped["canCreate"])
+                self.assertIsNone(shaped["rejectReason"])
+        unsupported_kind = _descriptor(
+            actionId="action:12121212121212121212121212121212",
             discoveryKey={
-                "nodeClass": "/Script/BlueprintGraph.K2Node_MacroInstance",
+                "nodeClass": "/Script/BlueprintGraph.K2Node_Event",
                 "spawnerClass": "/Script/BlueprintGraph.BlueprintNodeSpawner",
                 "graphSchema": "/Script/BlueprintGraph.EdGraphSchema_K2",
-                "actionKind": "macro",
-                "payload": {"macroGraph": "ForEachLoop"},
+                "actionKind": "event",
+                "payload": {"eventName": "ReceiveBeginPlay"},
             },
         )
-        shaped = _shape_action(macro)
-        self.assertFalse(shaped["canCreate"])
-        self.assertEqual(shaped["rejectReason"], "action-kind:macro")
+        shaped_event = _shape_action(unsupported_kind)
+        self.assertFalse(shaped_event["canCreate"])
+        self.assertEqual(shaped_event["rejectReason"], "action-kind:event")
 
     def test_registry_unavailable_is_reported_as_an_error(self) -> None:
         live_editor = _FakeLiveEditor()

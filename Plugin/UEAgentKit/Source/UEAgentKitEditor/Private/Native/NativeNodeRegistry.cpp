@@ -25,6 +25,7 @@
 #include "K2Node_CallFunction.h"
 #include "K2Node_DynamicCast.h"
 #include "K2Node_MacroInstance.h"
+#include "K2Node_StructOperation.h"
 #include "K2Node_Variable.h"
 #include "K2Node_VariableGet.h"
 #include "K2Node_VariableSet.h"
@@ -94,6 +95,7 @@ namespace
 			{ TEXT("/Script/BlueprintGraph.K2Node_ExecutionSequence"), TEXT("sequence") },
 			{ TEXT("/Script/BlueprintGraph.K2Node_Select"), TEXT("select") },
 			{ TEXT("/Script/BlueprintGraph.K2Node_MultiGate"), TEXT("multigate") },
+			{ TEXT("/Script/BlueprintGraph.K2Node_IfThenElse"), TEXT("branch") },
 		};
 		return Whitelist;
 	}
@@ -620,7 +622,9 @@ namespace
 		const bool bWhitelistedNode = GetSpecialNodeWhitelist().Contains(NodeClassPath)
 			|| NodeClassPath == TEXT("/Script/BlueprintGraph.K2Node_DynamicCast")
 			|| NodeClassPath == TEXT("/Script/BlueprintGraph.K2Node_ClassDynamicCast")
-			|| NodeClassPath == TEXT("/Script/BlueprintGraph.K2Node_MacroInstance");
+			|| NodeClassPath == TEXT("/Script/BlueprintGraph.K2Node_MacroInstance")
+			|| NodeClassPath == TEXT("/Script/BlueprintGraph.K2Node_MakeStruct")
+			|| NodeClassPath == TEXT("/Script/BlueprintGraph.K2Node_BreakStruct");
 		if (bPlainSpawner && !bWhitelistedNode)
 		{
 			return Fail(OutResult, TEXT("unknown-spawner"));
@@ -785,6 +789,20 @@ namespace
 			ActionKind = TEXT("macro");
 			PayloadValue = MacroGraph->GetName();
 		}
+		else if (NodeClassPath == TEXT("/Script/BlueprintGraph.K2Node_MakeStruct")
+			|| NodeClassPath == TEXT("/Script/BlueprintGraph.K2Node_BreakStruct"))
+		{
+			const UK2Node_StructOperation* StructNode = Cast<UK2Node_StructOperation>(Template);
+			const UScriptStruct* TargetStruct = StructNode != nullptr ? StructNode->StructType.Get() : nullptr;
+			if (TargetStruct == nullptr)
+			{
+				return Fail(OutResult, TEXT("payload-unavailable"));
+			}
+			ActionKind = NodeClassPath == TEXT("/Script/BlueprintGraph.K2Node_MakeStruct")
+				? TEXT("makeStruct")
+				: TEXT("breakStruct");
+			PayloadValue = TargetStruct->GetPathName();
+		}
 		else
 		{
 			const FString* SpecialKind = GetSpecialNodeWhitelist().Find(NodeClassPath);
@@ -862,6 +880,7 @@ namespace
 			: (ActionKind == TEXT("variableGet") || ActionKind == TEXT("variableSet")) ? TEXT("variableName")
 			: ActionKind == TEXT("macro") ? TEXT("macroGraph")
 			: ActionKind == TEXT("cast") ? TEXT("targetClass")
+			: (ActionKind == TEXT("makeStruct") || ActionKind == TEXT("breakStruct")) ? TEXT("structPath")
 			: ActionKind == TEXT("delegate") ? TEXT("delegateName")
 			: ActionKind == TEXT("component") ? TEXT("componentClass")
 			: TEXT("specialKind");

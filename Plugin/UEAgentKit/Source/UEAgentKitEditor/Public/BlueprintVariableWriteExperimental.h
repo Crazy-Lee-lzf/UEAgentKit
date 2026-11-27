@@ -1,9 +1,9 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Engine/Blueprint.h"
 
 class FJsonObject;
-class UBlueprint;
 
 /**
  * Atomic seam for creating Blueprint member variables.
@@ -42,30 +42,36 @@ namespace UEAgentKitBlueprintVariableExperimental
 	struct FAtomicVariableOperation
 	{
 		FString Name;
-		/** bool / int / double / string; canonicalized by the resolve step. */
+		/** Canonical K2 type token (primitives, struct/enum/object/class/soft/interface, containers). */
 		FString Type;
+		/** Optional containerType ("None"/"Array"/"Set"/"Map") and valueType (for Map). */
+		FString ContainerType;
+		FString ValueType;
 		/** Requested default; canonicalized by the resolve step. */
 		FString DefaultValue;
-		/** True when the live Blueprint already owned the name. Never true after a
-		 *  successful resolve; the restore path uses it to refuse to delete a
-		 *  variable this operation did not create. */
+		/** Optional variable metadata (Phase B2). */
+		bool bInstanceEditable = false;
+		bool bExposeOnSpawn = false;
+		FString Category;
+		FString Tooltip;
+		/** Phase B2: true makes this operation remove an existing member variable. */
+		bool bRemove = false;
+		/** True when the live Blueprint already owned the name. */
 		bool bExistedBefore = false;
+		/** Runtime-only snapshot for clean rollback of removeVariable. */
+		bool bHasRemovedSnapshot = false;
+		int32 RemovedIndex = INDEX_NONE;
+		FBPVariableDescription RemovedSnapshot;
 	};
 
 	/**
-	 * Maximum variables one Apply may create.
-	 *
-	 * The atomic patch enforces the same number for `createVariable` operations so
-	 * one patch can never create more variables than the single-writer tool.
+	 * Maximum variables one Apply may create or remove.
 	 */
-	constexpr int32 MaxVariablesPerApply = 8;
+	constexpr int32 MaxVariablesPerApply = 16;
 
 	/**
-	 * Validate one operation against the live Blueprint.  Read-only.
-	 *
-	 * Applies the same identifier rule, type whitelist and default canonicalization
-	 * as Preview, records whether the name already exists (including parent classes)
-	 * and refuses the operation when it does.  No mutation, no transaction.
+	 * Validate one variable create/remove operation against the live Blueprint.
+	 * Read-only.
 	 */
 	UEAGENTKITEDITOR_API bool TryResolveAtomicVariableOperation(
 		UBlueprint* Blueprint,
@@ -74,18 +80,11 @@ namespace UEAgentKitBlueprintVariableExperimental
 		FString& OutErrorMessage);
 
 	/**
-	 * Create resolved variables inside the CALLER's transaction.
-	 *
-	 * Builds exactly the FBPVariableDescription fields the single-writer Apply
-	 * builds, verifies each appended entry read back, and marks the Blueprint as
-	 * modified once.  No transaction is opened here and the package Dirty bit is
-	 * not restored here.  If any operation fails, every variable this call already
-	 * created is removed again and OutCreatedGuids is emptied, so an empty result
-	 * always means "this call wrote nothing".
+	 * Create or remove resolved variables inside the CALLER's transaction.
 	 */
 	UEAGENTKITEDITOR_API bool TryApplyAtomicVariableOperations(
 		UBlueprint* Blueprint,
-		const TArray<FAtomicVariableOperation>& Operations,
+		TArray<FAtomicVariableOperation>& InOutOperations,
 		TArray<FGuid>& OutCreatedGuids,
 		FString& OutErrorCode,
 		FString& OutErrorMessage);

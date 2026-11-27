@@ -20,6 +20,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from .experimental_variable_write import VariableWriteError, canonical_k2_type_token
+
 PREVIEW_TOOL_NAME = "ue_preview_blueprint_graph_edit_experimental"
 APPLY_TOOL_NAME = "ue_apply_blueprint_graph_edit_experimental"
 SAVE_TOOL_NAME = "ue_save_blueprint_graph_edit_experimental"
@@ -130,7 +132,11 @@ def _node_contract(node: dict[str, Any]) -> dict[str, Any] | None:
     if node_type in VARIABLE_NODE_TYPES:
         variable_name = node.get("variableName")
         variable_type = node.get("variableType")
-        if not isinstance(variable_name, str) or variable_type not in VARIABLE_TYPES:
+        if not isinstance(variable_name, str) or not isinstance(variable_type, str):
+            return None
+        try:
+            canonical_type = canonical_k2_type_token(variable_type, "variableType")
+        except VariableWriteError:
             return None
         access = VARIABLE_NODE_TYPES[node_type]
         if node_type == "variable_get":
@@ -139,14 +145,14 @@ def _node_contract(node: dict[str, Any]) -> dict[str, Any] | None:
                 "inputPins": (),
                 "outputPins": (variable_name,),
                 "inputPinTypes": {},
-                "outputPinTypes": {variable_name: variable_type},
+                "outputPinTypes": {variable_name: canonical_type},
             }
         return {
             "nodeClass": access["nodeClass"],
             "inputPins": ("execute", variable_name),
             "outputPins": ("then", "Output_Get"),
-            "inputPinTypes": {"execute": "exec", variable_name: variable_type},
-            "outputPinTypes": {"then": "exec", "Output_Get": variable_type},
+            "inputPinTypes": {"execute": "exec", variable_name: canonical_type},
+            "outputPinTypes": {"then": "exec", "Output_Get": canonical_type},
         }
     return NODE_TYPES.get(node_type) if isinstance(node_type, str) else None
 
@@ -216,13 +222,15 @@ def validate_variable_accessor_fields(
             "graph-edit-variable-guid-invalid",
             f"{label}.variableGuid must be one canonical lowercase GUID.",
         )
-    if variable_type not in VARIABLE_TYPES:
+    try:
+        canonical_type = canonical_k2_type_token(variable_type, f"{label}.variableType")
+    except VariableWriteError as exc:
         raise GraphEditError(
             "graph-edit-variable-type-invalid",
-            f"{label}.variableType must be bool, int, double or string.",
-        )
+            f"{label}.variableType is not a valid K2 variable type: {exc.message}",
+        ) from exc
     return {
         "variableName": variable_name,
         "variableGuid": variable_guid,
-        "variableType": variable_type,
+        "variableType": canonical_type,
     }

@@ -2,6 +2,7 @@
 
 #include "BlueprintContextSha256.h"
 #include "BlueprintGraphLayoutApply.h"
+#include "BlueprintK2PinTypeHelper.h"
 
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
@@ -12,6 +13,7 @@
 #include "Editor.h"
 #include "Engine/Blueprint.h"
 #include "HAL/FileManager.h"
+#include "K2Node_Variable.h"
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "Misc/PackageName.h"
 #include "ScopedTransaction.h"
@@ -25,7 +27,6 @@ namespace
 {
 	constexpr int32 MaxVariables = UEAgentKitBlueprintVariableExperimental::MaxVariablesPerApply;
 	constexpr int32 MaxVariableName = 64;
-	constexpr int32 MaxStringDefault = 1024;
 	const TCHAR* const PreviewSchemaVersion = TEXT("ueak.blueprint-variable-preview/1.0");
 	const TCHAR* const ApplySchemaVersion = TEXT("ueak.blueprint-variable-apply/1.0");
 	const TCHAR* const SaveSchemaVersion = TEXT("ueak.blueprint-variable-save/1.0");
@@ -243,289 +244,95 @@ namespace
 		return true;
 	}
 
-	bool IsCanonicalInteger(const FString& Value)
-	{
-		if (Value.IsEmpty() || Value.Equals(TEXT("-0"), ESearchCase::CaseSensitive))
-		{
-			return false;
-		}
-		int32 Index = 0;
-		if (Value[0] == TEXT('-'))
-		{
-			Index = 1;
-		}
-		if (Index >= Value.Len())
-		{
-			return false;
-		}
-		if (Value[Index] == TEXT('0') && Value.Len() > Index + 1)
-		{
-			return false;
-		}
-		for (int32 Cursor = Index; Cursor < Value.Len(); ++Cursor)
-		{
-			const TCHAR Character = Value[Cursor];
-			if (Character < TEXT('0') || Character > TEXT('9'))
-			{
-				return false;
-			}
-		}
-		const int64 Number = FCString::Atoi64(*Value);
-		return Number >= MIN_int32 && Number <= MAX_int32;
-	}
-
-	bool IsCanonicalDouble(const FString& Value)
-	{
-		if (Value.IsEmpty())
-		{
-			return false;
-		}
-		int32 Index = 0;
-		if (Value[0] == TEXT('-'))
-		{
-			Index = 1;
-		}
-		if (Index >= Value.Len())
-		{
-			return false;
-		}
-		const int32 IntegerStart = Index;
-		while (Index < Value.Len() && Value[Index] >= TEXT('0') && Value[Index] <= TEXT('9'))
-		{
-			++Index;
-		}
-		const int32 IntegerLength = Index - IntegerStart;
-		if (IntegerLength <= 0)
-		{
-			return false;
-		}
-		if (Value[IntegerStart] == TEXT('0') && IntegerLength > 1)
-		{
-			return false;
-		}
-		if (Index < Value.Len())
-		{
-			if (Value[Index] != TEXT('.'))
-			{
-				return false;
-			}
-			++Index;
-			const int32 FractionStart = Index;
-			while (Index < Value.Len() && Value[Index] >= TEXT('0') && Value[Index] <= TEXT('9'))
-			{
-				++Index;
-			}
-			if (Index == FractionStart || Index != Value.Len())
-			{
-				return false;
-			}
-		}
-		const double Number = FCString::Atod(*Value);
-		if (!FMath::IsFinite(Number))
-		{
-			return false;
-		}
-		if (Number == 0.0 && Value[0] == TEXT('-'))
-		{
-			return false;
-		}
-		return true;
-	}
-
-	bool IsCanonicalStringDefault(const FString& Value)
-	{
-		if (Value.Len() > MaxStringDefault)
-		{
-			return false;
-		}
-		for (const TCHAR Character : Value)
-		{
-			if (Character < 0x20 || Character == 0x7F)
-			{
-				return false;
-			}
-		}
-		return true;
-	}
-
-	bool CanonicalizeDefaultValue(
+	bool MakePinType(
 		const FString& Type,
-		const FString& Value,
+		FEdGraphPinType& OutType,
+		FString& OutCanonicalType,
 		FString& OutErrorCode,
 		FString& OutErrorMessage)
 	{
-		if (IsTypeToken(Type, TEXT("bool")))
-		{
-			if (Value.Equals(TEXT("true"), ESearchCase::CaseSensitive)
-				|| Value.Equals(TEXT("false"), ESearchCase::CaseSensitive))
-			{
-				return true;
-			}
-			return Fail(
-				OutErrorCode,
-				OutErrorMessage,
-				TEXT("blueprint-variable-value-invalid"),
-				TEXT("Boolean default must be exactly 'true' or 'false'."));
-		}
-		if (IsTypeToken(Type, TEXT("int")))
-		{
-			if (IsCanonicalInteger(Value))
-			{
-				return true;
-			}
-			return Fail(
-				OutErrorCode,
-				OutErrorMessage,
-				TEXT("blueprint-variable-value-invalid"),
-				TEXT("Integer default must be canonical signed 32-bit decimal."));
-		}
-		if (IsTypeToken(Type, TEXT("double")))
-		{
-			if (IsCanonicalDouble(Value))
-			{
-				return true;
-			}
-			return Fail(
-				OutErrorCode,
-				OutErrorMessage,
-				TEXT("blueprint-variable-value-invalid"),
-				TEXT("Double default must be canonical finite decimal without exponent or negative zero."));
-		}
-		if (IsTypeToken(Type, TEXT("string")))
-		{
-			if (IsCanonicalStringDefault(Value))
-			{
-				return true;
-			}
-			return Fail(
-				OutErrorCode,
-				OutErrorMessage,
-				TEXT("blueprint-variable-value-invalid"),
-				TEXT("String default must be at most 1024 characters without control characters."));
-		}
-		return Fail(
+		return UEAgentKitK2PinType::ParsePinTypeToken(
+			Type,
+			OutType,
+			OutCanonicalType,
 			OutErrorCode,
-			OutErrorMessage,
-			TEXT("blueprint-variable-type-not-allowed"),
-			TEXT("Supported variable types: bool, int, double, string."));
-	}
-
-	bool MakePinType(const FString& Type, FEdGraphPinType& OutType)
-	{
-		OutType = FEdGraphPinType();
-		if (IsTypeToken(Type, TEXT("bool")))
-		{
-			OutType.PinCategory = UEdGraphSchema_K2::PC_Boolean;
-			return true;
-		}
-		if (IsTypeToken(Type, TEXT("int")))
-		{
-			OutType.PinCategory = UEdGraphSchema_K2::PC_Int;
-			return true;
-		}
-		if (IsTypeToken(Type, TEXT("double")))
-		{
-			OutType.PinCategory = UEdGraphSchema_K2::PC_Real;
-			OutType.PinSubCategory = UEdGraphSchema_K2::PC_Double;
-			return true;
-		}
-		if (IsTypeToken(Type, TEXT("string")))
-		{
-			OutType.PinCategory = UEdGraphSchema_K2::PC_String;
-			return true;
-		}
-		return false;
+			OutErrorMessage);
 	}
 
 	FString DescribePinType(const FEdGraphPinType& Type)
 	{
-		FString Label;
-		if (Type.PinCategory == UEdGraphSchema_K2::PC_Boolean)
+		FString Formatted;
+		if (UEAgentKitK2PinType::FormatPinTypeToken(Type, Formatted))
 		{
-			Label = TEXT("bool");
+			// Preserve exact pre-B2 spelling for plain bool/int/double/string so
+			// existing variable fingerprints stay bit-identical.
+			if (Type.ContainerType == EPinContainerType::None
+				&& !Type.bIsReference
+				&& !Type.bIsConst
+				&& !Type.bIsWeakPointer
+				&& Type.PinSubCategoryObject == nullptr)
+			{
+				return Formatted;
+			}
+			FString Label = Formatted;
+			if (Type.bIsReference)
+			{
+				Label += TEXT("&");
+			}
+			if (Type.bIsConst)
+			{
+				Label += TEXT(":const");
+			}
+			if (Type.bIsWeakPointer)
+			{
+				Label += TEXT(":weak");
+			}
+			return Label;
 		}
-		else if (Type.PinCategory == UEdGraphSchema_K2::PC_Int)
-		{
-			Label = TEXT("int");
-		}
-		else if (
-			(Type.PinCategory == UEdGraphSchema_K2::PC_Real
-				&& Type.PinSubCategory == UEdGraphSchema_K2::PC_Double)
-			|| Type.PinCategory == UEdGraphSchema_K2::PC_Double)
-		{
-			Label = TEXT("double");
-		}
-		else if (Type.PinCategory == UEdGraphSchema_K2::PC_String)
-		{
-			Label = TEXT("string");
-		}
-		else
-		{
-			Label = FString::Printf(
-				TEXT("unsupported:%s:%s"),
-				*Type.PinCategory.ToString(),
-				*Type.PinSubCategory.ToString());
-		}
-		if (Type.ContainerType == EPinContainerType::Array)
-		{
-			Label += TEXT("[]");
-		}
-		else if (Type.ContainerType == EPinContainerType::Set)
-		{
-			Label += TEXT("{}");
-		}
-		else if (Type.ContainerType == EPinContainerType::Map)
-		{
-			Label += TEXT("{:}");
-		}
-		if (Type.bIsReference)
-		{
-			Label += TEXT("&");
-		}
-		if (Type.bIsConst)
-		{
-			Label += TEXT(":const");
-		}
-		if (Type.bIsWeakPointer)
-		{
-			Label += TEXT(":weak");
-		}
-		if (Type.PinSubCategoryObject != nullptr)
-		{
-			Label += TEXT(":") + Type.PinSubCategoryObject->GetPathName();
-		}
-		return Label;
+		return FString::Printf(
+			TEXT("unsupported:%s:%s"),
+			*Type.PinCategory.ToString(),
+			*Type.PinSubCategory.ToString());
 	}
 
 	bool MatchesDeclaredType(const FEdGraphPinType& Type, const FString& Declared)
 	{
-		if (Type.ContainerType != EPinContainerType::None
-			|| Type.bIsReference
-			|| Type.bIsConst
-			|| Type.bIsWeakPointer
-			|| Type.PinSubCategoryObject != nullptr)
+		return UEAgentKitK2PinType::PinTypeMatchesToken(Type, Declared);
+	}
+
+	bool IsVariableReferencedInGraphs(const UBlueprint* Blueprint, const FName VarName, FString& OutGraphName)
+	{
+		OutGraphName.Reset();
+		if (Blueprint == nullptr)
 		{
 			return false;
 		}
-		if (IsTypeToken(Declared, TEXT("bool")))
+		auto ScanGraphs = [&](const TArray<TObjectPtr<UEdGraph>>& Graphs) -> bool
 		{
-			return Type.PinCategory == UEdGraphSchema_K2::PC_Boolean;
-		}
-		if (IsTypeToken(Declared, TEXT("int")))
-		{
-			return Type.PinCategory == UEdGraphSchema_K2::PC_Int;
-		}
-		if (IsTypeToken(Declared, TEXT("double")))
-		{
-			return (Type.PinCategory == UEdGraphSchema_K2::PC_Real
-					&& Type.PinSubCategory == UEdGraphSchema_K2::PC_Double)
-				|| Type.PinCategory == UEdGraphSchema_K2::PC_Double;
-		}
-		if (IsTypeToken(Declared, TEXT("string")))
-		{
-			return Type.PinCategory == UEdGraphSchema_K2::PC_String;
-		}
-		return false;
+			for (const TObjectPtr<UEdGraph>& GraphPtr : Graphs)
+			{
+				const UEdGraph* Graph = GraphPtr.Get();
+				if (Graph == nullptr)
+				{
+					continue;
+				}
+				for (const UEdGraphNode* Node : Graph->Nodes)
+				{
+					const UK2Node_Variable* VarNode = Cast<UK2Node_Variable>(Node);
+					if (VarNode != nullptr
+						&& VarNode->VariableReference.IsSelfContext()
+						&& VarNode->GetVarName() == VarName)
+					{
+						OutGraphName = Graph->GetName();
+						return true;
+					}
+				}
+			}
+			return false;
+		};
+		return ScanGraphs(Blueprint->UbergraphPages)
+			|| ScanGraphs(Blueprint->FunctionGraphs)
+			|| ScanGraphs(Blueprint->MacroGraphs);
 	}
 
 	FString AppendField(const FString& Base, const FString& Value)
@@ -628,24 +435,38 @@ namespace
 	}
 
 	FBPVariableDescription MakeVariableDescription(
-		const UEAgentKitBlueprintVariableExperimental::FAtomicVariableOperation& Operation)
+		const UEAgentKitBlueprintVariableExperimental::FAtomicVariableOperation& Operation,
+		const FEdGraphPinType& PinType)
 	{
 		FBPVariableDescription Variable;
 		Variable.VarName = FName(*Operation.Name);
 		Variable.VarGuid = FGuid::NewGuid();
-		FEdGraphPinType PinType;
-		MakePinType(Operation.Type, PinType);
 		Variable.VarType = PinType;
 		Variable.FriendlyName = FName::NameToDisplayString(
 			Operation.Name,
 			IsTypeToken(Operation.Type, TEXT("bool")));
-		Variable.PropertyFlags = CPF_Edit | CPF_BlueprintVisible | CPF_DisableEditOnInstance;
+		uint64 Flags = CPF_Edit | CPF_BlueprintVisible;
+		if (!Operation.bInstanceEditable && !Operation.bExposeOnSpawn)
+		{
+			Flags |= CPF_DisableEditOnInstance;
+		}
+		if (Operation.bExposeOnSpawn)
+		{
+			Flags |= CPF_ExposeOnSpawn;
+		}
+		Variable.PropertyFlags = Flags;
 		Variable.ReplicationCondition = COND_None;
-		Variable.Category = UEdGraphSchema_K2::VR_DefaultCategory;
+		Variable.Category = Operation.Category.IsEmpty()
+			? UEdGraphSchema_K2::VR_DefaultCategory
+			: FText::FromString(Operation.Category);
 		Variable.DefaultValue = Operation.DefaultValue;
 		if (IsTypeToken(Operation.Type, TEXT("string")))
 		{
 			Variable.SetMetaData(TEXT("MultiLine"), TEXT("true"));
+		}
+		if (!Operation.Tooltip.IsEmpty())
+		{
+			Variable.SetMetaData(FBlueprintMetadata::MD_Tooltip, Operation.Tooltip);
 		}
 		return Variable;
 	}
@@ -675,28 +496,73 @@ bool UEAgentKitBlueprintVariableExperimental::TryResolveAtomicVariableOperation(
 				TEXT("name must be 1-%d ASCII letters, digits or '_' and start with a letter or '_'."),
 				MaxVariableName));
 	}
-	FEdGraphPinType PinType;
-	if (!MakePinType(InOutOperation.Type, PinType))
+	const FName NameValue(*InOutOperation.Name);
+	if (InOutOperation.bRemove)
 	{
-		return Fail(
-			OutErrorCode,
-			OutErrorMessage,
-			TEXT("blueprint-variable-type-not-allowed"),
-			TEXT("Supported variable types: bool, int, double, string."));
+		const int32 ExistingIndex = FindVariableIndex(Blueprint, NameValue);
+		if (ExistingIndex == INDEX_NONE)
+		{
+			return Fail(
+				OutErrorCode,
+				OutErrorMessage,
+				TEXT("blueprint-variable-not-found"),
+				FString::Printf(
+					TEXT("No member variable named %s exists on the Blueprint."),
+					*InOutOperation.Name));
+		}
+		FString ReferencingGraph;
+		if (IsVariableReferencedInGraphs(Blueprint, NameValue, ReferencingGraph))
+		{
+			return Fail(
+				OutErrorCode,
+				OutErrorMessage,
+				TEXT("blueprint-variable-in-use"),
+				FString::Printf(
+					TEXT("Variable %s is still referenced by a variable node in graph %s; remove those nodes first."),
+					*InOutOperation.Name,
+					*ReferencingGraph));
+		}
+		const FBPVariableDescription& Existing = Blueprint->NewVariables[ExistingIndex];
+		InOutOperation.bExistedBefore = true;
+		InOutOperation.Type = DescribePinType(Existing.VarType);
+		InOutOperation.DefaultValue = Existing.DefaultValue;
+		return true;
 	}
-	if (!CanonicalizeDefaultValue(
+
+	FString ComposedToken;
+	if (!UEAgentKitK2PinType::ComposeContainerToken(
 			InOutOperation.Type,
+			InOutOperation.ContainerType,
+			InOutOperation.ValueType,
+			ComposedToken,
+			OutErrorCode,
+			OutErrorMessage))
+	{
+		return false;
+	}
+	FEdGraphPinType PinType;
+	FString CanonicalType;
+	if (!MakePinType(ComposedToken, PinType, CanonicalType, OutErrorCode, OutErrorMessage))
+	{
+		return false;
+	}
+	InOutOperation.Type = CanonicalType;
+	if (!UEAgentKitK2PinType::ValidateDefaultValueForToken(
+			CanonicalType,
 			InOutOperation.DefaultValue,
 			OutErrorCode,
 			OutErrorMessage))
 	{
 		return false;
 	}
+	if (InOutOperation.bExposeOnSpawn)
+	{
+		InOutOperation.bInstanceEditable = true;
+	}
 	// Same duplicate rule as the single writer's BuildPlan: own variables, class
 	// variables, parent Blueprint variables and parent-class properties.
 	TSet<FName> ExistingNames;
 	CollectExistingVariableNames(Blueprint, ExistingNames);
-	const FName NameValue(*InOutOperation.Name);
 	InOutOperation.bExistedBefore =
 		ExistingNames.Contains(NameValue) || FindVariableIndex(Blueprint, NameValue) != INDEX_NONE;
 	if (InOutOperation.bExistedBefore)
@@ -714,7 +580,7 @@ bool UEAgentKitBlueprintVariableExperimental::TryResolveAtomicVariableOperation(
 
 bool UEAgentKitBlueprintVariableExperimental::TryApplyAtomicVariableOperations(
 	UBlueprint* Blueprint,
-	const TArray<FAtomicVariableOperation>& Operations,
+	TArray<FAtomicVariableOperation>& InOutOperations,
 	TArray<FGuid>& OutCreatedGuids,
 	FString& OutErrorCode,
 	FString& OutErrorMessage)
@@ -726,27 +592,74 @@ bool UEAgentKitBlueprintVariableExperimental::TryApplyAtomicVariableOperations(
 			OutErrorCode,
 			OutErrorMessage,
 			TEXT("blueprint-variable-asset-not-loaded"),
-			TEXT("The exact Blueprint must be loaded before a variable can be created."));
+			TEXT("The exact Blueprint must be loaded before a variable can be modified."));
 	}
-	TArray<FName> AddedNames;
-	auto RestoreApplied = [Blueprint, &AddedNames, &OutCreatedGuids]()
+	TArray<int32> AppliedIndices;
+	auto RestoreApplied = [&]()
 	{
-		for (int32 Index = Blueprint->NewVariables.Num() - 1; Index >= 0; --Index)
+		for (int32 Cursor = AppliedIndices.Num() - 1; Cursor >= 0; --Cursor)
 		{
-			if (AddedNames.Contains(Blueprint->NewVariables[Index].VarName))
+			FAtomicVariableOperation& Op = InOutOperations[AppliedIndices[Cursor]];
+			if (Op.bRemove)
 			{
-				Blueprint->NewVariables.RemoveAt(Index);
+				if (Op.bHasRemovedSnapshot && FindVariableIndex(Blueprint, FName(*Op.Name)) == INDEX_NONE)
+				{
+					const int32 InsertAt = FMath::Clamp(Op.RemovedIndex, 0, Blueprint->NewVariables.Num());
+					Blueprint->NewVariables.Insert(Op.RemovedSnapshot, InsertAt);
+				}
+			}
+			else
+			{
+				const int32 VarIdx = FindVariableIndex(Blueprint, FName(*Op.Name));
+				if (VarIdx != INDEX_NONE)
+				{
+					Blueprint->NewVariables.RemoveAt(VarIdx);
+				}
 			}
 		}
-		AddedNames.Reset();
-		// The seam restored everything it wrote itself, so the caller was left
-		// with nothing applied.
+		AppliedIndices.Reset();
 		OutCreatedGuids.Reset();
 	};
 
-	for (const FAtomicVariableOperation& Operation : Operations)
+	for (int32 OpIndex = 0; OpIndex < InOutOperations.Num(); ++OpIndex)
 	{
+		FAtomicVariableOperation& Operation = InOutOperations[OpIndex];
 		const FName NameValue(*Operation.Name);
+		if (Operation.bRemove)
+		{
+			const int32 ExistingIndex = FindVariableIndex(Blueprint, NameValue);
+			if (ExistingIndex == INDEX_NONE)
+			{
+				RestoreApplied();
+				return Fail(
+					OutErrorCode,
+					OutErrorMessage,
+					TEXT("blueprint-variable-not-found"),
+					FString::Printf(
+						TEXT("Variable %s disappeared before removal."),
+						*Operation.Name));
+			}
+			FString ReferencingGraph;
+			if (IsVariableReferencedInGraphs(Blueprint, NameValue, ReferencingGraph))
+			{
+				RestoreApplied();
+				return Fail(
+					OutErrorCode,
+					OutErrorMessage,
+					TEXT("blueprint-variable-in-use"),
+					FString::Printf(
+						TEXT("Variable %s is referenced in graph %s; refusing removal."),
+						*Operation.Name,
+						*ReferencingGraph));
+			}
+			Operation.RemovedIndex = ExistingIndex;
+			Operation.RemovedSnapshot = Blueprint->NewVariables[ExistingIndex];
+			Operation.bHasRemovedSnapshot = true;
+			Blueprint->NewVariables.RemoveAt(ExistingIndex);
+			AppliedIndices.Add(OpIndex);
+			continue;
+		}
+
 		if (FindVariableIndex(Blueprint, NameValue) != INDEX_NONE)
 		{
 			RestoreApplied();
@@ -759,22 +672,19 @@ bool UEAgentKitBlueprintVariableExperimental::TryApplyAtomicVariableOperations(
 					*Operation.Name));
 		}
 		FEdGraphPinType PinType;
-		if (!MakePinType(Operation.Type, PinType))
+		FString CanonicalType;
+		if (!MakePinType(Operation.Type, PinType, CanonicalType, OutErrorCode, OutErrorMessage))
 		{
 			RestoreApplied();
-			return Fail(
-				OutErrorCode,
-				OutErrorMessage,
-				TEXT("blueprint-variable-type-not-allowed"),
-				TEXT("Supported variable types: bool, int, double, string."));
+			return false;
 		}
-		const FBPVariableDescription Variable = MakeVariableDescription(Operation);
+		const FBPVariableDescription Variable = MakeVariableDescription(Operation, PinType);
 		Blueprint->NewVariables.Add(Variable);
-		AddedNames.Add(NameValue);
+		AppliedIndices.Add(OpIndex);
 		const FBPVariableDescription& Added = Blueprint->NewVariables.Last();
 		if (Added.VarName != NameValue
 			|| Added.VarGuid != Variable.VarGuid
-			|| !MatchesDeclaredType(Added.VarType, Operation.Type)
+			|| !MatchesDeclaredType(Added.VarType, CanonicalType)
 			|| !Added.DefaultValue.Equals(Operation.DefaultValue, ESearchCase::CaseSensitive))
 		{
 			RestoreApplied();
@@ -810,12 +720,37 @@ bool UEAgentKitBlueprintVariableExperimental::TryCheckAtomicVariableOperations(
 	for (const FAtomicVariableOperation& Operation : Operations)
 	{
 		const int32 Index = FindVariableIndex(Blueprint, FName(*Operation.Name));
+		if (Operation.bRemove)
+		{
+			if (bExpectAfter)
+			{
+				if (Index != INDEX_NONE)
+				{
+					return Fail(
+						OutErrorCode,
+						OutErrorMessage,
+						TEXT("blueprint-variable-readback-failed"),
+						FString::Printf(
+							TEXT("Variable %s is still present after removeVariable."),
+							*Operation.Name));
+				}
+			}
+			else if (Index == INDEX_NONE)
+			{
+				return Fail(
+					OutErrorCode,
+					OutErrorMessage,
+					TEXT("blueprint-variable-readback-failed"),
+					FString::Printf(
+						TEXT("Removed variable %s did not return on Undo."),
+						*Operation.Name));
+			}
+			continue;
+		}
 		if (!bExpectAfter)
 		{
 			if (Operation.bExistedBefore)
 			{
-				// The variable belongs to the Blueprint and predates this operation;
-				// nothing about it is this layer's to check.
 				continue;
 			}
 			if (Index != INDEX_NONE)
@@ -895,16 +830,33 @@ bool UEAgentKitBlueprintVariableExperimental::TryRestoreAtomicVariableOperations
 	for (int32 Index = Count - 1; Index >= 0; --Index)
 	{
 		const FAtomicVariableOperation& Operation = Operations[Index];
-		if (Operation.bExistedBefore)
+		const FName NameValue(*Operation.Name);
+		if (Operation.bRemove)
 		{
-			// Never delete a variable this operation did not create.
+			if (FindVariableIndex(Blueprint, NameValue) == INDEX_NONE)
+			{
+				if (!Operation.bHasRemovedSnapshot)
+				{
+					return Fail(
+						OutErrorCode,
+						OutErrorMessage,
+						TEXT("blueprint-variable-restore-failed"),
+						FString::Printf(
+							TEXT("No snapshot available to restore removed variable %s."),
+							*Operation.Name));
+				}
+				const int32 InsertAt = FMath::Clamp(Operation.RemovedIndex, 0, Blueprint->NewVariables.Num());
+				Blueprint->NewVariables.Insert(Operation.RemovedSnapshot, InsertAt);
+			}
 			continue;
 		}
-		const FName NameValue(*Operation.Name);
+		if (Operation.bExistedBefore)
+		{
+			continue;
+		}
 		const int32 VariableIndex = FindVariableIndex(Blueprint, NameValue);
 		if (VariableIndex == INDEX_NONE)
 		{
-			// Already gone: there is nothing left to delete for this operation.
 			continue;
 		}
 		Blueprint->NewVariables.RemoveAt(VariableIndex);

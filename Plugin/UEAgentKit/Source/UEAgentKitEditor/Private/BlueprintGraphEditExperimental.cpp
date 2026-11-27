@@ -2,6 +2,7 @@
 
 #include "BlueprintContextSha256.h"
 #include "BlueprintGraphLayoutApply.h"
+#include "BlueprintK2PinTypeHelper.h"
 #include "BlueprintRewireExperimental.h"
 
 #include "BlueprintNodeBinder.h"
@@ -20,6 +21,8 @@
 #include "Engine/Blueprint.h"
 #include "K2Node.h"
 #include "K2Node_CallFunction.h"
+#include "K2Node_CustomEvent.h"
+#include "K2Node_Event.h"
 #include "K2Node_ExecutionSequence.h"
 #include "K2Node_IfThenElse.h"
 #include "K2Node_Variable.h"
@@ -266,14 +269,6 @@ namespace
 		return true;
 	}
 
-	bool IsSupportedVariableTypeToken(const FString& Value)
-	{
-		return Value.Equals(TEXT("bool"), ESearchCase::CaseSensitive)
-			|| Value.Equals(TEXT("int"), ESearchCase::CaseSensitive)
-			|| Value.Equals(TEXT("double"), ESearchCase::CaseSensitive)
-			|| Value.Equals(TEXT("string"), ESearchCase::CaseSensitive);
-	}
-
 	/**
 	 * FName-safe transport spelling.  The actual variable must already exist in
 	 * Blueprint->NewVariables, so this only prevents control characters and the
@@ -308,39 +303,14 @@ namespace
 		return true;
 	}
 
-	/** Map only the four primitive variable kinds supported by this slice. */
+	/** Map any K2 variable type supported by UEAgentKitK2PinType. */
 	bool VariableTypeToken(const FEdGraphPinType& Type, FString& OutType)
 	{
-		if (Type.ContainerType != EPinContainerType::None
-			|| Type.bIsReference
-			|| Type.bIsWeakPointer
-			|| Type.bIsConst)
+		if (Type.bIsReference || Type.bIsWeakPointer)
 		{
 			return false;
 		}
-		if (Type.PinCategory == UEdGraphSchema_K2::PC_Boolean)
-		{
-			OutType = TEXT("bool");
-			return true;
-		}
-		if (Type.PinCategory == UEdGraphSchema_K2::PC_Int)
-		{
-			OutType = TEXT("int");
-			return true;
-		}
-		if ((Type.PinCategory == UEdGraphSchema_K2::PC_Real
-				&& Type.PinSubCategory == UEdGraphSchema_K2::PC_Double)
-			|| Type.PinCategory == UEdGraphSchema_K2::PC_Double)
-		{
-			OutType = TEXT("double");
-			return true;
-		}
-		if (Type.PinCategory == UEdGraphSchema_K2::PC_String)
-		{
-			OutType = TEXT("string");
-			return true;
-		}
-		return false;
+		return UEAgentKitK2PinType::FormatPinTypeToken(Type, OutType);
 	}
 
 	FProperty* FindMemberVariableProperty(UBlueprint* Blueprint, const FName Name)
@@ -408,14 +378,27 @@ namespace
 				TEXT("graph-edit-variable-guid-invalid"),
 				TEXT("variableGuid must be one canonical lowercase GUID."));
 		}
-		if (!IsSupportedVariableTypeToken(Node.VariableType))
+		FEdGraphPinType DeclaredPinType;
+		FString CanonicalVariableType;
+		FString ParseCode;
+		FString ParseMessage;
+		if (!UEAgentKitK2PinType::ParsePinTypeToken(
+				Node.VariableType,
+				DeclaredPinType,
+				CanonicalVariableType,
+				ParseCode,
+				ParseMessage))
 		{
 			return Fail(
 				OutErrorCode,
 				OutErrorMessage,
 				TEXT("graph-edit-variable-type-invalid"),
-				TEXT("variableType must be bool, int, double or string."));
+				FString::Printf(
+					TEXT("variableType '%s' is not a valid K2 variable type: %s"),
+					*Node.VariableType,
+					*ParseMessage));
 		}
+		Node.VariableType = CanonicalVariableType;
 
 		FGuid Guid;
 		if (!FGuid::ParseExact(Node.VariableGuid, EGuidFormats::DigitsWithHyphensLower, Guid))
@@ -484,10 +467,10 @@ namespace
 				OutErrorMessage,
 				TEXT("graph-edit-variable-type-not-supported"),
 				FString::Printf(
-					TEXT("Variable %s is not a plain bool/int/double/string member variable."),
+					TEXT("Variable %s carries a K2 type that cannot be described for an accessor."),
 					*Node.VariableName));
 		}
-		if (!ActualType.Equals(Node.VariableType, ESearchCase::CaseSensitive))
+		if (!UEAgentKitK2PinType::PinTypeMatchesToken(Found->VarType, Node.VariableType))
 		{
 			return Fail(
 				OutErrorCode,
@@ -522,9 +505,7 @@ namespace
 					TEXT("The generated property for %s has no K2 pin type."),
 					*Node.VariableName));
 		}
-		FString PropertyTypeToken;
-		if (!VariableTypeToken(PropertyType, PropertyTypeToken)
-			|| !PropertyTypeToken.Equals(Node.VariableType, ESearchCase::CaseSensitive))
+		if (!UEAgentKitK2PinType::PinTypeMatchesToken(PropertyType, Node.VariableType))
 		{
 			return Fail(
 				OutErrorCode,
@@ -1017,25 +998,17 @@ namespace
 		{
 			return Pin->PinType.PinCategory == UEdGraphSchema_K2::PC_Exec;
 		}
-		if (ExpectedType.Equals(TEXT("bool"), ESearchCase::CaseSensitive))
+		if (ExpectedType.Equals(TEXT("wildcard"), ESearchCase::CaseSensitive))
 		{
-			return Pin->PinType.PinCategory == UEdGraphSchema_K2::PC_Boolean;
+			return Pin->PinType.PinCategory == UEdGraphSchema_K2::PC_Wildcard;
 		}
-		if (ExpectedType.Equals(TEXT("int"), ESearchCase::CaseSensitive))
+		if (UEAgentKitK2PinType::PinTypeMatchesToken(Pin->PinType, ExpectedType))
 		{
-			return Pin->PinType.PinCategory == UEdGraphSchema_K2::PC_Int;
+			return true;
 		}
-		if (ExpectedType.Equals(TEXT("double"), ESearchCase::CaseSensitive))
-		{
-			return (Pin->PinType.PinCategory == UEdGraphSchema_K2::PC_Real
-					&& Pin->PinType.PinSubCategory == UEdGraphSchema_K2::PC_Double)
-				|| Pin->PinType.PinCategory == UEdGraphSchema_K2::PC_Double;
-		}
-		if (ExpectedType.Equals(TEXT("string"), ESearchCase::CaseSensitive))
-		{
-			return Pin->PinType.PinCategory == UEdGraphSchema_K2::PC_String;
-		}
-		return false;
+		FString ActualToken;
+		return ExistingPinTypeToken(Pin->PinType, ActualToken)
+			&& ActualToken.Equals(ExpectedType, ESearchCase::CaseSensitive);
 	}
 
 	/**
@@ -1310,10 +1283,8 @@ namespace
 					*VariableName));
 		}
 		FEdGraphPinType PropertyType;
-		FString ActualType;
 		if (!GetDefault<UEdGraphSchema_K2>()->ConvertPropertyToPinType(Property, PropertyType)
-			|| !VariableTypeToken(PropertyType, ActualType)
-			|| !ActualType.Equals(VariableType, ESearchCase::CaseSensitive))
+			|| !UEAgentKitK2PinType::PinTypeMatchesToken(PropertyType, VariableType))
 		{
 			return Fail(
 				OutErrorCode,
@@ -1477,17 +1448,17 @@ namespace
 	}
 
 	/**
-	 * Phase A admission for one registry action.
+	 * Phase B2 admission for one registry action.
 	 *
-	 * Every refused field is one the descriptor already publishes, so this is not
-	 * a second policy engine: latent, world-context and variadic actions cannot be
-	 * placed by a plain spawner call, and the spawner families below need editor
-	 * context (a level actor, the selected actor, a delegate property) that this
-	 * surface deliberately does not have.  "This spawner needs something I do not
-	 * have" -- not "this node type is banned".
+	 * Allows callFunction (including WorldContext functions like PrintString and
+	 * Latent functions like Delay on EventGraphs), cast, macro, special
+	 * (Select/PromotableOperator/Knot/Branch), makeStruct, and breakStruct.
+	 * Variadic actions and binding-dependent spawners remain refused.
 	 */
 	bool CheckActionSpawnAdmissible(
 		const FNativeSpawnerResolution& Resolution,
+		UBlueprint* Blueprint,
+		UEdGraph* Graph,
 		FString& OutErrorCode,
 		FString& OutErrorMessage)
 	{
@@ -1507,25 +1478,26 @@ namespace
 		{
 			return bHasConstraints && (*Constraints)->GetBoolField(Field);
 		};
-		const TCHAR* UnsupportedField = !Constraint(TEXT("latent")) ? nullptr
-			: TEXT("latent");
-		if (UnsupportedField == nullptr && Constraint(TEXT("requiresWorldContext")))
-		{
-			UnsupportedField = TEXT("requiresWorldContext");
-		}
-		if (UnsupportedField == nullptr && Constraint(TEXT("variadic")))
-		{
-			UnsupportedField = TEXT("variadic");
-		}
-		if (UnsupportedField != nullptr)
+		if (Constraint(TEXT("variadic")))
 		{
 			return Fail(
 				OutErrorCode,
 				OutErrorMessage,
 				TEXT("graph-spawn-action-unsupported"),
-				FString::Printf(
-					TEXT("This action cannot be created by a plain spawner call: %s is set."),
-					UnsupportedField));
+				TEXT("This action cannot be created by a plain spawner call: variadic is set."));
+		}
+		if (Constraint(TEXT("latent")))
+		{
+			const bool bIsEventGraph =
+				Blueprint != nullptr && Graph != nullptr && Blueprint->UbergraphPages.Contains(Graph);
+			if (!bIsEventGraph)
+			{
+				return Fail(
+					OutErrorCode,
+					OutErrorMessage,
+					TEXT("graph-spawn-latent-requires-event-graph"),
+					TEXT("Latent actions (such as Delay) can only be placed in an EventGraph (UbergraphPage), not in a FunctionGraph or MacroGraph."));
+			}
 		}
 		if (Resolution.Spawner->IsA<UBlueprintBoundEventNodeSpawner>()
 			|| Resolution.Spawner->IsA<UBlueprintComponentNodeSpawner>()
@@ -1539,15 +1511,22 @@ namespace
 					TEXT("The spawner %s requires a binding or an editor selection that this request does not carry."),
 					*Resolution.SpawnerClassPath));
 		}
-		if (!Resolution.ActionKind.Equals(TEXT("callFunction"), ESearchCase::CaseSensitive)
-			&& !Resolution.ActionKind.Equals(TEXT("cast"), ESearchCase::CaseSensitive))
+		static const TSet<FString> AllowedActionKinds = {
+			TEXT("callFunction"),
+			TEXT("cast"),
+			TEXT("macro"),
+			TEXT("special"),
+			TEXT("makeStruct"),
+			TEXT("breakStruct"),
+		};
+		if (!AllowedActionKinds.Contains(Resolution.ActionKind))
 		{
 			return Fail(
 				OutErrorCode,
 				OutErrorMessage,
 				TEXT("graph-spawn-action-unsupported"),
 				FString::Printf(
-					TEXT("Phase A creates callFunction and cast actions only; this action is '%s'."),
+					TEXT("Action kind '%s' is not creatable via actionId (allowed: callFunction, cast, macro, special, makeStruct, breakStruct)."),
 					*Resolution.ActionKind));
 		}
 		return true;
@@ -1562,6 +1541,7 @@ namespace
 	 * a second, drifting copy of engine behaviour.
 	 */
 	bool CreateActionNode(
+		UBlueprint* Blueprint,
 		UEdGraph* Graph,
 		const UEAgentKitBlueprintGraphEditExperimental::FAtomicNodeOperation& Operation,
 		UEdGraphNode*& OutNode,
@@ -1589,7 +1569,7 @@ namespace
 					? FString(TEXT("The action could not be resolved."))
 					: Resolution.ErrorMessage);
 		}
-		if (!CheckActionSpawnAdmissible(Resolution, OutErrorCode, OutErrorMessage))
+		if (!CheckActionSpawnAdmissible(Resolution, Blueprint, Graph, OutErrorCode, OutErrorMessage))
 		{
 			return false;
 		}
@@ -2298,7 +2278,7 @@ bool UEAgentKitBlueprintGraphEditExperimental::TryResolveAtomicNodeOperation(
 				: Resolution.ErrorMessage;
 			return false;
 		}
-		if (!CheckActionSpawnAdmissible(Resolution, OutErrorCode, OutErrorMessage))
+		if (!CheckActionSpawnAdmissible(Resolution, Blueprint, Graph, OutErrorCode, OutErrorMessage))
 		{
 			return false;
 		}
@@ -2424,7 +2404,7 @@ bool UEAgentKitBlueprintGraphEditExperimental::TryApplyAtomicNodeOperations(
 		UEdGraphNode* Node = nullptr;
 		if (Operation.bActionSpawn)
 		{
-			if (!CreateActionNode(Graph, Operation, Node, OutErrorCode, OutErrorMessage))
+			if (!CreateActionNode(Blueprint, Graph, Operation, Node, OutErrorCode, OutErrorMessage))
 			{
 				if (Node != nullptr && Graph->Nodes.Contains(Node))
 				{
@@ -3450,6 +3430,684 @@ bool UEAgentKitBlueprintGraphEditExperimental::TryRestoreAtomicEdgeOperations(
 					return false;
 				}
 			}
+		}
+	}
+	return true;
+}
+
+namespace
+{
+	bool IsCanonicalEventIdentifier(const FString& Name)
+	{
+		if (Name.IsEmpty() || Name.Len() > 64)
+		{
+			return false;
+		}
+		const TCHAR First = Name[0];
+		if (!((First >= TEXT('A') && First <= TEXT('Z'))
+			|| (First >= TEXT('a') && First <= TEXT('z'))
+			|| First == TEXT('_')))
+		{
+			return false;
+		}
+		for (int32 Index = 1; Index < Name.Len(); ++Index)
+		{
+			const TCHAR C = Name[Index];
+			if (!((C >= TEXT('A') && C <= TEXT('Z'))
+				|| (C >= TEXT('a') && C <= TEXT('z'))
+				|| (C >= TEXT('0') && C <= TEXT('9'))
+				|| C == TEXT('_')))
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+
+	bool IsReservedEventPinName(const FString& Name)
+	{
+		return Name.Equals(TEXT("execute"), ESearchCase::IgnoreCase)
+			|| Name.Equals(TEXT("then"), ESearchCase::IgnoreCase)
+			|| Name.Equals(TEXT("OutputDelegate"), ESearchCase::IgnoreCase)
+			|| Name.Equals(TEXT("self"), ESearchCase::IgnoreCase);
+	}
+
+	UFunction* FindBlueprintEventOnClass(UClass* OwnerClass, const FString& EventName)
+	{
+		if (OwnerClass == nullptr)
+		{
+			return nullptr;
+		}
+		UFunction* Direct = OwnerClass->FindFunctionByName(FName(*EventName));
+		if (Direct != nullptr && Direct->HasAnyFunctionFlags(FUNC_BlueprintEvent))
+		{
+			return Direct;
+		}
+		if (!EventName.StartsWith(TEXT("Receive"), ESearchCase::CaseSensitive))
+		{
+			UFunction* Prefixed = OwnerClass->FindFunctionByName(FName(*(TEXT("Receive") + EventName)));
+			if (Prefixed != nullptr && Prefixed->HasAnyFunctionFlags(FUNC_BlueprintEvent))
+			{
+				return Prefixed;
+			}
+		}
+		return nullptr;
+	}
+
+	UClass* ResolveEventOwnerClassPath(const FString& ClassPath)
+	{
+		if (ClassPath.IsEmpty())
+		{
+			return nullptr;
+		}
+		if (UClass* Found = FindObject<UClass>(nullptr, *ClassPath))
+		{
+			return Found;
+		}
+		if (ClassPath.StartsWith(TEXT("/Script/"), ESearchCase::CaseSensitive)
+			|| ClassPath.StartsWith(TEXT("/Game/"), ESearchCase::CaseSensitive))
+		{
+			if (UClass* Loaded = LoadObject<UClass>(nullptr, *ClassPath))
+			{
+				return Loaded;
+			}
+			if (UBlueprint* Blueprint = LoadObject<UBlueprint>(nullptr, *ClassPath))
+			{
+				return Blueprint->GeneratedClass;
+			}
+		}
+		return nullptr;
+	}
+
+	bool ResolveInheritedEventTarget(
+		UBlueprint* Blueprint,
+		const FString& EventName,
+		const FString& RequestedOwnerClassPath,
+		UClass*& OutOwnerClass,
+		UFunction*& OutFunction,
+		FString& OutErrorCode,
+		FString& OutErrorMessage)
+	{
+		OutOwnerClass = nullptr;
+		OutFunction = nullptr;
+		if (Blueprint == nullptr)
+		{
+			return Fail(
+				OutErrorCode,
+				OutErrorMessage,
+				TEXT("graph-edit-graph-unavailable"),
+				TEXT("The Blueprint is unavailable."));
+		}
+
+		auto BlueprintHasClass = [Blueprint](UClass* Candidate) -> bool
+		{
+			if (Candidate == nullptr)
+			{
+				return false;
+			}
+			if (Blueprint->ParentClass != nullptr && Blueprint->ParentClass->IsChildOf(Candidate))
+			{
+				return true;
+			}
+			for (const FBPInterfaceDescription& InterfaceDesc : Blueprint->ImplementedInterfaces)
+			{
+				if (InterfaceDesc.Interface != nullptr && InterfaceDesc.Interface->IsChildOf(Candidate))
+				{
+					return true;
+				}
+			}
+			return false;
+		};
+
+		if (!RequestedOwnerClassPath.IsEmpty())
+		{
+			UClass* ExplicitOwner = ResolveEventOwnerClassPath(RequestedOwnerClassPath);
+			if (ExplicitOwner == nullptr)
+			{
+				return Fail(
+					OutErrorCode,
+					OutErrorMessage,
+					TEXT("graph-event-owner-not-found"),
+					FString::Printf(
+						TEXT("ownerClass '%s' could not be resolved to a UClass."),
+						*RequestedOwnerClassPath));
+			}
+			if (!BlueprintHasClass(ExplicitOwner))
+			{
+				return Fail(
+					OutErrorCode,
+					OutErrorMessage,
+					TEXT("graph-event-owner-not-inherited"),
+					FString::Printf(
+						TEXT("Blueprint does not inherit from or implement '%s'."),
+						*ExplicitOwner->GetPathName()));
+			}
+			UFunction* Func = FindBlueprintEventOnClass(ExplicitOwner, EventName);
+			if (Func == nullptr)
+			{
+				return Fail(
+					OutErrorCode,
+					OutErrorMessage,
+					TEXT("graph-event-not-found"),
+					FString::Printf(
+						TEXT("No BlueprintEvent named '%s' was found on %s."),
+						*EventName,
+						*ExplicitOwner->GetPathName()));
+			}
+			OutOwnerClass = Func->GetOwnerClass() != nullptr ? Func->GetOwnerClass() : ExplicitOwner;
+			OutFunction = Func;
+			return true;
+		}
+
+		if (Blueprint->ParentClass != nullptr)
+		{
+			if (UFunction* Func = FindBlueprintEventOnClass(Blueprint->ParentClass, EventName))
+			{
+				OutOwnerClass = Func->GetOwnerClass() != nullptr
+					? Func->GetOwnerClass()
+					: Blueprint->ParentClass.Get();
+				OutFunction = Func;
+				return true;
+			}
+		}
+		for (const FBPInterfaceDescription& InterfaceDesc : Blueprint->ImplementedInterfaces)
+		{
+			if (InterfaceDesc.Interface != nullptr)
+			{
+				if (UFunction* Func = FindBlueprintEventOnClass(InterfaceDesc.Interface, EventName))
+				{
+					OutOwnerClass = Func->GetOwnerClass() != nullptr
+						? Func->GetOwnerClass()
+						: InterfaceDesc.Interface.Get();
+					OutFunction = Func;
+					return true;
+				}
+			}
+		}
+		return Fail(
+			OutErrorCode,
+			OutErrorMessage,
+			TEXT("graph-event-not-found"),
+			FString::Printf(
+				TEXT("No inherited or interface BlueprintEvent named '%s' was found on this Blueprint."),
+				*EventName));
+	}
+}
+
+bool UEAgentKitBlueprintGraphEditExperimental::TryResolveAtomicEventOperation(
+	UBlueprint* Blueprint,
+	UEdGraph* Graph,
+	FAtomicEventOperation& InOutOperation,
+	FString& OutErrorCode,
+	FString& OutErrorMessage)
+{
+	if (Blueprint == nullptr || Graph == nullptr)
+	{
+		return Fail(
+			OutErrorCode,
+			OutErrorMessage,
+			TEXT("graph-edit-graph-unavailable"),
+			TEXT("The exact Blueprint graph is unavailable."));
+	}
+	if (Graph->GetSchema() == nullptr || !Graph->GetSchema()->IsA<UEdGraphSchema_K2>())
+	{
+		return Fail(
+			OutErrorCode,
+			OutErrorMessage,
+			TEXT("graph-edit-schema-not-supported"),
+			TEXT("Event node creation supports only K2 Blueprint graphs."));
+	}
+	if (!Blueprint->UbergraphPages.Contains(Graph))
+	{
+		return Fail(
+			OutErrorCode,
+			OutErrorMessage,
+			TEXT("graph-event-requires-event-graph"),
+			TEXT("Custom events and event overrides can only be created in an EventGraph (UbergraphPage)."));
+	}
+	if (InOutOperation.X < -MaxCoordinate || InOutOperation.X > MaxCoordinate
+		|| InOutOperation.Y < -MaxCoordinate || InOutOperation.Y > MaxCoordinate)
+	{
+		return Fail(
+			OutErrorCode,
+			OutErrorMessage,
+			TEXT("graph-edit-invalid-parameters"),
+			FString::Printf(
+				TEXT("x and y must be integers between -%d and %d."),
+				MaxCoordinate,
+				MaxCoordinate));
+	}
+	if (!IsCanonicalEventIdentifier(InOutOperation.EventName))
+	{
+		return Fail(
+			OutErrorCode,
+			OutErrorMessage,
+			TEXT("graph-event-name-invalid"),
+			TEXT("eventName must be 1-64 ASCII letters, digits or '_' and start with a letter or '_'."));
+	}
+
+	InOutOperation.OutputPins.Reset();
+	InOutOperation.OutputPinTypes.Reset();
+	InOutOperation.OutputPins.Add(TEXT("then"));
+	InOutOperation.OutputPinTypes.Add(TEXT("then"), TEXT("exec"));
+
+	if (InOutOperation.bCustomEvent)
+	{
+		if (InOutOperation.Parameters.Num() > MaxEventParameters)
+		{
+			return Fail(
+				OutErrorCode,
+				OutErrorMessage,
+				TEXT("graph-event-parameter-limit"),
+				FString::Printf(
+					TEXT("A custom event may declare at most %d parameters."),
+					MaxEventParameters));
+		}
+		for (const TObjectPtr<UEdGraph>& UberGraph : Blueprint->UbergraphPages)
+		{
+			if (UberGraph == nullptr)
+			{
+				continue;
+			}
+			for (const UEdGraphNode* Node : UberGraph->Nodes)
+			{
+				if (const UK2Node_CustomEvent* ExistingCustom = Cast<UK2Node_CustomEvent>(Node))
+				{
+					if (ExistingCustom->CustomFunctionName.ToString().Equals(
+							InOutOperation.EventName,
+							ESearchCase::IgnoreCase))
+					{
+						return Fail(
+							OutErrorCode,
+							OutErrorMessage,
+							TEXT("graph-event-duplicate-name"),
+							FString::Printf(
+								TEXT("Custom event '%s' already exists in this Blueprint (nodeGuid=%s)."),
+								*InOutOperation.EventName,
+								*ExistingCustom->NodeGuid.ToString(EGuidFormats::DigitsWithHyphensLower)));
+					}
+				}
+			}
+		}
+		for (const TObjectPtr<UEdGraph>& FuncGraph : Blueprint->FunctionGraphs)
+		{
+			if (FuncGraph != nullptr
+				&& FuncGraph->GetName().Equals(InOutOperation.EventName, ESearchCase::IgnoreCase))
+			{
+				return Fail(
+					OutErrorCode,
+					OutErrorMessage,
+					TEXT("graph-event-duplicate-name"),
+					FString::Printf(
+						TEXT("A function named '%s' already exists in this Blueprint."),
+						*InOutOperation.EventName));
+			}
+		}
+
+		TSet<FString> SeenParamNames;
+		for (FAtomicEventParameter& Param : InOutOperation.Parameters)
+		{
+			if (!IsCanonicalEventIdentifier(Param.Name) || IsReservedEventPinName(Param.Name))
+			{
+				return Fail(
+					OutErrorCode,
+					OutErrorMessage,
+					TEXT("graph-event-parameter-invalid"),
+					FString::Printf(
+						TEXT("Event parameter name '%s' is invalid or reserved."),
+						*Param.Name));
+			}
+			const FString LowerName = Param.Name.ToLower();
+			if (SeenParamNames.Contains(LowerName))
+			{
+				return Fail(
+					OutErrorCode,
+					OutErrorMessage,
+					TEXT("graph-event-parameter-invalid"),
+					FString::Printf(TEXT("Duplicate event parameter name: %s"), *Param.Name));
+			}
+			SeenParamNames.Add(LowerName);
+
+			FEdGraphPinType ParsedType;
+			FString CanonicalToken;
+			if (!UEAgentKitK2PinType::ParsePinTypeToken(
+					Param.Type,
+					ParsedType,
+					CanonicalToken,
+					OutErrorCode,
+					OutErrorMessage))
+			{
+				return false;
+			}
+			Param.Type = CanonicalToken;
+			InOutOperation.OutputPins.Add(Param.Name);
+			InOutOperation.OutputPinTypes.Add(Param.Name, CanonicalToken);
+		}
+		InOutOperation.NodeClassPath = UK2Node_CustomEvent::StaticClass()->GetPathName();
+		InOutOperation.ResolvedFunctionName = InOutOperation.EventName;
+		return true;
+	}
+
+	// createEvent: inherited or interface BlueprintEvent override
+	UClass* OwnerClass = nullptr;
+	UFunction* TargetFunction = nullptr;
+	if (!ResolveInheritedEventTarget(
+			Blueprint,
+			InOutOperation.EventName,
+			InOutOperation.OwnerClassPath,
+			OwnerClass,
+			TargetFunction,
+			OutErrorCode,
+			OutErrorMessage))
+	{
+		return false;
+	}
+	if (TargetFunction->GetReturnProperty() != nullptr)
+	{
+		return Fail(
+			OutErrorCode,
+			OutErrorMessage,
+			TEXT("graph-event-has-return-value"),
+			FString::Printf(
+				TEXT("'%s' returns a value and must be overridden as a FunctionGraph rather than an EventGraph node."),
+				*TargetFunction->GetName()));
+	}
+	for (const TObjectPtr<UEdGraph>& UberGraph : Blueprint->UbergraphPages)
+	{
+		if (UberGraph == nullptr)
+		{
+			continue;
+		}
+		for (const UEdGraphNode* Node : UberGraph->Nodes)
+		{
+			const UK2Node_Event* ExistingEvent = Cast<UK2Node_Event>(Node);
+			if (ExistingEvent != nullptr
+				&& !ExistingEvent->IsA<UK2Node_CustomEvent>()
+				&& ExistingEvent->GetFunctionName() == TargetFunction->GetFName())
+			{
+				return Fail(
+					OutErrorCode,
+					OutErrorMessage,
+					TEXT("graph-event-already-exists"),
+					FString::Printf(
+						TEXT("Event '%s' already exists in this Blueprint (nodeGuid=%s)."),
+						*TargetFunction->GetName(),
+						*ExistingEvent->NodeGuid.ToString(EGuidFormats::DigitsWithHyphensLower)));
+			}
+		}
+	}
+
+	InOutOperation.Parameters.Reset();
+	for (TFieldIterator<FProperty> PropIt(TargetFunction); PropIt; ++PropIt)
+	{
+		FProperty* Prop = *PropIt;
+		if (Prop == nullptr
+			|| !Prop->HasAnyPropertyFlags(CPF_Parm)
+			|| Prop->HasAnyPropertyFlags(CPF_ReturnParm)
+			|| (Prop->HasAnyPropertyFlags(CPF_OutParm) && !Prop->HasAnyPropertyFlags(CPF_ReferenceParm)))
+		{
+			continue;
+		}
+		FEdGraphPinType ParamPinType;
+		FString ParamToken;
+		if (GetDefault<UEdGraphSchema_K2>()->ConvertPropertyToPinType(Prop, ParamPinType)
+			&& ExistingPinTypeToken(ParamPinType, ParamToken))
+		{
+			FAtomicEventParameter Param;
+			Param.Name = Prop->GetName();
+			Param.Type = ParamToken;
+			InOutOperation.Parameters.Add(Param);
+			InOutOperation.OutputPins.Add(Param.Name);
+			InOutOperation.OutputPinTypes.Add(Param.Name, ParamToken);
+		}
+	}
+	InOutOperation.OwnerClassPath = OwnerClass->GetPathName();
+	InOutOperation.ResolvedFunctionName = TargetFunction->GetName();
+	InOutOperation.NodeClassPath = UK2Node_Event::StaticClass()->GetPathName();
+	return true;
+}
+
+bool UEAgentKitBlueprintGraphEditExperimental::TryApplyAtomicEventOperation(
+	UBlueprint* Blueprint,
+	UEdGraph* Graph,
+	FAtomicEventOperation& InOutOperation,
+	FString& OutErrorCode,
+	FString& OutErrorMessage)
+{
+	if (Blueprint == nullptr || Graph == nullptr)
+	{
+		return Fail(
+			OutErrorCode,
+			OutErrorMessage,
+			TEXT("graph-edit-graph-unavailable"),
+			TEXT("The exact Blueprint graph is unavailable."));
+	}
+
+	UEdGraphNode* SpawnedNode = nullptr;
+	if (InOutOperation.bCustomEvent)
+	{
+		UK2Node_CustomEvent* CustomNode = NewObject<UK2Node_CustomEvent>(Graph);
+		if (CustomNode == nullptr)
+		{
+			return Fail(
+				OutErrorCode,
+				OutErrorMessage,
+				TEXT("graph-edit-node-spawn-failed"),
+				TEXT("Could not allocate UK2Node_CustomEvent."));
+		}
+		CustomNode->SetFlags(RF_Transactional);
+		CustomNode->CreateNewGuid();
+		CustomNode->CustomFunctionName = FName(*InOutOperation.EventName);
+		CustomNode->bCallInEditor = InOutOperation.bCallInEditor;
+		CustomNode->NodePosX = InOutOperation.X;
+		CustomNode->NodePosY = InOutOperation.Y;
+		CustomNode->Modify();
+		Graph->AddNode(CustomNode, true, false);
+		CustomNode->AllocateDefaultPins();
+		for (const FAtomicEventParameter& Param : InOutOperation.Parameters)
+		{
+			FEdGraphPinType PinType;
+			FString Canonical;
+			if (!UEAgentKitK2PinType::ParsePinTypeToken(
+					Param.Type,
+					PinType,
+					Canonical,
+					OutErrorCode,
+					OutErrorMessage))
+			{
+				FBlueprintEditorUtils::RemoveNode(Blueprint, CustomNode, true);
+				return false;
+			}
+			UEdGraphPin* CreatedPin = CustomNode->CreateUserDefinedPin(
+				FName(*Param.Name),
+				PinType,
+				EGPD_Output,
+				/*bUseUniqueName=*/false);
+			if (CreatedPin == nullptr)
+			{
+				FBlueprintEditorUtils::RemoveNode(Blueprint, CustomNode, true);
+				return Fail(
+					OutErrorCode,
+					OutErrorMessage,
+					TEXT("graph-event-parameter-failed"),
+					FString::Printf(
+						TEXT("Failed to create parameter pin '%s' on custom event '%s'."),
+						*Param.Name,
+						*InOutOperation.EventName));
+			}
+		}
+		SpawnedNode = CustomNode;
+	}
+	else
+	{
+		UClass* OwnerClass = nullptr;
+		UFunction* TargetFunction = nullptr;
+		if (!ResolveInheritedEventTarget(
+				Blueprint,
+				InOutOperation.ResolvedFunctionName.IsEmpty()
+					? InOutOperation.EventName
+					: InOutOperation.ResolvedFunctionName,
+				InOutOperation.OwnerClassPath,
+				OwnerClass,
+				TargetFunction,
+				OutErrorCode,
+				OutErrorMessage))
+		{
+			return false;
+		}
+		UK2Node_Event* EventNode = NewObject<UK2Node_Event>(Graph);
+		if (EventNode == nullptr)
+		{
+			return Fail(
+				OutErrorCode,
+				OutErrorMessage,
+				TEXT("graph-edit-node-spawn-failed"),
+				TEXT("Could not allocate UK2Node_Event."));
+		}
+		EventNode->SetFlags(RF_Transactional);
+		EventNode->CreateNewGuid();
+		EventNode->EventReference.SetExternalMember(TargetFunction->GetFName(), OwnerClass);
+		EventNode->bOverrideFunction = true;
+		EventNode->NodePosX = InOutOperation.X;
+		EventNode->NodePosY = InOutOperation.Y;
+		EventNode->Modify();
+		Graph->AddNode(EventNode, true, false);
+		EventNode->AllocateDefaultPins();
+		SpawnedNode = EventNode;
+	}
+
+	InOutOperation.NodeGuid = SpawnedNode->NodeGuid.ToString(EGuidFormats::DigitsWithHyphensLower);
+	if (!TryCheckAtomicEventOperation(Graph, InOutOperation, /*bExpectAfter=*/true, OutErrorCode, OutErrorMessage))
+	{
+		FBlueprintEditorUtils::RemoveNode(Blueprint, SpawnedNode, true);
+		InOutOperation.NodeGuid.Reset();
+		return false;
+	}
+	return true;
+}
+
+bool UEAgentKitBlueprintGraphEditExperimental::TryCheckAtomicEventOperation(
+	UEdGraph* Graph,
+	const FAtomicEventOperation& Operation,
+	bool bExpectAfter,
+	FString& OutErrorCode,
+	FString& OutErrorMessage)
+{
+	if (Graph == nullptr)
+	{
+		return Fail(
+			OutErrorCode,
+			OutErrorMessage,
+			TEXT("graph-edit-graph-unavailable"),
+			TEXT("The exact graph is unavailable."));
+	}
+	FGuid NodeGuid;
+	if (Operation.NodeGuid.Len() != 36 || !FGuid::Parse(Operation.NodeGuid, NodeGuid))
+	{
+		return Fail(
+			OutErrorCode,
+			OutErrorMessage,
+			TEXT("graph-edit-node-contract-failed"),
+			TEXT("The event NodeGuid is not a canonical GUID."));
+	}
+	const UEdGraphNode* Node = FindNodeByGuid(Graph, NodeGuid);
+	if (!bExpectAfter)
+	{
+		if (Node != nullptr)
+		{
+			return Fail(
+				OutErrorCode,
+				OutErrorMessage,
+				TEXT("graph-edit-node-restore-failed"),
+				FString::Printf(TEXT("Event node %s is still present after restore."), *Operation.NodeGuid));
+		}
+		return true;
+	}
+	if (Node == nullptr)
+	{
+		return Fail(
+			OutErrorCode,
+			OutErrorMessage,
+			TEXT("graph-edit-node-contract-failed"),
+			FString::Printf(TEXT("Event node %s is missing from the live graph."), *Operation.NodeGuid));
+	}
+	if (!Node->GetClass()->GetPathName().Equals(Operation.NodeClassPath, ESearchCase::CaseSensitive))
+	{
+		return Fail(
+			OutErrorCode,
+			OutErrorMessage,
+			TEXT("graph-edit-node-contract-failed"),
+			FString::Printf(
+				TEXT("Event node class %s does not match %s."),
+				*Node->GetClass()->GetPathName(),
+				*Operation.NodeClassPath));
+	}
+	if (Node->NodePosX != Operation.X || Node->NodePosY != Operation.Y)
+	{
+		return Fail(
+			OutErrorCode,
+			OutErrorMessage,
+			TEXT("graph-edit-node-contract-failed"),
+			TEXT("Event node position does not match plan."));
+	}
+	for (const FString& PinName : Operation.OutputPins)
+	{
+		const UEdGraphPin* Pin = Node->FindPin(FName(*PinName), EGPD_Output);
+		if (Pin == nullptr)
+		{
+			return Fail(
+				OutErrorCode,
+				OutErrorMessage,
+				TEXT("graph-edit-node-contract-failed"),
+				FString::Printf(TEXT("Event node is missing output pin '%s'."), *PinName));
+		}
+		const FString ExpectedType = Operation.OutputPinTypes.FindRef(PinName);
+		if (!ExpectedType.IsEmpty() && !PinMatchesType(Pin, ExpectedType))
+		{
+			return Fail(
+				OutErrorCode,
+				OutErrorMessage,
+				TEXT("graph-edit-node-contract-failed"),
+				FString::Printf(
+					TEXT("Event output pin '%s' does not match expected type '%s'."),
+					*PinName,
+					*ExpectedType));
+		}
+	}
+	return true;
+}
+
+bool UEAgentKitBlueprintGraphEditExperimental::TryRestoreAtomicEventOperation(
+	UBlueprint* Blueprint,
+	UEdGraph* Graph,
+	const FAtomicEventOperation& Operation,
+	FString& OutErrorCode,
+	FString& OutErrorMessage)
+{
+	if (Blueprint == nullptr || Graph == nullptr)
+	{
+		return Fail(
+			OutErrorCode,
+			OutErrorMessage,
+			TEXT("graph-edit-graph-unavailable"),
+			TEXT("The exact Blueprint graph is unavailable."));
+	}
+	FGuid NodeGuid;
+	if (Operation.NodeGuid.Len() != 36 || !FGuid::Parse(Operation.NodeGuid, NodeGuid))
+	{
+		return true;
+	}
+	UEdGraphNode* Node = FindNodeByGuid(Graph, NodeGuid);
+	if (Node != nullptr)
+	{
+		TArray<UEdGraphNode*> Single = { Node };
+		if (!RemoveCreatedNodes(Blueprint, Graph, Single))
+		{
+			return Fail(
+				OutErrorCode,
+				OutErrorMessage,
+				TEXT("graph-edit-node-restore-failed"),
+				TEXT("Created event node survived its removal."));
 		}
 	}
 	return true;

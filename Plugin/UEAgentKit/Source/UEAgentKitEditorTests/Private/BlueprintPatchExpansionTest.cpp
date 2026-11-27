@@ -1107,7 +1107,7 @@ bool FUEAgentKitPatchVariableTest::RunTest(const FString& Parameters)
 		Preview->GetStringField(TEXT("variablesFingerprint"));
 	const FString RequiredConfirmation = Preview->GetStringField(TEXT("requiredConfirmation"));
 	const TArray<TSharedPtr<FJsonValue>> MigratedKinds = Preview->GetArrayField(TEXT("migratedKinds"));
-	if (!TestEqual(TEXT("every migrated kind is advertised"), MigratedKinds.Num(), 7)
+	if (!TestEqual(TEXT("every migrated kind is advertised"), MigratedKinds.Num(), 10)
 		|| !TestEqual(
 			TEXT("first migrated kind is setPinDefault"),
 			MigratedKinds[0]->AsString(),
@@ -1135,7 +1135,19 @@ bool FUEAgentKitPatchVariableTest::RunTest(const FString& Parameters)
 		|| !TestEqual(
 			TEXT("seventh migrated kind is removeNode"),
 			MigratedKinds[6]->AsString(),
-			FString(TEXT("removeNode"))))
+			FString(TEXT("removeNode")))
+		|| !TestEqual(
+			TEXT("eighth migrated kind is removeVariable"),
+			MigratedKinds[7]->AsString(),
+			FString(TEXT("removeVariable")))
+		|| !TestEqual(
+			TEXT("ninth migrated kind is createCustomEvent"),
+			MigratedKinds[8]->AsString(),
+			FString(TEXT("createCustomEvent")))
+		|| !TestEqual(
+			TEXT("tenth migrated kind is createEvent"),
+			MigratedKinds[9]->AsString(),
+			FString(TEXT("createEvent"))))
 	{
 		return Fail();
 	}

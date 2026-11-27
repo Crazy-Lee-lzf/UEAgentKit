@@ -1015,10 +1015,6 @@ bool FUEAgentKitNodeSpawnRefusalTest::RunTest(const FString& Parameters)
 		const TCHAR* ExpectedMessagePart;
 	};
 	const TArray<FRefusalCase> Cases = {
-		{ TEXT("latent"), TEXT("Delay"), CallFunctionClassPath, TEXT(":Delay"),
-			TEXT("graph-spawn-action-unsupported"), TEXT("latent") },
-		{ TEXT("world context"), TEXT("Print String"), CallFunctionClassPath, TEXT(":PrintString"),
-			TEXT("graph-spawn-action-unsupported"), TEXT("requiresWorldContext") },
 		{ TEXT("variadic"), TEXT("SumVariadicTagged"), CallFunctionClassPath,
 			TEXT("SumVariadicTagged"),
 			TEXT("graph-spawn-action-unsupported"), TEXT("variadic") },
@@ -1028,6 +1024,39 @@ bool FUEAgentKitNodeSpawnRefusalTest::RunTest(const FString& Parameters)
 		{ TEXT("requires binding"), TEXT("OnActorBeginOverlap"), TEXT(""), TEXT("OnActorBeginOverlap"),
 			TEXT("graph-spawn-requires-binding"), TEXT("binding") },
 	};
+
+	// Phase B2: Delay (latent on EventGraph) and PrintString (requiresWorldContext)
+	// are now admissible on an EventGraph.
+	const TArray<TPair<const TCHAR*, const TCHAR*>> AdmittedCases = {
+		{ TEXT("Delay"), TEXT(":Delay") },
+		{ TEXT("Print String"), TEXT(":PrintString") },
+	};
+	for (const TPair<const TCHAR*, const TCHAR*>& Admitted : AdmittedCases)
+	{
+		FString AdmittedError;
+		TSharedPtr<FJsonObject> Descriptor = FindAction(
+			Admitted.Key,
+			CallFunctionClassPath,
+			Admitted.Value,
+			AdmittedError);
+		if (TestTrue(*FString::Printf(TEXT("Phase B2 action %s is described"), Admitted.Key), Descriptor.IsValid()))
+		{
+			const FString ActionId = Descriptor->GetStringField(TEXT("actionId"));
+			const TArray<TSharedPtr<FJsonObject>> Operations = {
+				MakeActionOperation(TEXT("ok1"), ActionId, 9200, 8200),
+			};
+			TSharedPtr<FJsonObject> PreviewResult;
+			FString PreviewCode;
+			FString PreviewMessage;
+			TestTrue(
+				*FString::Printf(TEXT("Phase B2 action %s previews cleanly on EventGraph"), Admitted.Key),
+				UEAgentKitBlueprintPatchExperimental::TryPreviewExperimental(
+					BuildPatchParams(Blueprint, Graph, Operations),
+					PreviewResult,
+					PreviewCode,
+					PreviewMessage));
+		}
+	}
 
 	for (const FRefusalCase& Case : Cases)
 	{

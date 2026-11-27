@@ -32,9 +32,9 @@ MAX_QUERY_LENGTH = 256
 MAX_NODE_CLASS_LENGTH = 256
 MAX_RESPONSE_BYTES = 512 * 1024
 
-# Action kinds phase A can create.  This mirrors the C++ admission rule; it is
-# the same descriptor field, not a second node-type whitelist.
-CREATABLE_ACTION_KINDS = ("callFunction", "cast")
+# Action kinds creatable via actionId (Phase B2). Mirrors the C++ admission rule;
+# it is the same descriptor field, not a second node-type whitelist.
+CREATABLE_ACTION_KINDS = ("callFunction", "cast", "macro", "special", "makeStruct", "breakStruct")
 
 # Spawner families that need a binding or an editor selection this surface does
 # not carry.  Refusing them is "this spawner needs context I do not have", not
@@ -84,9 +84,8 @@ def _reject_reason(action_kind: str, constraints: dict[str, Any], spawner_class:
     The order is the one the C++ admission uses: it decides which error code a
     refusal carries, so the search result and the write refusal agree.
     """
-    for field in ("latent", "requiresWorldContext", "variadic"):
-        if constraints.get(field) is True:
-            return field
+    if constraints.get("variadic") is True:
+        return "variadic"
     if spawner_class in BINDING_SPAWNER_CLASSES:
         return "requires-binding"
     if action_kind not in CREATABLE_ACTION_KINDS:

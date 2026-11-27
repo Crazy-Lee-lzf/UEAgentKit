@@ -392,6 +392,9 @@ def _preview(**overrides: Any) -> dict[str, Any]:
             "disconnect",
             "rewirePin",
             "removeNode",
+            "removeVariable",
+            "createCustomEvent",
+            "createEvent",
         ],
         "operations": [
             {
@@ -718,7 +721,7 @@ class PatchContractTests(unittest.TestCase):
             validate_preview_parameters(
                 asset_path=ASSET,
                 graph_guid=GRAPH,
-                operations=[_variable(type="vector")],
+                operations=[_variable(type="bogusType")],
             )
         self.assertEqual(raised.exception.code, "blueprint-variable-type-not-allowed")
         with self.assertRaises(PatchError) as raised:
@@ -745,17 +748,17 @@ class PatchContractTests(unittest.TestCase):
             validate_preview_parameters(
                 asset_path=ASSET,
                 graph_guid=GRAPH,
-                operations=[_variable(opId=f"v{index}", name=f"Var{index}") for index in range(9)],
+                operations=[_variable(opId=f"v{index}", name=f"Var{index}") for index in range(17)],
             )
         self.assertEqual(raised.exception.code, "graph-patch-create-variable-limit")
 
-        # Eight is still legal.
+        # Sixteen is still legal.
         request = validate_preview_parameters(
             asset_path=ASSET,
             graph_guid=GRAPH,
-            operations=[_variable(opId=f"v{index}", name=f"Var{index}") for index in range(8)],
+            operations=[_variable(opId=f"v{index}", name=f"Var{index}") for index in range(16)],
         )
-        self.assertEqual(len(request["operations"]), 8)
+        self.assertEqual(len(request["operations"]), 16)
 
     def test_create_variable_rejects_foreign_fields(self) -> None:
         for extra in (
@@ -959,7 +962,7 @@ class PatchContractTests(unittest.TestCase):
             ({"variableName": "Not An Identifier"}, "graph-edit-variable-name-invalid"),
             ({"variableGuid": "not-a-guid"}, "graph-edit-variable-guid-invalid"),
             ({"variableGuid": VARIABLE_GUID.upper()}, "graph-edit-variable-guid-invalid"),
-            ({"variableType": "vector"}, "graph-edit-variable-type-invalid"),
+            ({"variableType": "bogusType"}, "graph-edit-variable-type-invalid"),
         ):
             with self.subTest(mutation=mutation):
                 with self.assertRaises(PatchError) as raised:
@@ -1011,7 +1014,7 @@ class PatchContractTests(unittest.TestCase):
         normalized = validate_preview_result(preview)
         self.assertEqual(normalized["operations"][0]["variableName"], "Counter")
         self.assertEqual(normalized["operations"][0]["variableAccess"], "read")
-        self.assertEqual(len(preview["migratedKinds"]), 7)
+        self.assertEqual(len(preview["migratedKinds"]), 10)
         self.assertNotIn("variableGet", preview["migratedKinds"])
         self.assertNotIn("variableSet", preview["migratedKinds"])
 
@@ -2037,6 +2040,203 @@ class PatchToolTests(unittest.TestCase):
         )
         encoded = json.dumps(params, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         self.assertLess(len(encoded), MAX_REQUEST_BYTES)
+
+
+class PhaseB2PatchContractTests(unittest.TestCase):
+    """Phase B2: full K2 variable types/containers/metadata, removeVariable, and events."""
+
+    def test_create_variable_supports_k2_types_containers_and_metadata(self) -> None:
+        params = validate_preview_parameters(
+            asset_path=ASSET,
+            graph_guid=GRAPH,
+            operations=[
+                {
+                    "opId": "v1",
+                    "kind": "createVariable",
+                    "name": "SpawnOffset",
+                    "type": "vector",
+                    "instanceEditable": True,
+                    "exposeOnSpawn": True,
+                    "category": "Combat|Tuning",
+                    "tooltip": "Offset applied at spawn",
+                },
+                {
+                    "opId": "v2",
+                    "kind": "createVariable",
+                    "name": "TargetActors",
+                    "type": "object:/Script/Engine.Actor",
+                    "containerType": "Array",
+                },
+                {
+                    "opId": "v3",
+                    "kind": "createVariable",
+                    "name": "StatTable",
+                    "type": "name",
+                    "containerType": "Map",
+                    "valueType": "float",
+                },
+                {
+                    "opId": "v4",
+                    "kind": "removeVariable",
+                    "name": "ObsoleteFlag",
+                },
+            ],
+        )
+        ops = params["operations"]
+        self.assertEqual(ops[0]["type"], "struct:/Script/CoreUObject.Vector")
+        self.assertEqual(ops[0]["defaultValue"], "")
+        self.assertTrue(ops[0]["instanceEditable"])
+        self.assertTrue(ops[0]["exposeOnSpawn"])
+        self.assertEqual(ops[0]["category"], "Combat|Tuning")
+        self.assertEqual(ops[1]["type"], "array<object:/Script/Engine.Actor>")
+        self.assertEqual(ops[2]["type"], "map<name,float>")
+        self.assertEqual(ops[3], {"opId": "v4", "kind": "removeVariable", "name": "ObsoleteFlag"})
+
+    def test_create_variable_rejects_nested_containers_and_bad_map(self) -> None:
+        with self.assertRaises(PatchError) as raised:
+            validate_preview_parameters(
+                asset_path=ASSET,
+                graph_guid=GRAPH,
+                operations=[
+                    {
+                        "opId": "v1",
+                        "kind": "createVariable",
+                        "name": "Nested",
+                        "type": "array<array<int>>",
+                    }
+                ],
+            )
+        self.assertEqual(raised.exception.code, "blueprint-variable-type-not-allowed")
+
+        with self.assertRaises(PatchError) as raised_map:
+            validate_preview_parameters(
+                asset_path=ASSET,
+                graph_guid=GRAPH,
+                operations=[
+                    {
+                        "opId": "v1",
+                        "kind": "createVariable",
+                        "name": "BrokenMap",
+                        "type": "int",
+                        "containerType": "Map",
+                    }
+                ],
+            )
+        self.assertEqual(raised_map.exception.code, "blueprint-variable-invalid-parameters")
+
+    def test_variable_accessor_accepts_non_primitive_k2_types(self) -> None:
+        params = validate_preview_parameters(
+            asset_path=ASSET,
+            graph_guid=GRAPH,
+            operations=[
+                {
+                    "opId": "g1",
+                    "kind": "createNode",
+                    "nodeType": "variable_get",
+                    "variableName": "SpawnOffset",
+                    "variableGuid": "12345678-1234-4123-8123-1234567890ab",
+                    "variableType": "vector",
+                    "x": 100,
+                    "y": 200,
+                    "tempId": "tmp:get_vec",
+                }
+            ],
+        )
+        self.assertEqual(
+            params["operations"][0]["variableType"],
+            "struct:/Script/CoreUObject.Vector",
+        )
+
+    def test_create_custom_event_and_event_wire_with_temp_id(self) -> None:
+        params = validate_preview_parameters(
+            asset_path=ASSET,
+            graph_guid=GRAPH,
+            operations=[
+                {
+                    "opId": "e1",
+                    "kind": "createCustomEvent",
+                    "eventName": "ApplyDamage",
+                    "x": 0,
+                    "y": 0,
+                    "isCallInEditor": True,
+                    "parameters": [
+                        {"name": "Amount", "type": "float"},
+                        {"name": "HitLocation", "type": "vector"},
+                    ],
+                    "tempId": "tmp:ev_dmg",
+                },
+                {
+                    "opId": "e2",
+                    "kind": "createEvent",
+                    "eventName": "ReceiveBeginPlay",
+                    "ownerClass": "/Script/Engine.Actor",
+                    "x": 0,
+                    "y": 300,
+                    "tempId": "tmp:ev_bp",
+                },
+                {
+                    "opId": "n1",
+                    "kind": "createNode",
+                    "nodeType": "branch",
+                    "x": 300,
+                    "y": 0,
+                    "tempId": "tmp:br",
+                },
+                {
+                    "opId": "c1",
+                    "kind": "connect",
+                    "from": "tmp:ev_dmg",
+                    "fromPin": "then",
+                    "to": "tmp:br",
+                    "toPin": "execute",
+                },
+            ],
+        )
+        self.assertEqual(
+            params["operations"][0]["parameters"][1],
+            {"name": "HitLocation", "type": "struct:/Script/CoreUObject.Vector"},
+        )
+        self.assertEqual(params["operations"][1]["ownerClass"], "/Script/Engine.Actor")
+
+    def test_apply_result_accounts_for_removed_variables_and_created_events(self) -> None:
+        applied = _apply(
+            variableCountBefore=2,
+            variableCountAfter=1,
+            removedVariableCount=1,
+            nodeCountBefore=1,
+            nodeCountAfter=2,
+            createdNodeCount=1,
+            operationCount=2,
+            appliedOperationCount=2,
+            results=[
+                {
+                    "opId": "v1",
+                    "kind": "removeVariable",
+                    "name": "ObsoleteFlag",
+                    "type": "bool",
+                    "existedBefore": True,
+                    "removed": True,
+                    "status": "applied",
+                    "rolledBack": False,
+                },
+                {
+                    "opId": "e1",
+                    "kind": "createCustomEvent",
+                    "eventName": "OnTriggered",
+                    "nodeClass": "/Script/BlueprintGraph.K2Node_CustomEvent",
+                    "nodeGuid": "ffffffff-0000-4111-8222-333333333333",
+                    "x": 0,
+                    "y": 0,
+                    "outputPins": ["then", "Amount"],
+                    "outputPinTypes": {"then": "exec", "Amount": "float"},
+                    "status": "applied",
+                    "rolledBack": False,
+                },
+            ],
+        )
+        normalized = validate_apply_result(applied)
+        self.assertEqual(normalized["variableCountAfter"], 1)
+        self.assertEqual(normalized["nodeCountAfter"], 2)
 
 
 if __name__ == "__main__":

@@ -364,4 +364,64 @@ namespace UEAgentKitBlueprintGraphEditExperimental
 	 * records only per-pin link COUNTS, and the node hash records no links at all.
 	 */
 	UEAGENTKITEDITOR_API FString ComputeAtomicEdgeStateFingerprint(UEdGraph* Graph);
+
+	/** Phase B2: one typed parameter on a CustomEvent or inherited/interface Event node. */
+	struct FAtomicEventParameter
+	{
+		FString Name;
+		/** Canonical K2 type token (parsed via UEAgentKitK2PinType). */
+		FString Type;
+	};
+
+	/** Phase B2: one CustomEvent or Event override node creation operation. */
+	struct FAtomicEventOperation
+	{
+		bool bCustomEvent = true;
+		FString EventName;
+		/** Optional owner class path for createEvent; populated by resolve. */
+		FString OwnerClassPath;
+		/** Resolved UFunction name for createEvent (e.g. ReceiveBeginPlay). */
+		FString ResolvedFunctionName;
+		bool bCallInEditor = false;
+		TArray<FAtomicEventParameter> Parameters;
+		int32 X = 0;
+		int32 Y = 0;
+		/** Assigned during Apply. */
+		FString NodeGuid;
+		/** Resolved node class path (K2Node_CustomEvent or K2Node_Event). */
+		FString NodeClassPath;
+		/** Output pins exposed on the event node (always starts with "then"). */
+		TArray<FString> OutputPins;
+		TMap<FString, FString> OutputPinTypes;
+	};
+
+	constexpr int32 MaxEventParameters = 16;
+
+	UEAGENTKITEDITOR_API bool TryResolveAtomicEventOperation(
+		UBlueprint* Blueprint,
+		UEdGraph* Graph,
+		FAtomicEventOperation& InOutOperation,
+		FString& OutErrorCode,
+		FString& OutErrorMessage);
+
+	UEAGENTKITEDITOR_API bool TryApplyAtomicEventOperation(
+		UBlueprint* Blueprint,
+		UEdGraph* Graph,
+		FAtomicEventOperation& InOutOperation,
+		FString& OutErrorCode,
+		FString& OutErrorMessage);
+
+	UEAGENTKITEDITOR_API bool TryCheckAtomicEventOperation(
+		UEdGraph* Graph,
+		const FAtomicEventOperation& Operation,
+		bool bExpectAfter,
+		FString& OutErrorCode,
+		FString& OutErrorMessage);
+
+	UEAGENTKITEDITOR_API bool TryRestoreAtomicEventOperation(
+		UBlueprint* Blueprint,
+		UEdGraph* Graph,
+		const FAtomicEventOperation& Operation,
+		FString& OutErrorCode,
+		FString& OutErrorMessage);
 }

@@ -19,7 +19,11 @@
 #include "Engine/Blueprint.h"
 #include "HAL/FileManager.h"
 #include "K2Node_CallFunction.h"
+#include "K2Node_CustomEvent.h"
 #include "K2Node_DynamicCast.h"
+#include "K2Node_Event.h"
+#include "K2Node_MacroInstance.h"
+#include "K2Node_StructOperation.h"
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "Misc/PackageName.h"
 #include "ScopedTransaction.h"
@@ -38,14 +42,17 @@ namespace
 	const TCHAR* const ApplySchemaVersion = TEXT("ueak.blueprint-patch-apply/1.0");
 	const TCHAR* const KindSetPinDefault = TEXT("setPinDefault");
 	const TCHAR* const KindCreateVariable = TEXT("createVariable");
+	const TCHAR* const KindRemoveVariable = TEXT("removeVariable");
 	const TCHAR* const KindCreateNode = TEXT("createNode");
+	const TCHAR* const KindCreateCustomEvent = TEXT("createCustomEvent");
+	const TCHAR* const KindCreateEvent = TEXT("createEvent");
 	const TCHAR* const KindConnect = TEXT("connect");
 	const TCHAR* const KindDisconnect = TEXT("disconnect");
 	const TCHAR* const KindRewirePin = TEXT("rewirePin");
 	const TCHAR* const KindRemoveNode = TEXT("removeNode");
 	/** Exhaustive list of migrated kinds, in the order they were migrated. */
 	const TCHAR* const MigratedKindList =
-		TEXT("setPinDefault, createVariable, createNode, connect, disconnect, rewirePin, removeNode");
+		TEXT("setPinDefault, createVariable, createNode, connect, disconnect, rewirePin, removeNode, removeVariable, createCustomEvent, createEvent");
 	const TCHAR* const StatusValidated = TEXT("validated");
 	const TCHAR* const StatusApplied = TEXT("applied");
 	const TCHAR* const StatusFailed = TEXT("failed");
@@ -257,6 +264,20 @@ namespace
 				Detail->SetStringField(TEXT("targetClass"), CastNode->TargetType->GetPathName());
 			}
 		}
+		if (const UK2Node_MacroInstance* MacroNode = Cast<UK2Node_MacroInstance>(Node))
+		{
+			if (const UEdGraph* MacroGraph = MacroNode->GetMacroGraph())
+			{
+				Detail->SetStringField(TEXT("macroGraph"), MacroGraph->GetPathName());
+			}
+		}
+		if (const UK2Node_StructOperation* StructNode = Cast<UK2Node_StructOperation>(Node))
+		{
+			if (StructNode->StructType != nullptr)
+			{
+				Detail->SetStringField(TEXT("structType"), StructNode->StructType->GetPathName());
+			}
+		}
 		Detail->SetArrayField(TEXT("pins"), BuildNodePinInventory(Node));
 	}
 
@@ -275,6 +296,7 @@ namespace
 		UEAgentKitBlueprintPinDefaultExperimental::FAtomicOperation PinDefault;
 		UEAgentKitBlueprintVariableExperimental::FAtomicVariableOperation Variable;
 		UEAgentKitBlueprintGraphEditExperimental::FAtomicNodeOperation Node;
+		UEAgentKitBlueprintGraphEditExperimental::FAtomicEventOperation Event;
 		UEAgentKitBlueprintGraphEditExperimental::FAtomicEdgeOperation Edge;
 		UEAgentKitBlueprintRewireExperimental::FAtomicRewireOperation Rewire;
 		UEAgentKitBlueprintNodeRemoveExperimental::FAtomicRemoveOperation Remove;
@@ -597,7 +619,17 @@ namespace
 			|| Kind.Equals(KindConnect, ESearchCase::CaseSensitive)
 			|| Kind.Equals(KindDisconnect, ESearchCase::CaseSensitive)
 			|| Kind.Equals(KindRewirePin, ESearchCase::CaseSensitive)
-			|| Kind.Equals(KindRemoveNode, ESearchCase::CaseSensitive);
+			|| Kind.Equals(KindRemoveNode, ESearchCase::CaseSensitive)
+			|| Kind.Equals(KindRemoveVariable, ESearchCase::CaseSensitive)
+			|| Kind.Equals(KindCreateCustomEvent, ESearchCase::CaseSensitive)
+			|| Kind.Equals(KindCreateEvent, ESearchCase::CaseSensitive);
+	}
+
+	bool IsTempIdDeclaringKind(const FString& Kind)
+	{
+		return Kind.Equals(KindCreateNode, ESearchCase::CaseSensitive)
+			|| Kind.Equals(KindCreateCustomEvent, ESearchCase::CaseSensitive)
+			|| Kind.Equals(KindCreateEvent, ESearchCase::CaseSensitive);
 	}
 
 	TSharedPtr<FJsonObject> MakeOperationDetail(const FString& OpId, const FString& Kind)
@@ -891,8 +923,6 @@ namespace
 			}
 			else if (Operation.Kind.Equals(KindCreateVariable, ESearchCase::CaseSensitive))
 			{
-				// createVariable carries exactly the variable fields: the same three
-				// the single writer accepts, and nothing else.
 				if (!RejectUnknownParams(
 					*Object,
 					{
@@ -901,6 +931,12 @@ namespace
 						TEXT("name"),
 						TEXT("type"),
 						TEXT("defaultValue"),
+						TEXT("containerType"),
+						TEXT("valueType"),
+						TEXT("instanceEditable"),
+						TEXT("exposeOnSpawn"),
+						TEXT("category"),
+						TEXT("tooltip"),
 					},
 					OutErrorCode,
 					OutErrorMessage))
@@ -911,18 +947,73 @@ namespace
 				FString Type;
 				FString DefaultValue;
 				if (!ReadString(*Object, TEXT("name"), Name, OutErrorCode, OutErrorMessage)
-					|| !ReadString(*Object, TEXT("type"), Type, OutErrorCode, OutErrorMessage)
-					|| !ReadString(
+					|| !ReadString(*Object, TEXT("type"), Type, OutErrorCode, OutErrorMessage))
+				{
+					return false;
+				}
+				if (Object->Get()->HasField(TEXT("defaultValue")))
+				{
+					if (!ReadString(
 						*Object,
 						TEXT("defaultValue"),
 						DefaultValue,
 						OutErrorCode,
 						OutErrorMessage,
 						/*bAllowEmpty=*/true))
+					{
+						return false;
+					}
+				}
+				FString ContainerType;
+				if (Object->Get()->HasField(TEXT("containerType"))
+					&& !ReadString(*Object, TEXT("containerType"), ContainerType, OutErrorCode, OutErrorMessage, /*bAllowEmpty=*/true))
 				{
 					return false;
 				}
-				// A patch may not create more variables than the single writer may.
+				FString ValueType;
+				if (Object->Get()->HasField(TEXT("valueType"))
+					&& !ReadString(*Object, TEXT("valueType"), ValueType, OutErrorCode, OutErrorMessage, /*bAllowEmpty=*/true))
+				{
+					return false;
+				}
+				bool bInstanceEditable = false;
+				if (Object->Get()->HasField(TEXT("instanceEditable")))
+				{
+					const TSharedPtr<FJsonValue> FieldVal = Object->Get()->TryGetField(TEXT("instanceEditable"));
+					if (!FieldVal.IsValid() || FieldVal->Type != EJson::Boolean)
+					{
+						return Fail(OutErrorCode, OutErrorMessage, TEXT("graph-patch-invalid-parameters"), TEXT("instanceEditable must be a boolean."));
+					}
+					bInstanceEditable = FieldVal->AsBool();
+				}
+				bool bExposeOnSpawn = false;
+				if (Object->Get()->HasField(TEXT("exposeOnSpawn")))
+				{
+					const TSharedPtr<FJsonValue> FieldVal = Object->Get()->TryGetField(TEXT("exposeOnSpawn"));
+					if (!FieldVal.IsValid() || FieldVal->Type != EJson::Boolean)
+					{
+						return Fail(OutErrorCode, OutErrorMessage, TEXT("graph-patch-invalid-parameters"), TEXT("exposeOnSpawn must be a boolean."));
+					}
+					bExposeOnSpawn = FieldVal->AsBool();
+				}
+				FString Category;
+				if (Object->Get()->HasField(TEXT("category")))
+				{
+					if (!ReadString(*Object, TEXT("category"), Category, OutErrorCode, OutErrorMessage, /*bAllowEmpty=*/true)
+						|| Category.Len() > 128)
+					{
+						return Fail(OutErrorCode, OutErrorMessage, TEXT("graph-patch-invalid-parameters"), TEXT("category must be a string of at most 128 characters."));
+					}
+				}
+				FString Tooltip;
+				if (Object->Get()->HasField(TEXT("tooltip")))
+				{
+					if (!ReadString(*Object, TEXT("tooltip"), Tooltip, OutErrorCode, OutErrorMessage, /*bAllowEmpty=*/true)
+						|| Tooltip.Len() > 512)
+					{
+						return Fail(OutErrorCode, OutErrorMessage, TEXT("graph-patch-invalid-parameters"), TEXT("tooltip must be a string of at most 512 characters."));
+					}
+				}
 				++VariableOperationCount;
 				if (VariableOperationCount > MaxCreateVariableOperations)
 				{
@@ -931,14 +1022,19 @@ namespace
 						OutErrorMessage,
 						TEXT("graph-patch-create-variable-limit"),
 						FString::Printf(
-							TEXT("A patch may create at most %d variables, the same bound as the single-writer variable tool."),
+							TEXT("A patch may create or remove at most %d variables, the same bound as the variable writer."),
 							MaxCreateVariableOperations));
 				}
 				Operation.Variable.Name = Name;
 				Operation.Variable.Type = Type;
+				Operation.Variable.ContainerType = ContainerType;
+				Operation.Variable.ValueType = ValueType;
 				Operation.Variable.DefaultValue = DefaultValue;
-				// FName semantics: variable names are unique case-insensitively, so two
-				// operations that only differ in case would collide at write time.
+				Operation.Variable.bInstanceEditable = bInstanceEditable;
+				Operation.Variable.bExposeOnSpawn = bExposeOnSpawn;
+				Operation.Variable.Category = Category;
+				Operation.Variable.Tooltip = Tooltip;
+				Operation.Variable.bRemove = false;
 				const FString NameKey = Name.ToLower();
 				if (SeenVariableNames.Contains(NameKey))
 				{
@@ -949,6 +1045,178 @@ namespace
 						FString::Printf(TEXT("Duplicate variable name: %s"), *Name));
 				}
 				SeenVariableNames.Add(NameKey);
+			}
+			else if (Operation.Kind.Equals(KindRemoveVariable, ESearchCase::CaseSensitive))
+			{
+				if (!RejectUnknownParams(
+					*Object,
+					{
+						TEXT("opId"),
+						TEXT("kind"),
+						TEXT("name"),
+					},
+					OutErrorCode,
+					OutErrorMessage))
+				{
+					return false;
+				}
+				FString Name;
+				if (!ReadString(*Object, TEXT("name"), Name, OutErrorCode, OutErrorMessage))
+				{
+					return false;
+				}
+				++VariableOperationCount;
+				if (VariableOperationCount > MaxCreateVariableOperations)
+				{
+					return Fail(
+						OutErrorCode,
+						OutErrorMessage,
+						TEXT("graph-patch-create-variable-limit"),
+						FString::Printf(
+							TEXT("A patch may create or remove at most %d variables, the same bound as the variable writer."),
+							MaxCreateVariableOperations));
+				}
+				Operation.Variable.Name = Name;
+				Operation.Variable.bRemove = true;
+				const FString NameKey = Name.ToLower();
+				if (SeenVariableNames.Contains(NameKey))
+				{
+					return Fail(
+						OutErrorCode,
+						OutErrorMessage,
+						TEXT("graph-patch-duplicate-target"),
+						FString::Printf(TEXT("Duplicate variable name: %s"), *Name));
+				}
+				SeenVariableNames.Add(NameKey);
+			}
+			else if (Operation.Kind.Equals(KindCreateCustomEvent, ESearchCase::CaseSensitive)
+				|| Operation.Kind.Equals(KindCreateEvent, ESearchCase::CaseSensitive))
+			{
+				const bool bCustomEvent = Operation.Kind.Equals(KindCreateCustomEvent, ESearchCase::CaseSensitive);
+				TSet<FString> AllowedEventParams = {
+					TEXT("opId"),
+					TEXT("kind"),
+					TEXT("eventName"),
+					TEXT("x"),
+					TEXT("y"),
+					TEXT("tempId"),
+				};
+				if (bCustomEvent)
+				{
+					AllowedEventParams.Add(TEXT("parameters"));
+					AllowedEventParams.Add(TEXT("isCallInEditor"));
+				}
+				else
+				{
+					AllowedEventParams.Add(TEXT("ownerClass"));
+				}
+				if (!RejectUnknownParams(*Object, AllowedEventParams, OutErrorCode, OutErrorMessage))
+				{
+					return false;
+				}
+				FString EventName;
+				int32 X = 0;
+				int32 Y = 0;
+				if (!ReadString(*Object, TEXT("eventName"), EventName, OutErrorCode, OutErrorMessage)
+					|| !ReadCoordinate(*Object, TEXT("x"), X, OutErrorCode, OutErrorMessage)
+					|| !ReadCoordinate(*Object, TEXT("y"), Y, OutErrorCode, OutErrorMessage))
+				{
+					return false;
+				}
+				Operation.Event.bCustomEvent = bCustomEvent;
+				Operation.Event.EventName = EventName;
+				Operation.Event.X = X;
+				Operation.Event.Y = Y;
+				if (bCustomEvent)
+				{
+					if (Object->Get()->HasField(TEXT("isCallInEditor")))
+					{
+						const TSharedPtr<FJsonValue> CallVal = Object->Get()->TryGetField(TEXT("isCallInEditor"));
+						if (!CallVal.IsValid() || CallVal->Type != EJson::Boolean)
+						{
+							return Fail(OutErrorCode, OutErrorMessage, TEXT("graph-patch-invalid-parameters"), TEXT("isCallInEditor must be a boolean."));
+						}
+						Operation.Event.bCallInEditor = CallVal->AsBool();
+					}
+					if (Object->Get()->HasField(TEXT("parameters")))
+					{
+						const TArray<TSharedPtr<FJsonValue>>* ParamValues = nullptr;
+						if (!Object->Get()->TryGetArrayField(TEXT("parameters"), ParamValues) || ParamValues == nullptr)
+						{
+							return Fail(OutErrorCode, OutErrorMessage, TEXT("graph-patch-invalid-parameters"), TEXT("parameters must be an array of {name, type} objects."));
+						}
+						if (ParamValues->Num() > UEAgentKitBlueprintGraphEditExperimental::MaxEventParameters)
+						{
+							return Fail(
+								OutErrorCode,
+								OutErrorMessage,
+								TEXT("graph-event-parameter-limit"),
+								FString::Printf(TEXT("A custom event may declare at most %d parameters."), UEAgentKitBlueprintGraphEditExperimental::MaxEventParameters));
+						}
+						for (const TSharedPtr<FJsonValue>& ParamVal : *ParamValues)
+						{
+							const TSharedPtr<FJsonObject> ParamObj = ParamVal.IsValid() ? ParamVal->AsObject() : nullptr;
+							if (!ParamObj.IsValid()
+								|| !RejectUnknownParams(ParamObj, { TEXT("name"), TEXT("type") }, OutErrorCode, OutErrorMessage))
+							{
+								return false;
+							}
+							UEAgentKitBlueprintGraphEditExperimental::FAtomicEventParameter Param;
+							if (!ReadString(ParamObj, TEXT("name"), Param.Name, OutErrorCode, OutErrorMessage)
+								|| !ReadString(ParamObj, TEXT("type"), Param.Type, OutErrorCode, OutErrorMessage))
+							{
+								return false;
+							}
+							Operation.Event.Parameters.Add(MoveTemp(Param));
+						}
+					}
+				}
+				else if (Object->Get()->HasField(TEXT("ownerClass")))
+				{
+					if (!ReadString(*Object, TEXT("ownerClass"), Operation.Event.OwnerClassPath, OutErrorCode, OutErrorMessage, /*bAllowEmpty=*/true))
+					{
+						return false;
+					}
+				}
+				if (Object->Get()->HasField(TEXT("tempId")))
+				{
+					FString TempId;
+					if (!ReadString(*Object, TEXT("tempId"), TempId, OutErrorCode, OutErrorMessage))
+					{
+						return false;
+					}
+					if (!IsPatchTempId(TempId))
+					{
+						return Fail(
+							OutErrorCode,
+							OutErrorMessage,
+							TEXT("graph-edit-temp-id-invalid"),
+							FString::Printf(
+								TEXT("tempId must be 'tmp:' followed by 1-%d printable ASCII characters."),
+								MaxTempIdLength));
+					}
+					if (SeenTempIds.Contains(TempId))
+					{
+						return Fail(
+							OutErrorCode,
+							OutErrorMessage,
+							TEXT("graph-patch-duplicate-temp-id"),
+							FString::Printf(TEXT("Duplicate tempId: %s"), *TempId));
+					}
+					SeenTempIds.Add(TempId);
+					Operation.TempId = TempId;
+				}
+				++NodeOperationCount;
+				if (NodeOperationCount > MaxCreateNodeOperations)
+				{
+					return Fail(
+						OutErrorCode,
+						OutErrorMessage,
+						TEXT("graph-patch-create-node-limit"),
+						FString::Printf(
+							TEXT("A patch may create at most %d nodes, the same bound as the single-writer graph edit tool."),
+							MaxCreateNodeOperations));
+				}
 			}
 			else if (Operation.Kind.Equals(KindCreateNode, ESearchCase::CaseSensitive))
 			{
@@ -1462,7 +1730,8 @@ namespace
 			Operation.Detail->SetStringField(TEXT("afterValue"), Operation.PinDefault.Value);
 			return true;
 		}
-		if (Operation.Kind.Equals(KindCreateVariable, ESearchCase::CaseSensitive))
+		if (Operation.Kind.Equals(KindCreateVariable, ESearchCase::CaseSensitive)
+			|| Operation.Kind.Equals(KindRemoveVariable, ESearchCase::CaseSensitive))
 		{
 			// A variable lives on the Blueprint, not in a graph, so this resolution
 			// deliberately receives the Blueprint only.
@@ -1476,12 +1745,88 @@ namespace
 			}
 			Operation.Detail->SetStringField(TEXT("name"), Operation.Variable.Name);
 			Operation.Detail->SetStringField(TEXT("type"), Operation.Variable.Type);
-			Operation.Detail->SetStringField(
-				TEXT("defaultValue"),
-				Operation.Variable.DefaultValue);
+			if (!Operation.Variable.bRemove)
+			{
+				Operation.Detail->SetStringField(
+					TEXT("defaultValue"),
+					Operation.Variable.DefaultValue);
+				if (Operation.Variable.bInstanceEditable)
+				{
+					Operation.Detail->SetBoolField(TEXT("instanceEditable"), true);
+				}
+				if (Operation.Variable.bExposeOnSpawn)
+				{
+					Operation.Detail->SetBoolField(TEXT("exposeOnSpawn"), true);
+				}
+				if (!Operation.Variable.Category.IsEmpty())
+				{
+					Operation.Detail->SetStringField(TEXT("category"), Operation.Variable.Category);
+				}
+				if (!Operation.Variable.Tooltip.IsEmpty())
+				{
+					Operation.Detail->SetStringField(TEXT("tooltip"), Operation.Variable.Tooltip);
+				}
+			}
 			Operation.Detail->SetBoolField(
 				TEXT("existedBefore"),
 				Operation.Variable.bExistedBefore);
+			return true;
+		}
+		if (Operation.Kind.Equals(KindCreateCustomEvent, ESearchCase::CaseSensitive)
+			|| Operation.Kind.Equals(KindCreateEvent, ESearchCase::CaseSensitive))
+		{
+			if (!UEAgentKitBlueprintGraphEditExperimental::TryResolveAtomicEventOperation(
+				Blueprint,
+				Graph,
+				Operation.Event,
+				OutErrorCode,
+				OutErrorMessage))
+			{
+				return false;
+			}
+			// Populate Operation.Node pin contract view so later connect ops in
+			// this patch can reference this event's tempId seamlessly.
+			Operation.Node.NodeType = Operation.Kind;
+			Operation.Node.NodeClassPath = Operation.Event.NodeClassPath;
+			Operation.Node.X = Operation.Event.X;
+			Operation.Node.Y = Operation.Event.Y;
+			Operation.Node.InputPins.Reset();
+			Operation.Node.InputPinTypes.Reset();
+			Operation.Node.OutputPins = Operation.Event.OutputPins;
+			Operation.Node.OutputPinTypes = Operation.Event.OutputPinTypes;
+
+			Operation.Detail->SetStringField(TEXT("eventName"), Operation.Event.EventName);
+			Operation.Detail->SetStringField(TEXT("nodeClass"), Operation.Event.NodeClassPath);
+			if (!Operation.Event.OwnerClassPath.IsEmpty())
+			{
+				Operation.Detail->SetStringField(TEXT("ownerClass"), Operation.Event.OwnerClassPath);
+			}
+			if (!Operation.Event.ResolvedFunctionName.IsEmpty())
+			{
+				Operation.Detail->SetStringField(TEXT("functionName"), Operation.Event.ResolvedFunctionName);
+			}
+			if (Operation.Event.bCustomEvent && Operation.Event.bCallInEditor)
+			{
+				Operation.Detail->SetBoolField(TEXT("isCallInEditor"), true);
+			}
+			Operation.Detail->SetNumberField(TEXT("x"), Operation.Event.X);
+			Operation.Detail->SetNumberField(TEXT("y"), Operation.Event.Y);
+			TArray<TSharedPtr<FJsonValue>> Outputs;
+			for (const FString& PinName : Operation.Event.OutputPins)
+			{
+				Outputs.Add(MakeShared<FJsonValueString>(PinName));
+			}
+			TSharedRef<FJsonObject> OutputTypes = MakeShared<FJsonObject>();
+			for (const TPair<FString, FString>& Pair : Operation.Event.OutputPinTypes)
+			{
+				OutputTypes->SetStringField(Pair.Key, Pair.Value);
+			}
+			Operation.Detail->SetArrayField(TEXT("outputPins"), Outputs);
+			Operation.Detail->SetObjectField(TEXT("outputPinTypes"), OutputTypes);
+			if (!Operation.TempId.IsEmpty())
+			{
+				Operation.Detail->SetStringField(TEXT("tempId"), Operation.TempId);
+			}
 			return true;
 		}
 		if (Operation.Kind.Equals(KindCreateNode, ESearchCase::CaseSensitive))
@@ -1678,7 +2023,8 @@ namespace
 				OutErrorCode,
 				OutErrorMessage);
 		}
-		if (Operation.Kind.Equals(KindCreateVariable, ESearchCase::CaseSensitive))
+		if (Operation.Kind.Equals(KindCreateVariable, ESearchCase::CaseSensitive)
+			|| Operation.Kind.Equals(KindRemoveVariable, ESearchCase::CaseSensitive))
 		{
 			TArray<UEAgentKitBlueprintVariableExperimental::FAtomicVariableOperation> Single;
 			Single.Add(Operation.Variable);
@@ -1692,11 +2038,36 @@ namespace
 			{
 				return false;
 			}
-			if (CreatedGuids.Num() == 1)
+			// Preserve rollback snapshot (RemovedSnapshot/RemovedIndex) captured during Apply.
+			Operation.Variable = Single[0];
+			if (!Operation.Variable.bRemove && CreatedGuids.Num() == 1)
 			{
 				Operation.Detail->SetStringField(
 					TEXT("guid"),
 					CreatedGuids[0].ToString(EGuidFormats::DigitsWithHyphensLower));
+			}
+			else if (Operation.Variable.bRemove)
+			{
+				Operation.Detail->SetBoolField(TEXT("removed"), true);
+			}
+			return true;
+		}
+		if (Operation.Kind.Equals(KindCreateCustomEvent, ESearchCase::CaseSensitive)
+			|| Operation.Kind.Equals(KindCreateEvent, ESearchCase::CaseSensitive))
+		{
+			if (!UEAgentKitBlueprintGraphEditExperimental::TryApplyAtomicEventOperation(
+				Blueprint,
+				Graph,
+				Operation.Event,
+				OutErrorCode,
+				OutErrorMessage))
+			{
+				return false;
+			}
+			Operation.Detail->SetStringField(TEXT("nodeGuid"), Operation.Event.NodeGuid);
+			if (!Operation.TempId.IsEmpty())
+			{
+				TempIdToNodeGuid.Add(Operation.TempId, Operation.Event.NodeGuid);
 			}
 			return true;
 		}
@@ -1884,13 +2255,24 @@ namespace
 				OutErrorCode,
 				OutErrorMessage);
 		}
-		if (Operation.Kind.Equals(KindCreateVariable, ESearchCase::CaseSensitive))
+		if (Operation.Kind.Equals(KindCreateVariable, ESearchCase::CaseSensitive)
+			|| Operation.Kind.Equals(KindRemoveVariable, ESearchCase::CaseSensitive))
 		{
 			TArray<UEAgentKitBlueprintVariableExperimental::FAtomicVariableOperation> Single;
 			Single.Add(Operation.Variable);
 			return UEAgentKitBlueprintVariableExperimental::TryCheckAtomicVariableOperations(
 				Blueprint,
 				Single,
+				bExpectAfter,
+				OutErrorCode,
+				OutErrorMessage);
+		}
+		if (Operation.Kind.Equals(KindCreateCustomEvent, ESearchCase::CaseSensitive)
+			|| Operation.Kind.Equals(KindCreateEvent, ESearchCase::CaseSensitive))
+		{
+			return UEAgentKitBlueprintGraphEditExperimental::TryCheckAtomicEventOperation(
+				Graph,
+				Operation.Event,
 				bExpectAfter,
 				OutErrorCode,
 				OutErrorMessage);
@@ -1958,7 +2340,8 @@ namespace
 				OutErrorCode,
 				OutErrorMessage);
 		}
-		if (Operation.Kind.Equals(KindCreateVariable, ESearchCase::CaseSensitive))
+		if (Operation.Kind.Equals(KindCreateVariable, ESearchCase::CaseSensitive)
+			|| Operation.Kind.Equals(KindRemoveVariable, ESearchCase::CaseSensitive))
 		{
 			TArray<UEAgentKitBlueprintVariableExperimental::FAtomicVariableOperation> Single;
 			Single.Add(Operation.Variable);
@@ -1966,6 +2349,16 @@ namespace
 				Blueprint,
 				Single,
 				1,
+				OutErrorCode,
+				OutErrorMessage);
+		}
+		if (Operation.Kind.Equals(KindCreateCustomEvent, ESearchCase::CaseSensitive)
+			|| Operation.Kind.Equals(KindCreateEvent, ESearchCase::CaseSensitive))
+		{
+			return UEAgentKitBlueprintGraphEditExperimental::TryRestoreAtomicEventOperation(
+				Blueprint,
+				Graph,
+				Operation.Event,
 				OutErrorCode,
 				OutErrorMessage);
 		}
@@ -2046,7 +2439,7 @@ namespace
 			int32 DeclaringIndex = INDEX_NONE;
 			for (int32 Index = 0; Index < AllOperations.Num(); ++Index)
 			{
-				if (AllOperations[Index].Kind.Equals(KindCreateNode, ESearchCase::CaseSensitive)
+				if (IsTempIdDeclaringKind(AllOperations[Index].Kind)
 					&& AllOperations[Index].TempId.Equals(TempId, ESearchCase::CaseSensitive))
 				{
 					DeclaringIndex = Index;
@@ -2093,6 +2486,46 @@ namespace
 			Canonical = AppendField(Canonical, Operation.Variable.Name);
 			Canonical = AppendField(Canonical, Operation.Variable.Type);
 			Canonical = AppendField(Canonical, Operation.Variable.DefaultValue);
+			if (Operation.Variable.bInstanceEditable)
+			{
+				Canonical = AppendField(Canonical, TEXT("instanceEditable:true"));
+			}
+			if (Operation.Variable.bExposeOnSpawn)
+			{
+				Canonical = AppendField(Canonical, TEXT("exposeOnSpawn:true"));
+			}
+			if (!Operation.Variable.Category.IsEmpty())
+			{
+				Canonical = AppendField(Canonical, Operation.Variable.Category);
+			}
+			if (!Operation.Variable.Tooltip.IsEmpty())
+			{
+				Canonical = AppendField(Canonical, Operation.Variable.Tooltip);
+			}
+		}
+		else if (Operation.Kind.Equals(KindRemoveVariable, ESearchCase::CaseSensitive))
+		{
+			Canonical = AppendField(Canonical, Operation.Variable.Name);
+			Canonical = AppendField(Canonical, Operation.Variable.Type);
+		}
+		else if (Operation.Kind.Equals(KindCreateCustomEvent, ESearchCase::CaseSensitive)
+			|| Operation.Kind.Equals(KindCreateEvent, ESearchCase::CaseSensitive))
+		{
+			Canonical = AppendField(Canonical, Operation.Event.EventName);
+			Canonical = AppendField(Canonical, Operation.Event.NodeClassPath);
+			Canonical = AppendField(Canonical, Operation.Event.OwnerClassPath);
+			Canonical = AppendField(Canonical, Operation.Event.ResolvedFunctionName);
+			Canonical = AppendField(Canonical, FString::FromInt(Operation.Event.X));
+			Canonical = AppendField(Canonical, FString::FromInt(Operation.Event.Y));
+			if (Operation.Event.bCallInEditor)
+			{
+				Canonical = AppendField(Canonical, TEXT("callInEditor:true"));
+			}
+			for (const UEAgentKitBlueprintGraphEditExperimental::FAtomicEventParameter& Param : Operation.Event.Parameters)
+			{
+				Canonical = AppendField(Canonical, Param.Name);
+				Canonical = AppendField(Canonical, Param.Type);
+			}
 		}
 		else if (Operation.Kind.Equals(KindCreateNode, ESearchCase::CaseSensitive))
 		{
@@ -2368,7 +2801,7 @@ namespace
 		for (int32 Index = 0; Index < OutPlan.Operations.Num(); ++Index)
 		{
 			const FPatchOperation& Operation = OutPlan.Operations[Index];
-			if (Operation.Kind.Equals(KindCreateNode, ESearchCase::CaseSensitive)
+			if (IsTempIdDeclaringKind(Operation.Kind)
 				&& !Operation.TempId.IsEmpty())
 			{
 				DeclaredTempIds.Add(Operation.TempId, Index);
@@ -2512,6 +2945,9 @@ namespace
 				MakeShared<FJsonValueString>(KindDisconnect),
 				MakeShared<FJsonValueString>(KindRewirePin),
 				MakeShared<FJsonValueString>(KindRemoveNode),
+				MakeShared<FJsonValueString>(KindRemoveVariable),
+				MakeShared<FJsonValueString>(KindCreateCustomEvent),
+				MakeShared<FJsonValueString>(KindCreateEvent),
 			});
 		Result->SetArrayField(TEXT("operations"), BuildValidatedResults(Plan));
 		return Result;
@@ -3014,11 +3450,18 @@ bool UEAgentKitBlueprintPatchExperimental::TryApplyExperimental(
 	int32 CreatedEdgeCount = 0;
 	int32 RemovedEdgeCount = 0;
 	int32 ReplacedEdgeCount = 0;
+	int32 RemovedVariableCount = 0;
 	for (const FPatchOperation& Operation : Plan.Operations)
 	{
-		if (Operation.Kind.Equals(KindCreateNode, ESearchCase::CaseSensitive))
+		if (Operation.Kind.Equals(KindCreateNode, ESearchCase::CaseSensitive)
+			|| Operation.Kind.Equals(KindCreateCustomEvent, ESearchCase::CaseSensitive)
+			|| Operation.Kind.Equals(KindCreateEvent, ESearchCase::CaseSensitive))
 		{
 			++CreatedNodeCount;
+		}
+		else if (Operation.Kind.Equals(KindRemoveVariable, ESearchCase::CaseSensitive))
+		{
+			++RemovedVariableCount;
 		}
 		else if (Operation.Kind.Equals(KindRemoveNode, ESearchCase::CaseSensitive))
 		{
@@ -3228,6 +3671,7 @@ bool UEAgentKitBlueprintPatchExperimental::TryApplyExperimental(
 	Result->SetStringField(TEXT("edgesFingerprintAfter"), Plan.EdgesFingerprintAfter);
 	Result->SetNumberField(TEXT("variableCountBefore"), Plan.VariableCountBefore);
 	Result->SetNumberField(TEXT("variableCountAfter"), Plan.VariableCountAfter);
+	Result->SetNumberField(TEXT("removedVariableCount"), RemovedVariableCount);
 	Result->SetNumberField(TEXT("nodeCountBefore"), Plan.NodeCountBefore);
 	Result->SetNumberField(TEXT("nodeCountAfter"), NodeCountAfter);
 	Result->SetNumberField(TEXT("createdNodeCount"), CreatedNodeCount);
