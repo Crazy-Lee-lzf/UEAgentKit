@@ -312,7 +312,7 @@ bool FUEAgentKitEditorBridge::TryCompileBlueprintResult(
 	{
 		return false;
 	}
-	const bool bLoadedBefore = StaticFindObject(UObject::StaticClass(), nullptr, *AssetPath, false) != nullptr;
+	const bool bLoadedBefore = StaticFindObject(UObject::StaticClass(), nullptr, *AssetPath) != nullptr;
 	UObject* Asset = AssetData.GetAsset();
 	UBlueprint* Blueprint = Cast<UBlueprint>(Asset);
 	if (Asset == nullptr)

@@ -15,7 +15,7 @@ TSharedRef<FJsonObject> FUEAgentKitEditorBridge::BuildInspectAssetLiveResult(con
 {
 	FAssetRegistryModule& AssetRegistryModule = FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry"));
 	const FAssetData AssetData = AssetRegistryModule.Get().GetAssetByObjectPath(FSoftObjectPath(AssetPath));
-	UObject* LoadedObject = StaticFindObject(UObject::StaticClass(), nullptr, *AssetPath, false);
+	UObject* LoadedObject = StaticFindObject(UObject::StaticClass(), nullptr, *AssetPath);
 	if (LoadedObject != nullptr && !LoadedObject->IsAsset())
 	{
 		LoadedObject = nullptr;

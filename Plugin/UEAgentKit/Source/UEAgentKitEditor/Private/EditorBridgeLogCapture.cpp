@@ -3,6 +3,7 @@
 #include "Editor.h"
 #include "HAL/PlatformTLS.h"
 #include "Logging/LogVerbosity.h"
+#include "Misc/EngineVersionComparison.h"
 #include "Misc/OutputDeviceRedirector.h"
 #include "Misc/Paths.h"
 #include "Misc/ScopeLock.h"
@@ -37,6 +38,17 @@ void FUEAgentKitEditorBridgeLogCapture::Start()
 	FEditorDelegates::EndPIE.AddRaw(this, &FUEAgentKitEditorBridgeLogCapture::HandleEndPie);
 	if (GLog != nullptr)
 	{
+#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 7, 0)
+		{
+			FScopeLock Lock(&CriticalSection);
+			bCapturingBacklog = true;
+		}
+		GLog->AddOutputDevice(this);
+		{
+			FScopeLock Lock(&CriticalSection);
+			bCapturingBacklog = false;
+		}
+#else
 		GLog->AddOutputDevice(this);
 		{
 			FScopeLock Lock(&CriticalSection);
@@ -47,6 +59,7 @@ void FUEAgentKitEditorBridgeLogCapture::Start()
 			FScopeLock Lock(&CriticalSection);
 			bCapturingBacklog = false;
 		}
+#endif
 	}
 	bStarted = true;
 }

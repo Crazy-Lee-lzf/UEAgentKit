@@ -670,7 +670,7 @@ bool FUEAgentKitEditorBridge::TryBuildBlueprintGraphContextResult(
 	}
 
 	UBlueprint* Blueprint = Cast<UBlueprint>(
-		StaticFindObject(UObject::StaticClass(), nullptr, *AssetPath, false));
+		StaticFindObject(UObject::StaticClass(), nullptr, *AssetPath));
 	const bool bLoadedByRequest = Blueprint == nullptr;
 	if (Blueprint == nullptr)
 	{

@@ -98,7 +98,7 @@ bool FUEAgentKitEditorBridge::TryOpenAssetResult(
 		return false;
 	}
 
-	UObject* ExistingObject = StaticFindObject(UObject::StaticClass(), nullptr, *AssetPath, false);
+	UObject* ExistingObject = StaticFindObject(UObject::StaticClass(), nullptr, *AssetPath);
 	const bool bLoadedBefore = ExistingObject != nullptr && ExistingObject->IsAsset();
 	const bool bOpenBefore = bLoadedBefore && IsAssetOpenInEditor(ExistingObject);
 	UObject* Asset = AssetData.GetAsset();
@@ -263,7 +263,7 @@ bool FUEAgentKitEditorBridge::TryPrepareAssetForDiskRollbackResult(
 		return false;
 	}
 
-	UObject* Asset = StaticFindObject(UObject::StaticClass(), nullptr, *AssetPath, false);
+	UObject* Asset = StaticFindObject(UObject::StaticClass(), nullptr, *AssetPath);
 	const bool bLoadedBefore = Asset != nullptr && Asset->IsAsset();
 	if (!bLoadedBefore)
 	{
@@ -334,7 +334,7 @@ bool FUEAgentKitEditorBridge::TryPrepareAssetForDiskRollbackResult(
 	PackagesToUnload.Add(Package);
 	FText UnloadError;
 	const bool bUnloadChangedLoadedPackages = UPackageTools::UnloadPackages(PackagesToUnload, UnloadError, false);
-	UObject* LoadedAfter = StaticFindObject(UObject::StaticClass(), nullptr, *AssetPath, false);
+	UObject* LoadedAfter = StaticFindObject(UObject::StaticClass(), nullptr, *AssetPath);
 	if (LoadedAfter != nullptr && LoadedAfter->IsAsset())
 	{
 		OutErrorCode = TEXT("live-editor-rollback-asset-unload-failed");
@@ -376,7 +376,7 @@ bool FUEAgentKitEditorBridge::TryFocusAssetResult(
 	{
 		return false;
 	}
-	UObject* Asset = StaticFindObject(UObject::StaticClass(), nullptr, *AssetPath, false);
+	UObject* Asset = StaticFindObject(UObject::StaticClass(), nullptr, *AssetPath);
 	if (Asset == nullptr || !Asset->IsAsset() || !IsAssetOpenInEditor(Asset))
 	{
 		OutErrorCode = TEXT("live-editor-asset-not-open");
@@ -417,11 +417,11 @@ bool FUEAgentKitEditorBridge::TrySyncContentBrowserResult(
 	{
 		return false;
 	}
-	const bool bLoadedBefore = StaticFindObject(UObject::StaticClass(), nullptr, *AssetPath, false) != nullptr;
+	const bool bLoadedBefore = StaticFindObject(UObject::StaticClass(), nullptr, *AssetPath) != nullptr;
 	TArray<FAssetData> AssetsToSync;
 	AssetsToSync.Add(AssetData);
 	GEditor->SyncBrowserToObjects(AssetsToSync, true);
-	const bool bLoadedAfter = StaticFindObject(UObject::StaticClass(), nullptr, *AssetPath, false) != nullptr;
+	const bool bLoadedAfter = StaticFindObject(UObject::StaticClass(), nullptr, *AssetPath) != nullptr;
 
 	TSharedRef<FJsonObject> Result = MakeActionBase(TEXT("sync-content-browser"), SessionId, GetPieStateName());
 	Result->SetStringField(TEXT("assetPath"), AssetData.GetObjectPathString());

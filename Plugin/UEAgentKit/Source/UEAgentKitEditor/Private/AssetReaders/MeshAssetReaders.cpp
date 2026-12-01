@@ -55,17 +55,22 @@ namespace AssetReaderRegistryPrivate
 
 		TSharedRef<FJsonObject> Nanite = MakeShared<FJsonObject>();
 #if WITH_EDITORONLY_DATA
-		Nanite->SetBoolField(TEXT("enabled"), StaticMesh->NaniteSettings.bEnabled);
+#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 7, 0)
+		const FMeshNaniteSettings& NaniteSettings = StaticMesh->GetNaniteSettings();
+#else
+		const FMeshNaniteSettings& NaniteSettings = StaticMesh->NaniteSettings;
+#endif
+		Nanite->SetBoolField(TEXT("enabled"), NaniteSettings.bEnabled);
 #if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 7, 0)
 		Nanite->SetBoolField(
 			TEXT("preserveArea"),
-			StaticMesh->NaniteSettings.ShapePreservation == ENaniteShapePreservation::PreserveArea);
+			NaniteSettings.ShapePreservation == ENaniteShapePreservation::PreserveArea);
 #else
-		Nanite->SetBoolField(TEXT("preserveArea"), StaticMesh->NaniteSettings.bPreserveArea);
+		Nanite->SetBoolField(TEXT("preserveArea"), NaniteSettings.bPreserveArea);
 #endif
-		Nanite->SetBoolField(TEXT("explicitTangents"), StaticMesh->NaniteSettings.bExplicitTangents);
-		Nanite->SetNumberField(TEXT("keepPercentTriangles"), StaticMesh->NaniteSettings.KeepPercentTriangles);
-		Nanite->SetNumberField(TEXT("trimRelativeError"), StaticMesh->NaniteSettings.TrimRelativeError);
+		Nanite->SetBoolField(TEXT("explicitTangents"), NaniteSettings.bExplicitTangents);
+		Nanite->SetNumberField(TEXT("keepPercentTriangles"), NaniteSettings.KeepPercentTriangles);
+		Nanite->SetNumberField(TEXT("trimRelativeError"), NaniteSettings.TrimRelativeError);
 #else
 		Nanite->SetBoolField(TEXT("enabled"), false);
 #endif

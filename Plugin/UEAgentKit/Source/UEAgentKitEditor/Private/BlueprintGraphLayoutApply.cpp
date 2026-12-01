@@ -1841,7 +1841,7 @@ namespace UEAgentKitBlueprintGraphLayout
 				TEXT("graphGuid must be a canonical lowercase GUID."));
 		}
 
-		UObject* Asset = StaticFindObject(UObject::StaticClass(), nullptr, *AssetPath, false);
+		UObject* Asset = StaticFindObject(UObject::StaticClass(), nullptr, *AssetPath);
 		UBlueprint* Blueprint = Cast<UBlueprint>(Asset);
 		if (Blueprint == nullptr || !Blueprint->GetPathName().Equals(AssetPath, ESearchCase::CaseSensitive))
 		{

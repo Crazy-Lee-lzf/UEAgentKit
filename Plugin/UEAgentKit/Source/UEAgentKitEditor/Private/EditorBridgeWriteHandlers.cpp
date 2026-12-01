@@ -85,7 +85,7 @@ bool FUEAgentKitEditorBridge::TryApplyAssetPropertyLiveResult(
 		return false;
 	}
 
-	UObject* Asset = StaticFindObject(UObject::StaticClass(), nullptr, *AssetPath, false);
+	UObject* Asset = StaticFindObject(UObject::StaticClass(), nullptr, *AssetPath);
 	if (HasRequirement(*Descriptor, ELiveWriteAssetRequirement::LoadedAsset)
 		&& (Asset == nullptr || !Asset->IsAsset()))
 	{
@@ -263,7 +263,7 @@ bool FUEAgentKitEditorBridge::TryVerifyAssetPropertyLiveFastResult(
 		return false;
 	}
 
-	UObject* Asset = StaticFindObject(UObject::StaticClass(), nullptr, *AssetPath, false);
+	UObject* Asset = StaticFindObject(UObject::StaticClass(), nullptr, *AssetPath);
 	if (Asset == nullptr || !Asset->IsAsset())
 	{
 		OutErrorCode = TEXT("live-fast-verify-asset-not-loaded");
@@ -496,7 +496,7 @@ bool FUEAgentKitEditorBridge::RevertLiveWriteTransaction(
 		OutErrorMessage = TEXT("The Editor session changed after the live write; re-plan the write instead of undoing.");
 		return false;
 	}
-	if (!Record->Asset.IsValid() || Record->Asset.Get() != StaticFindObject(UObject::StaticClass(), nullptr, *AssetPath, false)
+	if (!Record->Asset.IsValid() || Record->Asset.Get() != StaticFindObject(UObject::StaticClass(), nullptr, *AssetPath)
 		|| !Record->Asset->IsAsset())
 	{
 		OutErrorCode = TEXT("live-editor-write-undo-asset-mismatch");

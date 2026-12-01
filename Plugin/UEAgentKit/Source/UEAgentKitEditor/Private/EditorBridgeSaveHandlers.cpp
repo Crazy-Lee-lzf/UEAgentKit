@@ -40,7 +40,7 @@ bool FUEAgentKitEditorBridge::TrySaveAuthorizedAssetResult(
 		return false;
 	}
 
-	UObject* Asset = StaticFindObject(UObject::StaticClass(), nullptr, *AssetPath, false);
+	UObject* Asset = StaticFindObject(UObject::StaticClass(), nullptr, *AssetPath);
 	if (Asset == nullptr || !Asset->IsAsset())
 	{
 		OutErrorCode = TEXT("live-editor-save-asset-not-loaded");
@@ -140,7 +140,7 @@ bool FUEAgentKitEditorBridge::TryPrepareAuthorizedSaveFixtureResult(
 		return false;
 	}
 	UUEAgentKitScalarWriteFixtureAsset* Fixture = Cast<UUEAgentKitScalarWriteFixtureAsset>(
-		StaticFindObject(UObject::StaticClass(), nullptr, *FixturePath, false));
+		StaticFindObject(UObject::StaticClass(), nullptr, *FixturePath));
 	if (Fixture == nullptr)
 	{
 		OutErrorCode = TEXT("live-editor-save-asset-not-loaded");
