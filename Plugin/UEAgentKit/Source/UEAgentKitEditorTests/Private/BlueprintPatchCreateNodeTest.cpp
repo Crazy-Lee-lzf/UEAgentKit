@@ -657,9 +657,9 @@ bool FUEAgentKitPatchCreateNodeTest::RunTest(const FString& Parameters)
 		const TArray<TSharedPtr<FJsonValue>>& MigratedKinds =
 			Preview->GetArrayField(TEXT("migratedKinds"));
 		if (!TestEqual(
-				TEXT("the preview advertises the seven migrated kinds"),
+				TEXT("the preview advertises the ten migrated kinds"),
 				JoinStrings(MigratedKinds),
-				FString(TEXT("setPinDefault,createVariable,createNode,connect,disconnect,rewirePin,removeNode")))
+				FString(TEXT("setPinDefault,createVariable,createNode,connect,disconnect,rewirePin,removeNode,removeVariable,createCustomEvent,createEvent")))
 			|| !TestEqual(
 				TEXT("the preview binds the live node fingerprint"),
 				Preview->GetStringField(TEXT("nodesFingerprint")),
@@ -2389,7 +2389,7 @@ bool FUEAgentKitPatchVariableAccessorTest::RunTest(const FString& Parameters)
 			MakeAccessorNode(TEXT("n1"), TEXT("variable_get"), Blueprint, 200, 0);
 		BadGuid->SetStringField(TEXT("variableGuid"), TEXT("not-a-guid"));
 		TSharedPtr<FJsonObject> BadType =
-			MakeAccessorNode(TEXT("n1"), TEXT("variable_set"), Blueprint, 200, 0, nullptr, TEXT("vector"));
+			MakeAccessorNode(TEXT("n1"), TEXT("variable_set"), Blueprint, 200, 0, nullptr, TEXT("unsupported_type_token"));
 		TSharedPtr<FJsonObject> PrimitiveWithVariable =
 			MakeNodeOperation(TEXT("n1"), TEXT("branch"), 200, 0);
 		PrimitiveWithVariable->SetStringField(TEXT("variableName"), FixtureVariable);

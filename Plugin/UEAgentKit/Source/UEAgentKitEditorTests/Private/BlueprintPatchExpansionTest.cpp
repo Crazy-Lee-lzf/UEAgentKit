@@ -1211,7 +1211,8 @@ bool FUEAgentKitPatchVariableTest::RunTest(const FString& Parameters)
 			MakeVariableOperation(TEXT("v2"), TEXT("agentcount"), TEXT("int"), TEXT("2"));
 
 		TArray<TSharedPtr<FJsonObject>> TooMany;
-		for (int32 Index = 0; Index < 9; ++Index)
+		const int32 TooManyCount = UEAgentKitBlueprintVariableExperimental::MaxVariablesPerApply + 1;
+		for (int32 Index = 0; Index < TooManyCount; ++Index)
 		{
 			TooMany.Add(MakeVariableOperation(
 				*FString::Printf(TEXT("v%d"), Index),
@@ -1234,7 +1235,7 @@ bool FUEAgentKitPatchVariableTest::RunTest(const FString& Parameters)
 			{ MakeVariableOperation(TEXT("v1"), TEXT("Tags"), TEXT("int"), TEXT("1")) },
 			TEXT("blueprint-variable-duplicate-name")
 		});
-		Refusals.Add({ TEXT("a ninth variable is refused"), TooMany, TEXT("graph-patch-create-variable-limit") });
+		Refusals.Add({ TEXT("exceeding MaxVariablesPerApply is refused"), TooMany, TEXT("graph-patch-create-variable-limit") });
 		// Every designed kind is migrated now (`removeNode` closed the list in slice
 		// 13), so the only kind-level refusal left is "not a patch kind".
 		for (const TCHAR* Kind : { TEXT("moveNode") })
