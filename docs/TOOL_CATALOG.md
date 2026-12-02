@@ -1,7 +1,7 @@
 # UE Agent Kit MCP 工具目录
 
 > **TL;DR（三句话看懂）**
-> 1. **精简工具面**：注册表共有 119 项定义，其中 52 个旧单动词工具已被 **10 个聚合 Facade** 取代，MCP 客户端实际可见上限为 **67 个工具**（不含实验性工具时为 **61 个**）。
+> 1. **精简工具面**：注册表共有 121 项定义，其中 52 个旧单动词工具已被聚合替代，含 **12 个领域 Facade**（含新增的 `ue_world` / `ue_world_edit`），MCP 客户端实际可见上限为 **69 个工具**（不含实验性工具时为 **63 个**）。
 > 2. **双重裁剪维度**：运行期可见工具由 **7 个 Tool Group（对应 5 档 `--tool-profile`）** 与 **R0–R3 风险分级** 共同决定；任何时候请先调用 `ue_get_capabilities` 获取本会话准确能力与风险声明。
 > 3. **安全契约不变**：`R1/R2` 写入只在原子 `FScopedTransaction` 内改内存且**不自动 Save**，`R3` Save 需要 Preview 收据与精确确认短语，不提供任意 UObject / Python / Shell / Console 执行。
 
@@ -17,9 +17,9 @@
 |---|---|---|---|---|
 | `core` | `query` | **15** | 15 | 仅只读 SQLite 索引检索、影响面与语义分析 |
 | `read` | `core` + `memory` | **17** | 17 | 只读索引 + Project Memory v8 读写维护 |
-| `live` | `read` + `live-read` + `realtime` | **37** | 38 | 日常只读观察、PIE 诊断与 Editor 上下文聚合 |
-| `live-write` | `live` + `live-action` | **54** | 60 | `--mode dev` 默认档：含原子改值、校验、编译与 `ue_save_asset` |
-| `full` | `live-write` + `workflow` + `source-control` | **61** | 67 | 含 `ue_patch`（离线计划/索引刷新）与 Perforce 辅助工具 |
+| `live` | `read` + `live-read` + `realtime` | **38** | 39 | 日常只读观察、PIE 诊断、World/WP/HLOD 检查与 Editor 上下文聚合 |
+| `live-write` | `live` + `live-action` | **56** | 62 | `--mode dev` 默认档：含原子改值、蓝图/世界结构编辑、校验、编译与显式 Save |
+| `full` | `live-write` + `workflow` + `source-control` | **63** | 69 | 含 `ue_patch`（离线计划/索引刷新）与 Perforce 辅助工具 |
 | `--pure-live` | 固定白名单（无需索引） | **16** | 16 | 零 SQLite 纯实时 Live Editor + PIE 只读诊断 |
 
 > 提示：可用 `--tool-groups` 按逗号精确覆盖档位（例如 `--tool-groups query,memory,live-read`）。
@@ -29,24 +29,25 @@
 
 ## 二、R0–R3 风险分级统计
 
-全部 67 个可暴露工具按风险分级分布如下（`ue_get_capabilities.tools[].riskTier` 字段实时返回）：
+全部 69 个可暴露工具按风险分级分布如下（`ue_get_capabilities.tools[].riskTier` 字段实时返回）：
 
 | 风险等级 | 数量 | 含义 | 包含工具 |
 |---|---|---|---|
-| **R0** | **50** | 只读查询、只读诊断、编译与校验（不改资产文件） | 全部 `query` (15)、`ue_memory` (1)、全部 `realtime` (4)、全部 `live-read` (17)、8 个 R0 `live-action` + `ue_refresh_asset_index_live` + `ue_focus_blueprint_graph` (10)、3 个 R0 `source-control` |
+| **R0** | **51** | 只读查询、只读诊断、编译与校验（不改资产文件） | 全部 `query` (15)、`ue_memory` (1)、全部 `realtime` (4)、全部 `live-read` (18)、8 个 R0 `live-action` + `ue_refresh_asset_index_live` + `ue_focus_blueprint_graph` (10)、3 个 R0 `source-control` |
 | **R1** | **4** | 单资产内存改值 / 记忆写入（可 Undo，不自动 Save） | `ue_memory_write`、`ue_set_niagara_module_input`、`ue_set_property`、`ue_asset_property` |
 | **R2** | **5** | 结构变更 / 批量内存修改 / 索引快照更新 / 实验性图 Apply（不自动 Save） | `ue_datatable`、`ue_live_write`、`ue_patch`、`ue_apply_blueprint_graph_layout_experimental`、`ue_apply_blueprint_patch_experimental` |
-| **R3** | **8** | 显式 Package Save、检验点落盘或 P4 工作区准备 | `ue_save_asset`、`ue_blueprint_edit`、`ue_change_set`、`ue_save_blueprint_graph_layout_experimental`、`ue_save_blueprint_patch_experimental`、`ue_source_control_prepare_write`、`ue_source_control_prepare_changelist`、`ue_source_control_resolve_text` |
+| **R3** | **9** | 显式 Package Save、检验点落盘、世界结构编辑含显式保存或 P4 工作区准备 | `ue_save_asset`、`ue_blueprint_edit`、`ue_world_edit`、`ue_change_set`、`ue_save_blueprint_graph_layout_experimental`、`ue_save_blueprint_patch_experimental`、`ue_source_control_prepare_write`、`ue_source_control_prepare_changelist`、`ue_source_control_resolve_text` |
 
 ---
 
-## 三、10 个聚合 Facade 工具速查
+## 三、12 个领域 Facade 工具速查
 
-以下 10 个聚合工具替代了 52 个旧单动词接口，调用时通过 `action` 参数分发：
+以下 12 个聚合 Facade 工具（其中前 10 个替代了 52 个旧单动词接口，另新增地图/World Partition/HLOD 领域双 Facade），调用时均通过 `action` 参数分发：
 
 | Facade 工具 | 所属分组 | 风险 | 支持的 `action` 值（按代码精确校验） | 说明 |
 |---|---|---|---|---|
 | `ue_pie` | `live-read` | R0 | `state`, `worlds`, `list_actors`, `inspect_actor`, `scalars`, `list_properties`, `read_properties` | PIE 运行期严格只读诊断（含声明类来源） |
+| `ue_world` | `live-read` | R0 | `list_maps`, `inspect_world`, `inspect_world_partition`, `inspect_level_instances`, `inspect_data_layers`, `inspect_hlod_config` | Live 地图只读检查：子关卡引用、WorldSettings、World Partition（双适配 `RuntimeHashSet`/`RuntimeSpatialHash`）、Level Instance 嵌套与流送冲突、DataLayer 与 HLOD 配置 |
 | `ue_memory` | `memory` | R0 | `search`, `get`, `toc`, `aliases`, `get_context`, `expand_node`, `get_evidence` | Project Memory v8 检索、批量读取（最多 8 条）与别名列表 |
 | `ue_memory_write` | `memory` | R1 | `add_rule`, `record_finding`, `record_task`, `mark_superseded`, `validate`, `set_alias`, `delete_alias`, 知识树 (`create_node`/`update_node`/`delete_node`/`attach_record`/`detach_record`/`add_record`/`update_record`/`confirm_record`), 工作流 (`plan`/`start`/`get`/`add_todo`/`complete_todo`/`reopen_todo`/`set_next_action`/`block`/`resume`/`complete`/`cancel`/`set_links`) | 写入/修订/确认记忆、维护业务别名与 Work Item |
 | `ue_set_property` | `live-action` | R1 | `blueprint_default`, `component_property`, `pin_default`, `material_parameter` | 最常用的蓝图/组件/Pin/材质单参数 Plan 工具 |
@@ -54,12 +55,13 @@
 | `ue_datatable` | `live-action` | R2 | `set_cell`, `set_row_fields`, `add_row`, `remove_row`, `rename_row` | DataTable 行与单元格 Plan |
 | `ue_live_write` | `live-action` | R2 | `plan_batch`, `apply_batch`, `recover_batch`, `verify`, `verify_fast`, `verify_checkpoint` | 批量 Plan/Apply/整批恢复与独立验证 |
 | `ue_blueprint_edit` | `live-action` | R3 | `move_node`, `move_nodes`, `begin_session`, `end_session`, `save`, `preview_patch`, `apply_patch`, `create_function`, `edit_function`, `remove_function`, `create_local_variable`, `remove_local_variable`, `add_component`, `remove_component`, `reparent_component`, `add_interface`, `remove_interface` | 蓝图结构编辑统一入口：节点布局/会话、原子图 Patch 预览与应用、函数/局部变量、Actor SCS 组件树与实现接口（原子事务，绝不自动 Save） |
+| `ue_world_edit` | `live-action` | R3 | `set_world_settings`, `configure_world_partition`, `edit_level_instance`, `batch_edit_level_instances`, `add_level_instance`, `remove_level_instance`, `manage_hlod_layer`, `configure_hlod_layer`, `batch_configure_maps`, `save_map` | 地图/World Partition/Level Instance（含 `Embedded`↔`Standalone` 与未加载实例）/HLOD Layer/跨地图批量配置（均支持 `dry_run` 预览与原子 `FScopedTransaction`，不自动 Save）及显式 R3 OFPA/地图包保存（`save_map` 需 Preview 确认码） |
 | `ue_change_set` | `live-action` | R3 | `create`, `get`, `save_checkpoint`, `verify_checkpoint` | 多资产变更集日志、检查点保存与独立检验 |
 | `ue_patch` | `workflow` | R2 | `plan`, `state`, `refresh_index` | 底层 Patch Plan（用于高层工具未覆盖的 Operation）、多源状态与快照刷新 |
 
 ---
 
-## 四、按分组列出全部 67 个暴露工具
+## 四、按分组列出全部 69 个暴露工具
 
 ### 1. `query`（15 个，均为 R0）
 
@@ -97,22 +99,23 @@
 | `ue_get_batch_task` | `editor.batchTask.status` | 轮询分帧扫描任务进度与结果 |
 | `ue_cancel_batch_task` | `editor.batchTask.cancel` | 取消正在运行的分帧扫描任务 |
 
-### 4. `live-read`（17 个，均为 R0）
+### 4. `live-read`（18 个，均为 R0）
 
 - **编辑器与资产状态**：`ue_editor_status`、`ue_get_selection`、`ue_get_open_assets`、`ue_get_dirty_assets`、`ue_get_current_level`、`ue_get_output_log`、`ue_get_compile_errors`
 - **资产与栈实时检查**：`ue_inspect_asset_live`（支持 `Blueprint` / `DataTable` / `DataAsset` / `MaterialInstanceConstant`，附带 `memoryHints`）、`ue_get_niagara_module_stack`
+- **地图与 World Partition 实时检查**：`ue_world`（含 6 个只读 action：地图列表与引用、WorldSettings、World Partition、Level Instance 嵌套与冲突、DataLayer 与 HLOD 配置）
 - **PIE 只读诊断**：`ue_pie`（含 7 个只读 action）
 - **蓝图图上下文与布局预检**：`ue_get_blueprint_graph_selection`、`ue_get_blueprint_graph_layout_preflight`、`ue_get_focused_blueprint_graph_context`、`ue_get_blueprint_graph_context`、`ue_preview_blueprint_graph_layout`、`ue_search_node_actions`
 - **实验性图预览**（需 `--enable-experimental-graphpatch-edit`）：`ue_preview_blueprint_patch_experimental`
 
-### 5. `live-action`（22 个）
+### 5. `live-action`（23 个）
 
 | 分类 | 工具与风险 | 说明 |
 |---|---|---|
 | **R0 编辑辅助与校验** | `ue_open_asset`、`ue_focus_asset`、`ue_sync_content_browser`、`ue_focus_actor`、`ue_compile_blueprint`、`ue_validate_asset`、`ue_validate_folder`、`ue_run_automation_test`、`ue_refresh_asset_index_live` | 导航、编译、数据校验与触发已知精确名称的原生测试，均不保存 `.uasset` |
 | **R1 单资产/参数改值** | `ue_set_property`、`ue_asset_property`、`ue_set_niagara_module_input` | 均依赖 `--enable-write-tools` 与 `WritePolicy` 作用域校验，在原子 `FScopedTransaction` 内改内存，不自动 Save |
 | **R2 结构/批量内存改值** | `ue_datatable`、`ue_live_write` | 批量或结构修改并在事务失败时整批回滚 |
-| **R3 显式保存与变更集** | `ue_save_asset`、`ue_blueprint_edit`、`ue_change_set` | `ue_save_asset` 为统一顶层 Save 入口，支持 `verification_mode`: `"resident"`（默认，零子进程）/ `"checkpoint"` / `"immediate"` |
+| **R3 显式保存与结构编辑** | `ue_save_asset`、`ue_blueprint_edit`、`ue_world_edit`、`ue_change_set` | `ue_save_asset` 为单资产顶层 Save 入口；`ue_world_edit` 需工程开启 `[UEAgentKit] WorldStructuralEdit=True`，其中编辑动作均不自动 Save，仅显式 `save_map` 需 Preview 确认码落盘（支持 OFPA External Actors/Objects） |
 | **实验性图与布局写入** | `ue_focus_blueprint_graph` [R0]、`ue_apply_blueprint_graph_layout_experimental` [R2]、`ue_save_blueprint_graph_layout_experimental` [R3]、`ue_apply_blueprint_patch_experimental` [R2]、`ue_save_blueprint_patch_experimental` [R3] | 默认全部隐藏，必须服务侧参数与 `[UEAgentKit]` INI **双开启** |
 
 ### 6. `workflow`（1 个）

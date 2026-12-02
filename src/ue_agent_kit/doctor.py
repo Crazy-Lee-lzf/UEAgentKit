@@ -27,6 +27,7 @@ CheckStatus = Literal["ok", "warn", "fail"]
 _INI_SWITCH_KEYS: tuple[str, ...] = (
     "SubprocessWorkflow",
     "BlueprintStructuralEdit",
+    "WorldStructuralEdit",
     "ExperimentalGraphLayoutApply",
     "ExperimentalGraphPatchEdit",
     "ExperimentalNodeSpawn",

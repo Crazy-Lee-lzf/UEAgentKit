@@ -1327,7 +1327,9 @@ class AgentWorkflowTests(unittest.TestCase):
         names = consolidated_tool_names_for_mode(
             live_editor_enabled=True, workflow_enabled=True
         )
-        self.assertEqual(len(names), 53)
+        self.assertEqual(len(names), 55)
+        self.assertIn("ue_world", names)
+        self.assertIn("ue_world_edit", names)
         self.assertIn("ue_save_asset", names)
         self.assertIn("ue_pie", names)
         self.assertIn("ue_datatable", names)

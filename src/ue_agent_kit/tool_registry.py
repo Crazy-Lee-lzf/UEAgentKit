@@ -129,6 +129,7 @@ TOOL_REGISTRY: tuple[ToolDefinition, ...] = (
     # Node-spawn phase A: thin read-only wrapper over native.invoke +
     # graph.nodeRegistry.catalog.  Registered with the other live read tools.
     ToolDefinition("ue_search_node_actions", "live-read", "read", risk_tier="R0"),
+    ToolDefinition("ue_world", "live-read", "read", "editor.world.inspect", risk_tier="R0"),
     ToolDefinition("ue_open_asset", "live-action", "planning", "editor.openAsset", risk_tier="R0"),
     ToolDefinition("ue_focus_asset", "live-action", "planning", "editor.focusAsset", risk_tier="R0"),
     ToolDefinition("ue_sync_content_browser", "live-action", "planning", "editor.syncContentBrowser", risk_tier="R0"),
@@ -245,6 +246,14 @@ TOOL_REGISTRY: tuple[ToolDefinition, ...] = (
     ToolDefinition("ue_change_set", "live-action", "planning", risk_tier="R3", requires_workflow=True),
     ToolDefinition("ue_create_change_set", "live-action", "planning", risk_tier="R1", requires_workflow=True),
     ToolDefinition("ue_get_change_set", "live-action", "read", risk_tier="R0", requires_workflow=True),
+    ToolDefinition(
+        "ue_world_edit",
+        "live-action",
+        "destructive",
+        "editor.world.applyEdit",
+        risk_tier="R3",
+        requires_workflow=True,
+    ),
     ToolDefinition("ue_source_control_status", "source-control", "read", risk_tier="R0"),
     ToolDefinition("ue_source_control_prepare_write", "source-control", "planning", risk_tier="R3"),
     ToolDefinition("ue_source_control_changelists", "source-control", "read", risk_tier="R0"),

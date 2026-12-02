@@ -7,6 +7,9 @@
 #include "BlueprintGraphLayoutExperimental.h"
 #include "BlueprintPatchExperimental.h"
 #include "BlueprintStructEditExperimental.h"
+#include "WorldEdit.h"
+#include "WorldEditCore.h"
+#include "WorldInspect.h"
 
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "Components/ActorComponent.h"
@@ -94,7 +97,8 @@ namespace UEAgentKitEditorBridgePrivate
 		TEXT("editor.runAutomationTest"),
 		TEXT("editor.saveAuthorizedAsset"),
 		TEXT("editor.applyAssetPropertyLive"),
-		TEXT("editor.verifyAssetPropertyLiveFast")
+		TEXT("editor.verifyAssetPropertyLiveFast"),
+		TEXT("editor.world.inspect")
 	};
 
 	FString NormalizeProjectPath()
@@ -1284,6 +1288,66 @@ void FUEAgentKitEditorBridge::ProcessLine(FClientConnection& Client, const TArra
 				ErrorMessage);
 		}
 	}
+	else if (Method == UEAgentKitWorldEdit::InspectMethod)
+	{
+		TSharedPtr<FJsonObject> Result;
+		FString ErrorCode;
+		FString ErrorMessage;
+		SendActionResult(
+			UEAgentKitWorldInspect::TryInspectWorld(
+				Params,
+				Result,
+				ErrorCode,
+				ErrorMessage),
+			Result,
+			ErrorCode,
+			ErrorMessage);
+	}
+	else if (Method == UEAgentKitWorldEdit::PreviewEditMethod)
+	{
+		TSharedPtr<FJsonObject> Result;
+		FString ErrorCode;
+		FString ErrorMessage;
+		SendActionResult(
+			UEAgentKitWorldEdit::TryPreviewWorldEdit(
+				Params,
+				Result,
+				ErrorCode,
+				ErrorMessage),
+			Result,
+			ErrorCode,
+			ErrorMessage);
+	}
+	else if (Method == UEAgentKitWorldEdit::ApplyEditMethod)
+	{
+		TSharedPtr<FJsonObject> Result;
+		FString ErrorCode;
+		FString ErrorMessage;
+		SendActionResult(
+			UEAgentKitWorldEdit::TryApplyWorldEdit(
+				Params,
+				Result,
+				ErrorCode,
+				ErrorMessage),
+			Result,
+			ErrorCode,
+			ErrorMessage);
+	}
+	else if (Method == UEAgentKitWorldEdit::SaveMethod)
+	{
+		TSharedPtr<FJsonObject> Result;
+		FString ErrorCode;
+		FString ErrorMessage;
+		SendActionResult(
+			UEAgentKitWorldEdit::TrySaveWorldPackages(
+				Params,
+				Result,
+				ErrorCode,
+				ErrorMessage),
+			Result,
+			ErrorCode,
+			ErrorMessage);
+	}
 	else if (Method == TEXT("editor.getEditorContext"))
 	{
 		SendResult(Client.Socket, RequestId, BuildEditorContextResult());
@@ -1871,6 +1935,12 @@ TArray<TSharedPtr<FJsonValue>> FUEAgentKitEditorBridge::BuildCapabilityValues() 
 			UEAgentKitBlueprintPatchExperimental::SaveMethod));
 		Values.Add(MakeShared<FJsonValueString>(
 			UEAgentKitBlueprintStructEditExperimental::ApplyMethod));
+	}
+	if (UEAgentKitWorldEdit::IsWorldEditAvailable())
+	{
+		Values.Add(MakeShared<FJsonValueString>(UEAgentKitWorldEdit::PreviewEditMethod));
+		Values.Add(MakeShared<FJsonValueString>(UEAgentKitWorldEdit::ApplyEditMethod));
+		Values.Add(MakeShared<FJsonValueString>(UEAgentKitWorldEdit::SaveMethod));
 	}
 	if (FNativeNodeRegistry::Get().IsAvailable())
 	{

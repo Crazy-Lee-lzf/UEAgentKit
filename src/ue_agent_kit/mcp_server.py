@@ -54,6 +54,12 @@ from .mcp_pure_live_tools import (
     register_pure_live_meta_tools,
 )
 from .blueprint_struct_edit import register_blueprint_struct_edit_handlers
+from .world_tools import (
+    WORLD_EDIT_TOOL_NAME,
+    WORLD_INSPECT_TOOL_NAME,
+    register_world_edit_tools,
+    register_world_read_tools,
+)
 from .mcp_graph_layout_experimental import register_graph_layout_experimental_tools
 from .mcp_patch_experimental import register_patch_experimental_tools
 from .mcp_node_spawn_read import (
@@ -1916,7 +1922,14 @@ def create_mcp_server(
             read_annotations=read_annotations,
             error_response=_error_response,
         )
+        register_world_read_tools(
+            server=registration_server,
+            live_editor_service=live_editor_service,
+            read_annotations=read_annotations,
+            error_response=_error_response,
+        )
         _enforce_strict_tool_arguments(server, (NODE_ACTION_SEARCH_TOOL_NAME,))
+        _enforce_strict_tool_arguments(server, (WORLD_INSPECT_TOOL_NAME,))
         _enforce_strict_tool_arguments(server, (GRAPH_CONTEXT_TOOL_NAME,))
         register_live_action_tools(
             server=registration_server,
@@ -2000,6 +2013,15 @@ def create_mcp_server(
             error_response=_error_response,
             handler_sink=consolidated_handlers,
         )
+        if live_editor_service is not None:
+            register_world_edit_tools(
+                server=registration_server,
+                live_editor_service=live_editor_service,
+                workflow_service=workflow_service,
+                tool_annotations_type=ToolAnnotations,
+                error_response=_error_response,
+            )
+            _enforce_strict_tool_arguments(server, (WORLD_EDIT_TOOL_NAME,))
 
     return server
 
