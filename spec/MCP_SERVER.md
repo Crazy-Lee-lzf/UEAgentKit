@@ -55,7 +55,7 @@
 旧版 52 个零散单动词名称保留在历史映射表（`replaced_tool_names()`），永不再注册到 MCP 工具列表；当前对外提供以下 12 个领域 Facade：
 
 - `ue_pie` [`live-read`, R0]：`state`, `worlds`, `list_actors`, `inspect_actor`, `scalars`, `list_properties`, `read_properties`
-- `ue_world` [`live-read`, R0]：`list_maps`, `inspect_world`, `inspect_world_partition`, `inspect_level_instances`, `inspect_data_layers`, `inspect_hlod_config`
+- `ue_world` [`live-read`, R0]：`list_maps`, `inspect_world`, `inspect_world_partition`, `inspect_level_instances`, `inspect_data_layers`, `inspect_hlod_config`, `query_actors`, `inspect_actor`
 - `ue_memory` [`memory`, R0]：`search`, `get`, `toc`, `aliases`, `get_context`, `expand_node`, `get_evidence`
 - `ue_memory_write` [`memory`, R1]：`add_rule`, `record_finding`, `record_task`, `mark_superseded`, `validate`, `set_alias`, `delete_alias`, 知识节点操作（`create_node` 等 8 项）, Work 操作（`plan` 等 12 项）
 - `ue_set_property` [`live-action`, R1]：`blueprint_default`, `component_property`, `pin_default`, `material_parameter`
@@ -63,7 +63,7 @@
 - `ue_datatable` [`live-action`, R2]：`set_cell`, `set_row_fields`, `add_row`, `remove_row`, `rename_row`
 - `ue_live_write` [`live-action`, R2]：`plan_batch`, `apply_batch`, `recover_batch`, `verify`, `verify_fast`, `verify_checkpoint`
 - `ue_blueprint_edit` [`live-action`, R3]：`move_node`, `move_nodes`, `begin_session`, `end_session`, `save`, `preview_patch`, `apply_patch`, `create_function`, `edit_function`, `remove_function`, `create_local_variable`, `remove_local_variable`, `add_component`, `remove_component`, `reparent_component`, `add_interface`, `remove_interface`
-- `ue_world_edit` [`live-action`, R3]：`set_world_settings`, `configure_world_partition`, `edit_level_instance`, `batch_edit_level_instances`, `add_level_instance`, `remove_level_instance`, `manage_hlod_layer`, `configure_hlod_layer`, `batch_configure_maps`, `save_map`
+- `ue_world_edit` [`live-action`, R3]：`set_world_settings`, `configure_world_partition`, `edit_level_instance`, `batch_edit_level_instances`, `add_level_instance`, `remove_level_instance`, `manage_hlod_layer`, `configure_hlod_layer`, `batch_configure_maps`, `create_map`, `duplicate_map`, `open_map`, `close_map`, `release_external_actors`, `spawn_actor`, `duplicate_actor`, `delete_actor`, `set_actor_properties`, `batch_edit_actors`, `manage_data_layer`, `assign_data_layers`, `manage_sublevel`, `save_map`
 - `ue_change_set` [`live-action`, R3]：`create`, `get`, `save_checkpoint`, `verify_checkpoint`
 - `ue_patch` [`workflow`, R2]：`plan`, `state`, `refresh_index`
 

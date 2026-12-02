@@ -47,7 +47,7 @@
 | Facade 工具 | 所属分组 | 风险 | 支持的 `action` 值（按代码精确校验） | 说明 |
 |---|---|---|---|---|
 | `ue_pie` | `live-read` | R0 | `state`, `worlds`, `list_actors`, `inspect_actor`, `scalars`, `list_properties`, `read_properties` | PIE 运行期严格只读诊断（含声明类来源） |
-| `ue_world` | `live-read` | R0 | `list_maps`, `inspect_world`, `inspect_world_partition`, `inspect_level_instances`, `inspect_data_layers`, `inspect_hlod_config` | Live 地图只读检查：子关卡引用、WorldSettings、World Partition（双适配 `RuntimeHashSet`/`RuntimeSpatialHash`）、Level Instance 嵌套与流送冲突、DataLayer 与 HLOD 配置 |
+| `ue_world` | `live-read` | R0 | `list_maps`, `inspect_world`, `inspect_world_partition`, `inspect_level_instances`, `inspect_data_layers`, `inspect_hlod_config`, `query_actors`, `inspect_actor` | Live 地图只读检查：子关卡引用、WorldSettings、World Partition（双适配 `RuntimeHashSet`/`RuntimeSpatialHash` + Cell/ActorDesc 分布）、Level Instance 嵌套与流送冲突、DataLayer、HLOD 配置及已加载/未加载 Actor 与 Component 多条件检索 |
 | `ue_memory` | `memory` | R0 | `search`, `get`, `toc`, `aliases`, `get_context`, `expand_node`, `get_evidence` | Project Memory v8 检索、批量读取（最多 8 条）与别名列表 |
 | `ue_memory_write` | `memory` | R1 | `add_rule`, `record_finding`, `record_task`, `mark_superseded`, `validate`, `set_alias`, `delete_alias`, 知识树 (`create_node`/`update_node`/`delete_node`/`attach_record`/`detach_record`/`add_record`/`update_record`/`confirm_record`), 工作流 (`plan`/`start`/`get`/`add_todo`/`complete_todo`/`reopen_todo`/`set_next_action`/`block`/`resume`/`complete`/`cancel`/`set_links`) | 写入/修订/确认记忆、维护业务别名与 Work Item |
 | `ue_set_property` | `live-action` | R1 | `blueprint_default`, `component_property`, `pin_default`, `material_parameter` | 最常用的蓝图/组件/Pin/材质单参数 Plan 工具 |
@@ -55,7 +55,7 @@
 | `ue_datatable` | `live-action` | R2 | `set_cell`, `set_row_fields`, `add_row`, `remove_row`, `rename_row` | DataTable 行与单元格 Plan |
 | `ue_live_write` | `live-action` | R2 | `plan_batch`, `apply_batch`, `recover_batch`, `verify`, `verify_fast`, `verify_checkpoint` | 批量 Plan/Apply/整批恢复与独立验证 |
 | `ue_blueprint_edit` | `live-action` | R3 | `move_node`, `move_nodes`, `begin_session`, `end_session`, `save`, `preview_patch`, `apply_patch`, `create_function`, `edit_function`, `remove_function`, `create_local_variable`, `remove_local_variable`, `add_component`, `remove_component`, `reparent_component`, `add_interface`, `remove_interface` | 蓝图结构编辑统一入口：节点布局/会话、原子图 Patch 预览与应用、函数/局部变量、Actor SCS 组件树与实现接口（原子事务，绝不自动 Save） |
-| `ue_world_edit` | `live-action` | R3 | `set_world_settings`, `configure_world_partition`, `edit_level_instance`, `batch_edit_level_instances`, `add_level_instance`, `remove_level_instance`, `manage_hlod_layer`, `configure_hlod_layer`, `batch_configure_maps`, `save_map` | 地图/World Partition/Level Instance（含 `Embedded`↔`Standalone` 与未加载实例）/HLOD Layer/跨地图批量配置（均支持 `dry_run` 预览与原子 `FScopedTransaction`，不自动 Save）及显式 R3 OFPA/地图包保存（`save_map` 需 Preview 确认码） |
+| `ue_world_edit` | `live-action` | R3 | `set_world_settings`, `configure_world_partition`, `edit_level_instance`, `batch_edit_level_instances`, `add_level_instance`, `remove_level_instance`, `manage_hlod_layer`, `configure_hlod_layer`, `batch_configure_maps`, `create_map`, `duplicate_map`, `open_map`, `close_map`, `release_external_actors`, `spawn_actor`, `duplicate_actor`, `delete_actor`, `set_actor_properties`, `batch_edit_actors`, `manage_data_layer`, `assign_data_layers`, `manage_sublevel`, `save_map` | 完整地图/WP/Level Instance（含 `Embedded`↔`Standalone`）/HLOD Layer/地图生命周期与 OFPA 复制/Actor 与 Component 批量读写（含未加载 External Actor 钉住与释放）/DataLayer 管理/经典 Sublevel/跨图批量配置（均支持 `dry_run` 预览与原子 `FScopedTransaction`，绝不自动 Save）及显式 R3 保存（`save_map` 需 Preview 确认码） |
 | `ue_change_set` | `live-action` | R3 | `create`, `get`, `save_checkpoint`, `verify_checkpoint` | 多资产变更集日志、检查点保存与独立检验 |
 | `ue_patch` | `workflow` | R2 | `plan`, `state`, `refresh_index` | 底层 Patch Plan（用于高层工具未覆盖的 Operation）、多源状态与快照刷新 |
 
@@ -103,7 +103,7 @@
 
 - **编辑器与资产状态**：`ue_editor_status`、`ue_get_selection`、`ue_get_open_assets`、`ue_get_dirty_assets`、`ue_get_current_level`、`ue_get_output_log`、`ue_get_compile_errors`
 - **资产与栈实时检查**：`ue_inspect_asset_live`（支持 `Blueprint` / `DataTable` / `DataAsset` / `MaterialInstanceConstant`，附带 `memoryHints`）、`ue_get_niagara_module_stack`
-- **地图与 World Partition 实时检查**：`ue_world`（含 6 个只读 action：地图列表与引用、WorldSettings、World Partition、Level Instance 嵌套与冲突、DataLayer 与 HLOD 配置）
+- **地图与 World Partition 实时检查**：`ue_world`（含 8 个只读 action：地图列表与引用、WorldSettings、World Partition 与 Cell/ActorDesc 分布、Level Instance 嵌套与冲突、DataLayer、HLOD 配置及已加载/未加载 Actor 与 Component 查询检查）
 - **PIE 只读诊断**：`ue_pie`（含 7 个只读 action）
 - **蓝图图上下文与布局预检**：`ue_get_blueprint_graph_selection`、`ue_get_blueprint_graph_layout_preflight`、`ue_get_focused_blueprint_graph_context`、`ue_get_blueprint_graph_context`、`ue_preview_blueprint_graph_layout`、`ue_search_node_actions`
 - **实验性图预览**（需 `--enable-experimental-graphpatch-edit`）：`ue_preview_blueprint_patch_experimental`

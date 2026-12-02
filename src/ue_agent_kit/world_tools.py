@@ -1,15 +1,17 @@
-"""Live World / World Partition / Level Instance / HLOD MCP facades (Phase P0-A).
+"""Live World / World Partition / Level Instance / DataLayer / HLOD / Actor MCP facades (Phase P0-A + P0-B).
 
 Registers two domain facades:
   - ``ue_world`` (R0, live-read): bounded read-only inspection via ``editor.world.inspect``
   - ``ue_world_edit`` (R2/R3, live-action): World Settings, World Partition, Level Instance,
-    HLOD Layer, cross-map batch editing, and explicit R3 OFPA/map save via
-    ``editor.world.previewEdit``, ``editor.world.applyEdit``, and ``editor.world.save``.
+    HLOD Layer, Map lifecycle (create/duplicate with OFPA/open/close), Actor & Component CRUD/batch
+    (including unloaded WP External Actors), DataLayer management, classic Sublevels, cross-map
+    batch editing, and explicit R3 OFPA/map save via ``editor.world.previewEdit``,
+    ``editor.world.applyEdit``, and ``editor.world.save``.
 
 Security invariants:
-  - All paths must stay under authorized ``/Game/`` content (and obey WritePolicy roots
+  - All write paths must stay under authorized ``/Game/`` content (and obey WritePolicy roots
     when a workflow service is active).
-  - Edits run inside atomic ``FScopedTransaction`` in Editor memory and NEVER auto-save.
+  - Memory edits run inside atomic ``FScopedTransaction`` in Editor memory and NEVER auto-save.
   - ``save_map`` is an explicit R3 action requiring ``commit_enabled`` and an exact
     confirmation token returned by its ``dry_run=True`` preview.
 """
@@ -41,6 +43,8 @@ WORLD_READ_ACTIONS: tuple[str, ...] = (
     "inspect_level_instances",
     "inspect_data_layers",
     "inspect_hlod_config",
+    "query_actors",
+    "inspect_actor",
 )
 
 WORLD_EDIT_ACTIONS: tuple[str, ...] = (
@@ -53,6 +57,19 @@ WORLD_EDIT_ACTIONS: tuple[str, ...] = (
     "manage_hlod_layer",
     "configure_hlod_layer",
     "batch_configure_maps",
+    "create_map",
+    "duplicate_map",
+    "open_map",
+    "close_map",
+    "release_external_actors",
+    "spawn_actor",
+    "duplicate_actor",
+    "delete_actor",
+    "set_actor_properties",
+    "batch_edit_actors",
+    "manage_data_layer",
+    "assign_data_layers",
+    "manage_sublevel",
     "save_map",
 )
 
@@ -143,6 +160,174 @@ def _check_write_policy_path(workflow_service: Any | None, path: str, label: str
     )
 
 
+def _check_template_map_path(value: Any, label: str) -> str:
+    if (
+        not isinstance(value, str)
+        or not value.strip()
+        or len(value) > 512
+        or not (value.startswith("/Game/") or value.startswith("/Engine/Maps/Templates/"))
+        or "\\" in value
+        or ".." in value
+        or ":" in value
+        or any(ord(ch) < 32 or ord(ch) == 0x7F for ch in value)
+    ):
+        raise WorldToolError(
+            "world-invalid-parameters",
+            f"{label} must be under /Game/ or /Engine/Maps/Templates/ without traversal or control characters.",
+        )
+    return value.strip()
+
+
+def _check_readable_asset_path(value: Any, label: str) -> str:
+    if (
+        not isinstance(value, str)
+        or not value.strip()
+        or len(value) > 512
+        or not (value.startswith("/Game/") or value.startswith("/Engine/"))
+        or "\\" in value
+        or ".." in value
+        or ":" in value
+        or any(ord(ch) < 32 or ord(ch) == 0x7F for ch in value)
+    ):
+        raise WorldToolError(
+            "world-invalid-parameters",
+            f"{label} must be a valid /Game/ or /Engine/ asset path.",
+        )
+    return value.strip()
+
+
+def _check_actor_path(value: Any, label: str) -> str:
+    if (
+        not isinstance(value, str)
+        or not value.strip()
+        or len(value) > 1024
+        or "\\" in value
+        or ".." in value
+        or any(ord(ch) < 32 or ord(ch) == 0x7F for ch in value)
+    ):
+        raise WorldToolError("world-invalid-parameters", f"{label} must be a valid actor object path.")
+    return value.strip()
+
+
+def _apply_actor_filter_dict(params: dict[str, Any], filters: dict[str, Any] | None) -> None:
+    if not filters:
+        return
+    if not isinstance(filters, dict):
+        raise WorldToolError("world-invalid-parameters", "filters must be a JSON object.")
+    mapping = {
+        "class_filter": "classFilter",
+        "classFilter": "classFilter",
+        "name_contains": "nameContains",
+        "nameContains": "nameContains",
+        "label_contains": "labelContains",
+        "labelContains": "labelContains",
+        "folder_prefix": "folderPrefix",
+        "folderPrefix": "folderPrefix",
+        "data_layer": "dataLayerFilter",
+        "data_layer_filter": "dataLayerFilter",
+        "dataLayerFilter": "dataLayerFilter",
+        "hlod_layer": "hlodLayerFilter",
+        "hlod_layer_filter": "hlodLayerFilter",
+        "hlodLayerFilter": "hlodLayerFilter",
+        "runtime_grid": "runtimeGridFilter",
+        "runtime_grid_filter": "runtimeGridFilter",
+        "runtimeGridFilter": "runtimeGridFilter",
+        "is_spatially_loaded": "isSpatiallyLoadedFilter",
+        "isSpatiallyLoadedFilter": "isSpatiallyLoadedFilter",
+        "include_unloaded": "includeUnloaded",
+        "includeUnloaded": "includeUnloaded",
+        "bounds_min": "boundsMin",
+        "boundsMin": "boundsMin",
+        "bounds_max": "boundsMax",
+        "boundsMax": "boundsMax",
+    }
+    for key, val in filters.items():
+        if key not in mapping:
+            raise WorldToolError("world-invalid-parameters", f"Unsupported filter key '{key}'.")
+        if val is not None:
+            params[mapping[key]] = val
+
+
+def _apply_actor_edit_fields(
+    params: dict[str, Any],
+    *,
+    transform: dict[str, Any] | None,
+    transform_delta: dict[str, Any] | None,
+    label: str,
+    folder_path: str | None,
+    tags: list[str] | None,
+    static_mesh: Any,
+    materials: list[dict[str, Any]] | None,
+    is_spatially_loaded: bool | None,
+    runtime_grid: str | None,
+    hlod_layer: Any,
+    include_in_hlod: bool | None,
+    apply_hlod_to_components: bool | None,
+    hlod_batching_policy: str,
+    add_data_layers: list[str] | None,
+    remove_data_layers: list[str] | None,
+    data_layers: list[str] | None,
+    properties: dict[str, Any] | None,
+    component_properties: list[dict[str, Any]] | None,
+) -> None:
+    if transform is not None:
+        params["transform"] = transform
+    if transform_delta is not None:
+        params["transformDelta"] = transform_delta
+    if label:
+        params["label"] = label
+    if folder_path is not None:
+        params["folderPath"] = folder_path
+    if tags is not None:
+        params["tags"] = list(tags)
+    if static_mesh is not ...:
+        params["staticMesh"] = (
+            None
+            if static_mesh is None or static_mesh == ""
+            else _check_readable_asset_path(static_mesh, "static_mesh")
+        )
+    if materials is not None:
+        validated_mats: list[dict[str, Any]] = []
+        for idx, entry in enumerate(materials):
+            if not isinstance(entry, dict):
+                raise WorldToolError("world-invalid-parameters", f"materials[{idx}] must be an object.")
+            mat_entry = dict(entry)
+            raw_mp = mat_entry.get("materialPath") or mat_entry.get("material_path") or ""
+            if raw_mp:
+                mat_entry["materialPath"] = _check_readable_asset_path(raw_mp, f"materials[{idx}].materialPath")
+                mat_entry.pop("material_path", None)
+            if "slot_index" in mat_entry and "slotIndex" not in mat_entry:
+                mat_entry["slotIndex"] = mat_entry.pop("slot_index")
+            validated_mats.append(mat_entry)
+        params["materials"] = validated_mats
+    if is_spatially_loaded is not None:
+        params["isSpatiallyLoaded"] = bool(is_spatially_loaded)
+    if runtime_grid is not None:
+        params["runtimeGrid"] = runtime_grid
+    if hlod_layer is not ...:
+        params["hlodLayer"] = (
+            None
+            if hlod_layer is None or hlod_layer == ""
+            else _check_game_path(hlod_layer, "hlod_layer")
+        )
+    if include_in_hlod is not None:
+        params["includeInHLOD"] = bool(include_in_hlod)
+    if apply_hlod_to_components is not None:
+        params["applyHlodToComponents"] = bool(apply_hlod_to_components)
+    if hlod_batching_policy:
+        params["hlodBatchingPolicy"] = hlod_batching_policy
+    if add_data_layers:
+        params["addDataLayers"] = list(add_data_layers)
+    if remove_data_layers:
+        params["removeDataLayers"] = list(remove_data_layers)
+    if data_layers:
+        params["dataLayers"] = list(data_layers)
+    if properties:
+        params["properties"] = properties
+    if component_properties is not None:
+        params["componentProperties"] = component_properties
+
+
 def _save_confirmation_phrase(packages: list[str]) -> str:
     digest = hashlib.sha256("\n".join(sorted(packages)).encode("utf-8")).hexdigest()[:12]
     return f"SAVE WORLD {len(packages)} {digest}"
@@ -158,6 +343,9 @@ def build_world_inspect_params(
     include_all_world_settings: bool = False,
     world_settings_properties: list[str] | None = None,
     include_actor_desc_summary: bool = True,
+    include_cells: bool = False,
+    include_actor_descs: bool = False,
+    cell_limit: int = 200,
     label_contains: str = "",
     world_asset_contains: str = "",
     behavior_filter: str = "",
@@ -166,6 +354,30 @@ def build_world_inspect_params(
     max_depth: int = 2,
     hlod_layer_paths: list[str] | None = None,
     follow_parent_chain: bool = True,
+    class_filter: str = "",
+    folder_prefix: str = "",
+    data_layer: str = "",
+    hlod_layer: str = "",
+    runtime_grid: str = "",
+    is_spatially_loaded: bool | None = None,
+    include_in_hlod: bool | None = None,
+    include_loaded: bool = True,
+    include_unloaded: bool = True,
+    only_dirty: bool = False,
+    bounds_min: dict[str, float] | None = None,
+    bounds_max: dict[str, float] | None = None,
+    property_filter: dict[str, Any] | None = None,
+    include_property_values: list[str] | None = None,
+    actor_guid: str = "",
+    actor_path: str = "",
+    actor_name: str = "",
+    actor_label: str = "",
+    load_temporarily: bool = False,
+    include_all_properties: bool = False,
+    property_names: list[str] | None = None,
+    component_name: str = "",
+    include_component_properties: bool = False,
+    component_property_names: list[str] | None = None,
     offset: int = 0,
     limit: int = 100,
 ) -> dict[str, Any]:
@@ -198,6 +410,11 @@ def build_world_inspect_params(
         if map_path:
             params["mapPath"] = _check_game_path(map_path, "map_path")
         params["includeActorDescSummary"] = bool(include_actor_desc_summary)
+        params["includeCells"] = bool(include_cells)
+        params["includeActorDescs"] = bool(include_actor_descs)
+        params["cellLimit"] = max(1, min(int(cell_limit), 500))
+        params["offset"] = int(offset)
+        params["limit"] = int(limit)
     elif action == "inspect_level_instances":
         if map_path:
             params["mapPath"] = _check_game_path(map_path, "map_path")
@@ -224,6 +441,65 @@ def build_world_inspect_params(
                 for idx, p in enumerate(hlod_layer_paths)
             ]
         params["followParentChain"] = bool(follow_parent_chain)
+    elif action == "query_actors":
+        if map_path:
+            params["mapPath"] = _check_game_path(map_path, "map_path")
+        params["includeLoaded"] = bool(include_loaded)
+        params["includeUnloaded"] = bool(include_unloaded)
+        if class_filter:
+            params["classFilter"] = class_filter
+        if name_contains:
+            params["nameContains"] = name_contains
+        if label_contains:
+            params["labelContains"] = label_contains
+        if folder_prefix:
+            params["folderPrefix"] = folder_prefix
+        if data_layer:
+            params["dataLayer"] = data_layer
+        if hlod_layer:
+            params["hlodLayer"] = hlod_layer
+        if runtime_grid:
+            params["runtimeGrid"] = runtime_grid
+        if is_spatially_loaded is not None:
+            params["isSpatiallyLoaded"] = bool(is_spatially_loaded)
+        if include_in_hlod is not None:
+            params["includeInHLOD"] = bool(include_in_hlod)
+        params["onlyDirty"] = bool(only_dirty)
+        if bounds_min is not None:
+            params["boundsMin"] = bounds_min
+        if bounds_max is not None:
+            params["boundsMax"] = bounds_max
+        if property_filter is not None:
+            params["propertyFilter"] = property_filter
+        if include_property_values:
+            params["includePropertyValues"] = list(include_property_values)
+        params["offset"] = int(offset)
+        params["limit"] = int(limit)
+    elif action == "inspect_actor":
+        if map_path:
+            params["mapPath"] = _check_game_path(map_path, "map_path")
+        if actor_guid:
+            params["actorGuid"] = _check_guid(actor_guid, "actor_guid")
+        if actor_path:
+            params["actorPath"] = _check_actor_path(actor_path, "actor_path")
+        if actor_name:
+            params["actorName"] = actor_name
+        if actor_label:
+            params["actorLabel"] = actor_label
+        if not (actor_guid or actor_path or actor_name or actor_label):
+            raise WorldToolError(
+                "world-invalid-parameters",
+                "inspect_actor requires at least one of actor_guid, actor_path, actor_name, or actor_label.",
+            )
+        params["loadTemporarily"] = bool(load_temporarily)
+        params["includeAllProperties"] = bool(include_all_properties)
+        if property_names:
+            params["propertyNames"] = list(property_names)
+        if component_name:
+            params["componentName"] = component_name
+        params["includeComponentProperties"] = bool(include_component_properties)
+        if component_property_names:
+            params["componentPropertyNames"] = list(component_property_names)
 
     _check_payload_size(params)
     return params
@@ -276,7 +552,58 @@ def build_world_edit_params(
     stop_on_error: bool = False,
     include_world_package: bool = True,
     include_external_actors: bool = True,
+    release_pinned_actors: bool = True,
     asset_paths: list[str] | None = None,
+    # P0-B map lifecycle, actor/component, DataLayer & sublevel parameters
+    dest_map_path: str = "",
+    template_map_path: str = "",
+    world_partition_enabled: bool = False,
+    allow_discard_current_unsaved: bool = False,
+    open_after: bool = True,
+    duplicate_hlod_layers: bool = False,
+    force_release_dirty: bool = False,
+    sublevel_path: str = "",
+    streaming_class: str = "",
+    initially_loaded: bool | None = None,
+    initially_visible: bool | None = None,
+    should_be_loaded: bool | None = None,
+    editor_visible: bool | None = None,
+    actor_class: str = "",
+    actor_path: str = "",
+    actor_paths: list[str] | None = None,
+    actor_name: str = "",
+    actor_label: str = "",
+    actor_labels: list[str] | None = None,
+    load_unloaded: bool = True,
+    transform: dict[str, Any] | None = None,
+    transform_delta: dict[str, Any] | None = None,
+    transforms: list[dict[str, Any]] | None = None,
+    offset_step: dict[str, float] | None = None,
+    count: int | None = None,
+    label_prefix: str = "",
+    folder_path: str | None = None,
+    tags: list[str] | None = None,
+    static_mesh: Any = ...,
+    materials: list[dict[str, Any]] | None = None,
+    include_in_hlod: bool | None = None,
+    apply_hlod_to_components: bool | None = None,
+    hlod_batching_policy: str = "",
+    component_properties: list[dict[str, Any]] | None = None,
+    data_layer: str = "",
+    data_layers: list[str] | None = None,
+    add_data_layers: list[str] | None = None,
+    remove_data_layers: list[str] | None = None,
+    data_layer_type: str = "",
+    initial_runtime_state: str = "",
+    load_filter: str = "",
+    supports_actor_filters: bool | None = None,
+    add_instance_to_world: bool = True,
+    reuse_existing_asset: bool = True,
+    is_locked: bool | None = None,
+    parent_data_layer: Any = ...,
+    delete_asset: bool = False,
+    filters: dict[str, Any] | None = None,
+    max_actors: int | None = None,
 ) -> dict[str, Any]:
     if action not in WORLD_EDIT_ACTIONS:
         raise WorldToolError(
@@ -436,9 +763,280 @@ def build_world_edit_params(
             params["landscapeHlod"] = landscape_hlod
         params["stopOnError"] = bool(stop_on_error)
 
+    elif action == "create_map":
+        checked_map = _check_game_path(map_path, "map_path")
+        _check_write_policy_path(workflow_service, checked_map, "map_path")
+        params["mapPath"] = checked_map
+        params["worldPartition"] = bool(world_partition_enabled)
+        if template_map_path:
+            params["templateMapPath"] = _check_template_map_path(template_map_path, "template_map_path")
+        params["allowDiscardCurrentUnsaved"] = bool(allow_discard_current_unsaved)
+        params["openAfterCreate"] = bool(open_after)
+
+    elif action == "duplicate_map":
+        checked_src = _check_game_path(source_map_path, "source_map_path")
+        checked_dest = _check_game_path(dest_map_path, "dest_map_path")
+        _check_write_policy_path(workflow_service, checked_dest, "dest_map_path")
+        params["sourceMapPath"] = checked_src
+        params["destMapPath"] = checked_dest
+        params["duplicateHlodLayers"] = bool(duplicate_hlod_layers)
+        params["allowDiscardCurrentUnsaved"] = bool(allow_discard_current_unsaved)
+        params["openAfterDuplicate"] = bool(open_after)
+
+    elif action == "open_map":
+        params["mapPath"] = _check_game_path(map_path, "map_path")
+        params["allowDiscardCurrentUnsaved"] = bool(allow_discard_current_unsaved)
+
+    elif action == "close_map":
+        if sublevel_path:
+            params["sublevelPath"] = _check_game_path(sublevel_path, "sublevel_path")
+        params["allowDiscardCurrentUnsaved"] = bool(allow_discard_current_unsaved)
+
+    elif action == "release_external_actors":
+        if actor_guids:
+            params["actorGuids"] = [_check_guid(g, f"actor_guids[{idx}]") for idx, g in enumerate(actor_guids)]
+        params["forceReleaseDirty"] = bool(force_release_dirty)
+
+    elif action == "spawn_actor":
+        if not actor_class or not actor_class.strip():
+            raise WorldToolError("world-invalid-parameters", "spawn_actor requires actor_class.")
+        params["actorClass"] = actor_class.strip()
+        if sublevel_path:
+            params["sublevelPath"] = _check_game_path(sublevel_path, "sublevel_path")
+        _apply_actor_edit_fields(
+            params,
+            transform=transform,
+            transform_delta=None,
+            label=label,
+            folder_path=folder_path,
+            tags=tags,
+            static_mesh=static_mesh,
+            materials=materials,
+            is_spatially_loaded=is_spatially_loaded,
+            runtime_grid=runtime_grid,
+            hlod_layer=hlod_layer,
+            include_in_hlod=include_in_hlod,
+            apply_hlod_to_components=apply_hlod_to_components,
+            hlod_batching_policy=hlod_batching_policy,
+            add_data_layers=add_data_layers,
+            remove_data_layers=None,
+            data_layers=data_layers,
+            properties=properties,
+            component_properties=component_properties,
+        )
+
+    elif action == "duplicate_actor":
+        if actor_guid:
+            params["actorGuid"] = _check_guid(actor_guid, "actor_guid")
+        if actor_path:
+            params["actorPath"] = _check_actor_path(actor_path, "actor_path")
+        if actor_name:
+            params["actorName"] = actor_name
+        if actor_label:
+            params["actorLabel"] = actor_label
+        if not (actor_guid or actor_path or actor_name or actor_label):
+            raise WorldToolError(
+                "world-invalid-parameters",
+                "duplicate_actor requires actor_guid, actor_path, actor_name, or actor_label.",
+            )
+        if count is not None:
+            params["count"] = int(count)
+        if offset_step is not None:
+            params["offsetStep"] = offset_step
+        if transforms is not None:
+            params["transforms"] = transforms
+        if label_prefix:
+            params["labelPrefix"] = label_prefix
+        _apply_actor_edit_fields(
+            params,
+            transform=None,
+            transform_delta=None,
+            label="",
+            folder_path=folder_path,
+            tags=tags,
+            static_mesh=...,
+            materials=None,
+            is_spatially_loaded=is_spatially_loaded,
+            runtime_grid=runtime_grid,
+            hlod_layer=hlod_layer,
+            include_in_hlod=include_in_hlod,
+            apply_hlod_to_components=apply_hlod_to_components,
+            hlod_batching_policy=hlod_batching_policy,
+            add_data_layers=add_data_layers,
+            remove_data_layers=None,
+            data_layers=data_layers,
+            properties=properties,
+            component_properties=component_properties,
+        )
+
+    elif action == "delete_actor":
+        if actor_guid:
+            params["actorGuid"] = _check_guid(actor_guid, "actor_guid")
+        if actor_path:
+            params["actorPath"] = _check_actor_path(actor_path, "actor_path")
+        if actor_name:
+            params["actorName"] = actor_name
+        if actor_label:
+            params["actorLabel"] = actor_label
+        if actor_guids:
+            params["actorGuids"] = [_check_guid(g, f"actor_guids[{idx}]") for idx, g in enumerate(actor_guids)]
+        if actor_paths:
+            params["actorPaths"] = [_check_actor_path(p, f"actor_paths[{idx}]") for idx, p in enumerate(actor_paths)]
+        if actor_labels:
+            params["actorLabels"] = list(actor_labels)
+        if not any(k in params for k in ("actorGuid", "actorPath", "actorName", "actorLabel", "actorGuids", "actorPaths", "actorLabels")):
+            raise WorldToolError(
+                "world-invalid-parameters",
+                "delete_actor requires an actor selector (actor_guid/actor_path/actor_name/actor_label or list).",
+            )
+
+    elif action == "set_actor_properties":
+        if actor_guid:
+            params["actorGuid"] = _check_guid(actor_guid, "actor_guid")
+        if actor_path:
+            params["actorPath"] = _check_actor_path(actor_path, "actor_path")
+        if actor_name:
+            params["actorName"] = actor_name
+        if actor_label:
+            params["actorLabel"] = actor_label
+        if not (actor_guid or actor_path or actor_name or actor_label):
+            raise WorldToolError(
+                "world-invalid-parameters",
+                "set_actor_properties requires actor_guid, actor_path, actor_name, or actor_label.",
+            )
+        params["loadUnloaded"] = bool(load_unloaded)
+        _apply_actor_edit_fields(
+            params,
+            transform=transform,
+            transform_delta=transform_delta,
+            label=label,
+            folder_path=folder_path,
+            tags=tags,
+            static_mesh=static_mesh,
+            materials=materials,
+            is_spatially_loaded=is_spatially_loaded,
+            runtime_grid=runtime_grid,
+            hlod_layer=hlod_layer,
+            include_in_hlod=include_in_hlod,
+            apply_hlod_to_components=apply_hlod_to_components,
+            hlod_batching_policy=hlod_batching_policy,
+            add_data_layers=add_data_layers,
+            remove_data_layers=remove_data_layers,
+            data_layers=data_layers,
+            properties=properties,
+            component_properties=component_properties,
+        )
+
+    elif action == "batch_edit_actors":
+        if actor_guids:
+            params["actorGuids"] = [_check_guid(g, f"actor_guids[{idx}]") for idx, g in enumerate(actor_guids)]
+        if actor_paths:
+            params["actorPaths"] = [_check_actor_path(p, f"actor_paths[{idx}]") for idx, p in enumerate(actor_paths)]
+        _apply_actor_filter_dict(params, filters)
+        if max_actors is not None:
+            params["maxActors"] = int(max_actors)
+        _apply_actor_edit_fields(
+            params,
+            transform=transform,
+            transform_delta=transform_delta,
+            label="",
+            folder_path=folder_path,
+            tags=tags,
+            static_mesh=static_mesh,
+            materials=materials,
+            is_spatially_loaded=is_spatially_loaded,
+            runtime_grid=runtime_grid,
+            hlod_layer=hlod_layer,
+            include_in_hlod=include_in_hlod,
+            apply_hlod_to_components=apply_hlod_to_components,
+            hlod_batching_policy=hlod_batching_policy,
+            add_data_layers=add_data_layers,
+            remove_data_layers=remove_data_layers,
+            data_layers=data_layers,
+            properties=properties,
+            component_properties=component_properties,
+        )
+
+    elif action == "manage_data_layer":
+        if mode not in {"create", "configure", "delete"}:
+            raise WorldToolError("world-invalid-parameters", "manage_data_layer mode must be create, configure, or delete.")
+        params["mode"] = mode
+        if asset_path:
+            checked_dl = _check_game_path(asset_path, "asset_path")
+            _check_write_policy_path(workflow_service, checked_dl, "asset_path")
+            params["assetPath"] = checked_dl
+        if data_layer:
+            params["dataLayer"] = data_layer
+        if data_layer_type:
+            params["dataLayerType"] = data_layer_type
+        if initial_runtime_state:
+            params["initialRuntimeState"] = initial_runtime_state
+        if load_filter:
+            params["loadFilter"] = load_filter
+        if supports_actor_filters is not None:
+            params["supportsActorFilters"] = bool(supports_actor_filters)
+        if mode == "create":
+            params["addInstanceToWorld"] = bool(add_instance_to_world)
+            params["reuseExistingAsset"] = bool(reuse_existing_asset)
+        if initially_visible is not None:
+            params["initiallyVisible"] = bool(initially_visible)
+        if is_locked is not None:
+            params["isLocked"] = bool(is_locked)
+        if parent_data_layer is not ...:
+            params["parentDataLayer"] = "" if parent_data_layer is None else str(parent_data_layer)
+        if delete_asset:
+            params["deleteAsset"] = True
+
+    elif action == "assign_data_layers":
+        effective_mode = mode or "add"
+        if effective_mode not in {"add", "remove", "replace"}:
+            raise WorldToolError("world-invalid-parameters", "assign_data_layers mode must be add, remove, or replace.")
+        params["mode"] = effective_mode
+        if data_layers is not None:
+            params["dataLayers"] = list(data_layers)
+        if actor_guids:
+            params["actorGuids"] = [_check_guid(g, f"actor_guids[{idx}]") for idx, g in enumerate(actor_guids)]
+        if actor_paths:
+            params["actorPaths"] = [_check_actor_path(p, f"actor_paths[{idx}]") for idx, p in enumerate(actor_paths)]
+        _apply_actor_filter_dict(params, filters)
+
+    elif action == "manage_sublevel":
+        if mode not in {"add", "create", "remove", "configure", "move_actors"}:
+            raise WorldToolError(
+                "world-invalid-parameters",
+                "manage_sublevel mode must be one of: add, create, remove, configure, move_actors.",
+            )
+        params["mode"] = mode
+        if sublevel_path:
+            if sublevel_path.lower() == "persistentlevel" and mode == "move_actors":
+                params["sublevelPath"] = "PersistentLevel"
+            else:
+                checked_sub = _check_game_path(sublevel_path, "sublevel_path")
+                if mode == "create":
+                    _check_write_policy_path(workflow_service, checked_sub, "sublevel_path")
+                params["sublevelPath"] = checked_sub
+        if streaming_class:
+            params["streamingClass"] = streaming_class
+        if transform is not None:
+            params["transform"] = transform
+        if initially_loaded is not None:
+            params["initiallyLoaded"] = bool(initially_loaded)
+        if initially_visible is not None:
+            params["initiallyVisible"] = bool(initially_visible)
+        if should_be_loaded is not None:
+            params["shouldBeLoaded"] = bool(should_be_loaded)
+        if editor_visible is not None:
+            params["editorVisible"] = bool(editor_visible)
+        if actor_guids:
+            params["actorGuids"] = [_check_guid(g, f"actor_guids[{idx}]") for idx, g in enumerate(actor_guids)]
+        if actor_paths:
+            params["actorPaths"] = [_check_actor_path(p, f"actor_paths[{idx}]") for idx, p in enumerate(actor_paths)]
+        _apply_actor_filter_dict(params, filters)
+
     elif action == "save_map":
         params["includeWorldPackage"] = bool(include_world_package)
         params["includeExternalActors"] = bool(include_external_actors)
+        params["releasePinnedActors"] = bool(release_pinned_actors)
         if actor_guids:
             params["actorGuids"] = [
                 _check_guid(g, f"actor_guids[{idx}]") for idx, g in enumerate(actor_guids)
@@ -473,10 +1071,11 @@ def register_world_read_tools(
         name=WORLD_INSPECT_TOOL_NAME,
         description=(
             "Read-only Live Editor inspection for Worlds, World Settings, World Partition "
-            "(both RuntimeHashSet and RuntimeSpatialHash), Level Instances (including unloaded "
-            "WP descriptors and parent/child streaming conflicts), DataLayers, and HLOD Layers. "
+            "(both RuntimeHashSet and RuntimeSpatialHash, including Cell distribution & ActorDescs), "
+            "Level Instances (including unloaded WP descriptors and parent/child streaming conflicts), "
+            "DataLayers, HLOD Layers, and loaded/unloaded Actors & Components. "
             "Actions: list_maps, inspect_world, inspect_world_partition, inspect_level_instances, "
-            "inspect_data_layers, inspect_hlod_config."
+            "inspect_data_layers, inspect_hlod_config, query_actors, inspect_actor."
         ),
         annotations=read_annotations,
     )
@@ -489,6 +1088,9 @@ def register_world_read_tools(
         include_all_world_settings: bool = False,
         world_settings_properties: list[str] | None = None,
         include_actor_desc_summary: bool = True,
+        include_cells: bool = False,
+        include_actor_descs: bool = False,
+        cell_limit: int = 200,
         label_contains: str = "",
         world_asset_contains: str = "",
         behavior_filter: str = "",
@@ -497,6 +1099,30 @@ def register_world_read_tools(
         max_depth: int = 2,
         hlod_layer_paths: list[str] | None = None,
         follow_parent_chain: bool = True,
+        class_filter: str = "",
+        folder_prefix: str = "",
+        data_layer: str = "",
+        hlod_layer: str = "",
+        runtime_grid: str = "",
+        is_spatially_loaded: bool | None = None,
+        include_in_hlod: bool | None = None,
+        include_loaded: bool = True,
+        include_unloaded: bool = True,
+        only_dirty: bool = False,
+        bounds_min: dict[str, float] | None = None,
+        bounds_max: dict[str, float] | None = None,
+        property_filter: dict[str, Any] | None = None,
+        include_property_values: list[str] | None = None,
+        actor_guid: str = "",
+        actor_path: str = "",
+        actor_name: str = "",
+        actor_label: str = "",
+        load_temporarily: bool = False,
+        include_all_properties: bool = False,
+        property_names: list[str] | None = None,
+        component_name: str = "",
+        include_component_properties: bool = False,
+        component_property_names: list[str] | None = None,
         offset: int = 0,
         limit: int = 100,
     ) -> dict[str, Any]:
@@ -510,6 +1136,9 @@ def register_world_read_tools(
                 include_all_world_settings=include_all_world_settings,
                 world_settings_properties=world_settings_properties,
                 include_actor_desc_summary=include_actor_desc_summary,
+                include_cells=include_cells,
+                include_actor_descs=include_actor_descs,
+                cell_limit=cell_limit,
                 label_contains=label_contains,
                 world_asset_contains=world_asset_contains,
                 behavior_filter=behavior_filter,
@@ -518,6 +1147,30 @@ def register_world_read_tools(
                 max_depth=max_depth,
                 hlod_layer_paths=hlod_layer_paths,
                 follow_parent_chain=follow_parent_chain,
+                class_filter=class_filter,
+                folder_prefix=folder_prefix,
+                data_layer=data_layer,
+                hlod_layer=hlod_layer,
+                runtime_grid=runtime_grid,
+                is_spatially_loaded=is_spatially_loaded,
+                include_in_hlod=include_in_hlod,
+                include_loaded=include_loaded,
+                include_unloaded=include_unloaded,
+                only_dirty=only_dirty,
+                bounds_min=bounds_min,
+                bounds_max=bounds_max,
+                property_filter=property_filter,
+                include_property_values=include_property_values,
+                actor_guid=actor_guid,
+                actor_path=actor_path,
+                actor_name=actor_name,
+                actor_label=actor_label,
+                load_temporarily=load_temporarily,
+                include_all_properties=include_all_properties,
+                property_names=property_names,
+                component_name=component_name,
+                include_component_properties=include_component_properties,
+                component_property_names=component_property_names,
                 offset=offset,
                 limit=limit,
             )
@@ -554,7 +1207,10 @@ def register_world_edit_tools(
             "dry_run=True to preview diffs first. Actions: set_world_settings, "
             "configure_world_partition, edit_level_instance, batch_edit_level_instances, "
             "add_level_instance, remove_level_instance, manage_hlod_layer, configure_hlod_layer, "
-            "batch_configure_maps, save_map (R3 explicit save: run dry_run=True first to obtain "
+            "batch_configure_maps, create_map, duplicate_map, open_map, close_map, "
+            "release_external_actors, spawn_actor, duplicate_actor, delete_actor, "
+            "set_actor_properties, batch_edit_actors, manage_data_layer, assign_data_layers, "
+            "manage_sublevel, save_map (R3 explicit save: run dry_run=True first to obtain "
             "exact confirmation phrase)."
         ),
         annotations=destructive_annotations,
@@ -609,7 +1265,59 @@ def register_world_edit_tools(
         stop_on_error: bool = False,
         include_world_package: bool = True,
         include_external_actors: bool = True,
+        release_pinned_actors: bool = True,
         asset_paths: list[str] | None = None,
+        dest_map_path: str = "",
+        template_map_path: str = "",
+        world_partition_enabled: bool = False,
+        allow_discard_current_unsaved: bool = False,
+        open_after: bool = True,
+        duplicate_hlod_layers: bool = False,
+        force_release_dirty: bool = False,
+        sublevel_path: str = "",
+        streaming_class: str = "",
+        initially_loaded: bool | None = None,
+        initially_visible: bool | None = None,
+        should_be_loaded: bool | None = None,
+        editor_visible: bool | None = None,
+        actor_class: str = "",
+        actor_path: str = "",
+        actor_paths: list[str] | None = None,
+        actor_name: str = "",
+        actor_label: str = "",
+        actor_labels: list[str] | None = None,
+        load_unloaded: bool = True,
+        transform: dict[str, Any] | None = None,
+        transform_delta: dict[str, Any] | None = None,
+        transforms: list[dict[str, Any]] | None = None,
+        offset_step: dict[str, float] | None = None,
+        count: int | None = None,
+        label_prefix: str = "",
+        folder_path: str | None = None,
+        tags: list[str] | None = None,
+        static_mesh: str | None = None,
+        clear_static_mesh: bool = False,
+        materials: list[dict[str, Any]] | None = None,
+        include_in_hlod: bool | None = None,
+        apply_hlod_to_components: bool | None = None,
+        hlod_batching_policy: str = "",
+        component_properties: list[dict[str, Any]] | None = None,
+        data_layer: str = "",
+        data_layers: list[str] | None = None,
+        add_data_layers: list[str] | None = None,
+        remove_data_layers: list[str] | None = None,
+        data_layer_type: str = "",
+        initial_runtime_state: str = "",
+        load_filter: str = "",
+        supports_actor_filters: bool | None = None,
+        add_instance_to_world: bool = True,
+        reuse_existing_asset: bool = True,
+        is_locked: bool | None = None,
+        parent_data_layer: str | None = None,
+        clear_parent_data_layer: bool = False,
+        delete_asset: bool = False,
+        filters: dict[str, Any] | None = None,
+        max_actors: int | None = None,
     ) -> dict[str, Any]:
         try:
             resolved_default_hlod: Any = (
@@ -620,6 +1328,12 @@ def register_world_edit_tools(
             )
             resolved_parent_layer: Any = (
                 None if clear_parent_layer else (parent_layer if parent_layer is not None else ...)
+            )
+            resolved_static_mesh: Any = (
+                None if clear_static_mesh else (static_mesh if static_mesh is not None else ...)
+            )
+            resolved_parent_dl: Any = (
+                None if clear_parent_data_layer else (parent_data_layer if parent_data_layer is not None else ...)
             )
 
             params = build_world_edit_params(
@@ -668,7 +1382,57 @@ def register_world_edit_tools(
                 stop_on_error=stop_on_error,
                 include_world_package=include_world_package,
                 include_external_actors=include_external_actors,
+                release_pinned_actors=release_pinned_actors,
                 asset_paths=asset_paths,
+                dest_map_path=dest_map_path,
+                template_map_path=template_map_path,
+                world_partition_enabled=world_partition_enabled,
+                allow_discard_current_unsaved=allow_discard_current_unsaved,
+                open_after=open_after,
+                duplicate_hlod_layers=duplicate_hlod_layers,
+                force_release_dirty=force_release_dirty,
+                sublevel_path=sublevel_path,
+                streaming_class=streaming_class,
+                initially_loaded=initially_loaded,
+                initially_visible=initially_visible,
+                should_be_loaded=should_be_loaded,
+                editor_visible=editor_visible,
+                actor_class=actor_class,
+                actor_path=actor_path,
+                actor_paths=actor_paths,
+                actor_name=actor_name,
+                actor_label=actor_label,
+                actor_labels=actor_labels,
+                load_unloaded=load_unloaded,
+                transform=transform,
+                transform_delta=transform_delta,
+                transforms=transforms,
+                offset_step=offset_step,
+                count=count,
+                label_prefix=label_prefix,
+                folder_path=folder_path,
+                tags=tags,
+                static_mesh=resolved_static_mesh,
+                materials=materials,
+                include_in_hlod=include_in_hlod,
+                apply_hlod_to_components=apply_hlod_to_components,
+                hlod_batching_policy=hlod_batching_policy,
+                component_properties=component_properties,
+                data_layer=data_layer,
+                data_layers=data_layers,
+                add_data_layers=add_data_layers,
+                remove_data_layers=remove_data_layers,
+                data_layer_type=data_layer_type,
+                initial_runtime_state=initial_runtime_state,
+                load_filter=load_filter,
+                supports_actor_filters=supports_actor_filters,
+                add_instance_to_world=add_instance_to_world,
+                reuse_existing_asset=reuse_existing_asset,
+                is_locked=is_locked,
+                parent_data_layer=resolved_parent_dl,
+                delete_asset=delete_asset,
+                filters=filters,
+                max_actors=max_actors,
             )
 
             if action == "save_map":

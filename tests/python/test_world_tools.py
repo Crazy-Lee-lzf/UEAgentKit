@@ -274,6 +274,188 @@ class WorldToolsTests(unittest.TestCase):
         self.assertFalse(refused["ok"])
         self.assertEqual(refused["error"]["code"], "commit-tools-disabled")
 
+    def test_p0b_world_read_query_and_inspect_actor_and_wp_cells(self) -> None:
+        server, live = self._setup_tools()
+        ue_world = server.tools[WORLD_INSPECT_TOOL_NAME]
+
+        res = ue_world(
+            action="inspect_world_partition",
+            map_path="/Game/Maps/OpenWorld",
+            include_cells=True,
+            include_actor_descs=True,
+            cell_limit=150,
+            offset=10,
+            limit=50,
+        )
+        self.assertTrue(res["ok"])
+        _, params = live.calls[-1]
+        self.assertTrue(params["includeCells"])
+        self.assertTrue(params["includeActorDescs"])
+        self.assertEqual(params["cellLimit"], 150)
+
+        res = ue_world(
+            action="query_actors",
+            map_path="/Game/Maps/OpenWorld",
+            class_filter="StaticMeshActor",
+            folder_prefix="Props/",
+            data_layer="DL_Gameplay",
+            hlod_layer="<default>",
+            bounds_min={"x": 0.0, "y": 0.0, "z": -500.0},
+            bounds_max={"x": 10000.0, "y": 10000.0, "z": 5000.0},
+            property_filter={"path": "bHidden", "equals": False},
+            include_unloaded=True,
+        )
+        self.assertTrue(res["ok"])
+        _, params = live.calls[-1]
+        self.assertEqual(params["classFilter"], "StaticMeshActor")
+        self.assertEqual(params["folderPrefix"], "Props/")
+        self.assertEqual(params["dataLayer"], "DL_Gameplay")
+        self.assertEqual(params["boundsMax"]["x"], 10000.0)
+
+        res = ue_world(
+            action="inspect_actor",
+            actor_label="HeroCube",
+            load_temporarily=True,
+            include_all_properties=True,
+            component_name="StaticMeshComponent0",
+        )
+        self.assertTrue(res["ok"])
+        _, params = live.calls[-1]
+        self.assertEqual(params["actorLabel"], "HeroCube")
+        self.assertTrue(params["loadTemporarily"])
+        self.assertEqual(params["componentName"], "StaticMeshComponent0")
+
+        missing_sel = ue_world(action="inspect_actor")
+        self.assertFalse(missing_sel["ok"])
+        self.assertEqual(missing_sel["error"]["code"], "world-invalid-parameters")
+
+    def test_p0b_map_lifecycle_and_template_policy(self) -> None:
+        server, live = self._setup_tools(allow_roots=("/Game/TestMaps",))
+        ue_world_edit = server.tools[WORLD_EDIT_TOOL_NAME]
+
+        # Engine OpenWorld template allowed as read-only template source
+        res = ue_world_edit(
+            action="create_map",
+            dry_run=True,
+            map_path="/Game/TestMaps/OW_New",
+            template_map_path="/Engine/Maps/Templates/OpenWorld",
+        )
+        self.assertTrue(res["ok"])
+        method, params = live.calls[-1]
+        self.assertEqual(method, WORLD_PREVIEW_EDIT_METHOD)
+        self.assertEqual(params["templateMapPath"], "/Engine/Maps/Templates/OpenWorld")
+
+        # Non-template /Engine path rejected
+        bad_tpl = ue_world_edit(
+            action="create_map",
+            map_path="/Game/TestMaps/OW_Bad",
+            template_map_path="/Engine/Maps/Entry",
+        )
+        self.assertFalse(bad_tpl["ok"])
+        self.assertEqual(bad_tpl["error"]["code"], "world-invalid-parameters")
+
+        # duplicate_map enforces WritePolicy on dest_map_path
+        bad_dest = ue_world_edit(
+            action="duplicate_map",
+            source_map_path="/Game/TestMaps/OW_New",
+            dest_map_path="/Game/OtherMaps/ForbiddenCopy",
+        )
+        self.assertFalse(bad_dest["ok"])
+        self.assertEqual(bad_dest["error"]["code"], "world-policy-root-rejected")
+
+        ok_dup = ue_world_edit(
+            action="duplicate_map",
+            source_map_path="/Game/TestMaps/OW_New",
+            dest_map_path="/Game/TestMaps/OW_Copy",
+            duplicate_hlod_layers=True,
+        )
+        self.assertTrue(ok_dup["ok"])
+        _, params = live.calls[-1]
+        self.assertEqual(params["destMapPath"], "/Game/TestMaps/OW_Copy")
+        self.assertTrue(params["duplicateHlodLayers"])
+
+    def test_p0b_actors_datalayers_and_sublevels_routing(self) -> None:
+        server, live = self._setup_tools()
+        ue_world_edit = server.tools[WORLD_EDIT_TOOL_NAME]
+
+        res = ue_world_edit(
+            action="spawn_actor",
+            actor_class="StaticMeshActor",
+            label="TestMesh",
+            static_mesh="/Engine/BasicShapes/Cube.Cube",
+            materials=[{"slot_index": 0, "material_path": "/Engine/BasicShapes/BasicShapeMaterial"}],
+            transform={"location": {"x": 100.0, "y": 200.0, "z": 0.0}},
+            is_spatially_loaded=True,
+            include_in_hlod=True,
+        )
+        self.assertTrue(res["ok"])
+        _, params = live.calls[-1]
+        self.assertEqual(params["actorClass"], "StaticMeshActor")
+        self.assertEqual(params["materials"][0]["slotIndex"], 0)
+        self.assertEqual(params["materials"][0]["materialPath"], "/Engine/BasicShapes/BasicShapeMaterial")
+
+        res = ue_world_edit(
+            action="batch_edit_actors",
+            dry_run=True,
+            filters={"class_filter": "StaticMeshActor", "folder_prefix": "Props/", "include_unloaded": True},
+            hlod_layer="/Game/HLOD/HLOD_L0.HLOD_L0",
+            include_in_hlod=False,
+        )
+        self.assertTrue(res["ok"])
+        method, params = live.calls[-1]
+        self.assertEqual(method, WORLD_PREVIEW_EDIT_METHOD)
+        self.assertEqual(params["classFilter"], "StaticMeshActor")
+        self.assertTrue(params["includeUnloaded"])
+
+        bad_filter = ue_world_edit(
+            action="batch_edit_actors",
+            filters={"unknown_key": 123},
+            include_in_hlod=True,
+        )
+        self.assertFalse(bad_filter["ok"])
+        self.assertEqual(bad_filter["error"]["code"], "world-invalid-parameters")
+
+        res = ue_world_edit(
+            action="manage_data_layer",
+            mode="create",
+            asset_path="/Game/DataLayers/DL_Env",
+            data_layer_type="Runtime",
+            initial_runtime_state="Activated",
+        )
+        self.assertTrue(res["ok"])
+        _, params = live.calls[-1]
+        self.assertEqual(params["dataLayerType"], "Runtime")
+        self.assertEqual(params["initialRuntimeState"], "Activated")
+
+        res = ue_world_edit(
+            action="assign_data_layers",
+            mode="add",
+            data_layers=["/Game/DataLayers/DL_Env"],
+            filters={"folder_prefix": "Props/"},
+        )
+        self.assertTrue(res["ok"])
+        _, params = live.calls[-1]
+        self.assertEqual(params["dataLayers"], ["/Game/DataLayers/DL_Env"])
+        self.assertEqual(params["folderPrefix"], "Props/")
+
+        res = ue_world_edit(
+            action="manage_sublevel",
+            mode="create",
+            sublevel_path="/Game/Maps/SubClassic",
+            streaming_class="AlwaysLoaded",
+        )
+        self.assertTrue(res["ok"])
+        _, params = live.calls[-1]
+        self.assertEqual(params["sublevelPath"], "/Game/Maps/SubClassic")
+        self.assertEqual(params["streamingClass"], "AlwaysLoaded")
+
+        res = ue_world_edit(
+            action="release_external_actors",
+            map_path="/Game/Maps/OpenWorld",
+        )
+        self.assertTrue(res["ok"])
+        self.assertEqual(live.calls[-1][1]["action"], "release_external_actors")
+
 
 if __name__ == "__main__":
     unittest.main()

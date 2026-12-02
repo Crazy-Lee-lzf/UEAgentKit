@@ -2,9 +2,12 @@
 
 #include "CoreMinimal.h"
 
+class AActor;
 class FJsonObject;
 class FJsonValue;
 class FProperty;
+class FWorldPartitionActorDescInstance;
+class UDataLayerInstance;
 class UHLODLayer;
 class ULevel;
 class UObject;
@@ -34,6 +37,7 @@ namespace UEAgentKitWorldEdit
 
 	constexpr int32 MaxAssetPathLength = 512;
 	constexpr int32 MaxBatchMaps = 64;
+	constexpr int32 MaxBatchActors = 256;
 	constexpr int32 MaxPropertyUpdates = 64;
 	constexpr int32 MaxInspectLimit = 500;
 	constexpr int32 DefaultInspectLimit = 100;
@@ -45,6 +49,9 @@ namespace UEAgentKitWorldEdit
 
 	/** Validates a /Game/ package or object path (no traversal, backslashes, or control chars). */
 	UEAGENTKITEDITOR_API bool IsSafeGamePath(const FString& Path);
+
+	/** Validates a read-only template map path (/Game/... or /Engine/Maps/Templates/...). */
+	UEAGENTKITEDITOR_API bool IsAllowedTemplateMapPath(const FString& Path);
 
 	/** Normalizes /Game/Maps/Foo or /Game/Maps/Foo.Foo into both package name and object path. */
 	UEAGENTKITEDITOR_API bool NormalizeGameAssetPath(
@@ -121,4 +128,58 @@ namespace UEAgentKitWorldEdit
 		TSharedPtr<FJsonObject>& OutResult,
 		FString& OutErrorCode,
 		FString& OutErrorMessage);
+
+	/** Pins an unloaded WP External Actor via FWorldPartitionReference so dirty edits survive until save/release. */
+	UEAGENTKITEDITOR_API bool PinExternalActor(
+		UWorldPartition* WorldPartition,
+		const FGuid& ActorGuid,
+		AActor*& OutActor,
+		bool& bOutWasAlreadyLoaded,
+		FString& OutError);
+
+	/** Releases pinned FWorldPartitionReferences for a world (all or matching FilterGuids; optionally skips dirty). */
+	UEAGENTKITEDITOR_API void ReleasePinnedExternalActors(
+		const FString& WorldPackageName,
+		const TSet<FGuid>& FilterGuids,
+		bool bSkipDirty,
+		int32& OutReleasedCount,
+		int32& OutSkippedDirtyCount,
+		int32& OutRemainingCount);
+
+	/** Lists Actor GUIDs currently pinned by UEAgentKit for a given world package. */
+	UEAGENTKITEDITOR_API void GetPinnedExternalActorGuids(
+		const FString& WorldPackageName,
+		TArray<FGuid>& OutGuids);
+
+	/** Releases every pinned FWorldPartitionReference (called on module shutdown). */
+	UEAGENTKITEDITOR_API void ClearAllPinnedExternalActors();
+
+	/** Checks whether a UWorld has any unsaved dirty main or OFPA external packages. */
+	UEAGENTKITEDITOR_API bool HasUnsavedDirtyWorldPackages(
+		UWorld* World,
+		TArray<FString>& OutDirtyPackages);
+
+	/** JSON conversion helpers for FTransform, FVector, and FBox. */
+	UEAGENTKITEDITOR_API TSharedRef<FJsonObject> ExportVectorJson(const FVector& Vec);
+	UEAGENTKITEDITOR_API TSharedRef<FJsonObject> ExportTransformJson(const FTransform& Transform);
+	UEAGENTKITEDITOR_API TSharedRef<FJsonObject> ExportBoxJson(const FBox& Box);
+	UEAGENTKITEDITOR_API bool ParseVectorJson(const TSharedPtr<FJsonObject>& Obj, FVector& OutVec, FString& OutError);
+	UEAGENTKITEDITOR_API bool ParseTransformJson(
+		const TSharedPtr<FJsonObject>& Obj,
+		FTransform& InOutTransform,
+		bool& bOutAnyFieldSet,
+		FString& OutError);
+
+	/** Resolves an actor (loaded or unloaded WP ActorDescInstance) by actorGuid / actorPath / actorName / actorLabel. */
+	UEAGENTKITEDITOR_API bool ResolveActorBySelector(
+		UWorld* World,
+		const TSharedPtr<FJsonObject>& Selector,
+		AActor*& OutLoadedActor,
+		const FWorldPartitionActorDescInstance*& OutDescInstance,
+		FString& OutError);
+
+	/** Resolves a DataLayerInstance in World by Asset path, InstanceName, ShortName, or FullName. */
+	UEAGENTKITEDITOR_API UDataLayerInstance* ResolveDataLayerInstance(
+		UWorld* World,
+		const FString& Identifier);
 }

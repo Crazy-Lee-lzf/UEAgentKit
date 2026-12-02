@@ -5,15 +5,17 @@
 class FJsonObject;
 
 /**
- * Read-only live World / World Partition / Level Instance / DataLayer / HLOD inspection (Phase P0-A).
+ * Read-only live World / World Partition / Level Instance / DataLayer / HLOD / Actor inspection (Phase P0-A + P0-B).
  *
  * Dispatches bounded queries via Bridge RPC `editor.world.inspect`:
  *   - list_maps
  *   - inspect_world
- *   - inspect_world_partition
+ *   - inspect_world_partition (supports includeCells & includeActorDescs)
  *   - inspect_level_instances
  *   - inspect_data_layers
  *   - inspect_hlod_config
+ *   - query_actors (loaded + unloaded WP ActorDescs with multi-criteria filtering)
+ *   - inspect_actor (actor + components + reflected properties, optional read-only temporary load)
  */
 namespace UEAgentKitWorldInspect
 {

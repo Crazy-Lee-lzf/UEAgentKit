@@ -44,7 +44,7 @@
 | `editor.getNiagaraModuleStack` | 读取 Niagara 发射器/系统模块输入栈 |
 | `editor.getBlueprintGraphSelection` / `getBlueprintGraphContext` / `getFocusedBlueprintGraphContext` | 读取普通蓝图图表节点、连线、引脚与选区（仅支持普通 Blueprint 编辑器） |
 | `editor.getBlueprintGraphLayoutPreflight` / `getFocusedBlueprintGraphLayoutProjection` | 布局预览与完整性预检 |
-| `editor.world.inspect` | 地图只读检查（`list_maps`、`inspect_world`、`inspect_world_partition`、`inspect_level_instances`、`inspect_data_layers`、`inspect_hlod_config`，支持双 Hash 适配与未加载 `FLevelInstanceActorDesc` 检查） |
+| `editor.world.inspect` | 地图只读检查（`list_maps`、`inspect_world`、`inspect_world_partition` 含 Cell/ActorDesc 分布、`inspect_level_instances`、`inspect_data_layers`、`inspect_hlod_config`、`query_actors`、`inspect_actor`，支持双 Hash 适配与未加载 External Actor / `FLevelInstanceActorDesc` 只读检查） |
 | `editor.batchTask.start` / `status` / `cancel` | 当前世界分帧有界扫描任务（如 `scanCurrentWorld`） |
 
 ### 3.2 导航、校验与只读测试（R0）
@@ -68,8 +68,8 @@
   - `editor.applyBlueprintStructEdit`（覆盖 `createFunction`、`editFunctionSignature`、`removeFunction`、`createLocalVariable`、`removeLocalVariable`、`addComponent`、`removeComponent`、`reparentComponent`、`addInterface`、`removeInterface`）
   - `editor.applyBlueprintGraphLayoutExperimental` / `editor.saveBlueprintGraphLayoutExperimental`
   - `editor.inspectAssetLive` 针对 Blueprint 额外返回 `ubergraphPages`、`functionGraphs`、`implementedInterfaces` 与 `components`（SCS 组件树）。
-- **地图 / World Partition / Level Instance / HLOD 结构编辑（统一门禁 `[UEAgentKit] WorldStructuralEdit=True`）**：
-  - `editor.world.previewEdit` / `editor.world.applyEdit`：支持 `set_world_settings`、`configure_world_partition`（双适配 `RuntimeHashSet` 与 `RuntimeSpatialHash`）、`edit_level_instance` / `batch_edit_level_instances`（含未加载 `ALevelInstance` 的 `Embedded`↔`Standalone` 与 `HLODLayer` 修改）、`add_level_instance`、`remove_level_instance`、`manage_hlod_layer` / `configure_hlod_layer`、`batch_configure_maps`（最多 64 张地图，支持子关卡自动发现），均运行在原子 `FScopedTransaction` 内且不自动 Save。
-  - `editor.world.save`：显式 R3 地图包保存（支持 `.umap`、OFPA `__ExternalActors__` / `__ExternalObjects__` 及关联 `/Game/` HLOD 资产，支持 `dryRun=true` 预览脏包列表，绝不 Save All）。
+- **地图 / World Partition / Level Instance / DataLayer / HLOD / Actor 结构编辑（统一门禁 `[UEAgentKit] WorldStructuralEdit=True`）**：
+  - `editor.world.previewEdit` / `editor.world.applyEdit`：覆盖 P0-A（`set_world_settings`、`configure_world_partition` 双适配 `RuntimeHashSet`/`RuntimeSpatialHash`、`edit_level_instance`/`batch_edit_level_instances` 含未加载实例 `Embedded`↔`Standalone` 切换、`add_level_instance`/`remove_level_instance`、`manage_hlod_layer`/`configure_hlod_layer`、`batch_configure_maps` 最多 64 图）与 P0-B（`create_map`/`duplicate_map` 含 OFPA External Actors/Objects、`open_map`/`close_map` 带脏包保护、`release_external_actors`、`spawn_actor`/`duplicate_actor`/`delete_actor`、`set_actor_properties`/`batch_edit_actors` 含未加载 External Actor 引用钉住、`manage_data_layer`/`assign_data_layers`、`manage_sublevel`），均运行在原子 `FScopedTransaction` 内且不自动 Save。
+  - `editor.world.save`：显式 R3 地图包保存（支持 `.umap`、OFPA `__ExternalActors__` / `__ExternalObjects__` 及关联 `/Game/` 资产，支持 `dryRun=true` 预览脏包列表与保存后自动释放已钉住的干净 External Actor 引用，绝不 Save All）。
 
 > 运行安全不变量：任何时候 PIE 处于运行态时拒绝持久化或破坏性资产修改；每次写入均在单次 `FScopedTransaction` 中完成并自动校验可读回。

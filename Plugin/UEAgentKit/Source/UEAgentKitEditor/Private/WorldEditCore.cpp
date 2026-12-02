@@ -23,11 +23,17 @@
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UObjectIterator.h"
 #include "UObject/UnrealType.h"
+#include "WorldPartition/DataLayer/DataLayerAsset.h"
+#include "WorldPartition/DataLayer/DataLayerInstance.h"
+#include "WorldPartition/DataLayer/WorldDataLayers.h"
 #include "WorldPartition/HLOD/HLODLayer.h"
 #include "WorldPartition/RuntimeHashSet/RuntimePartition.h"
 #include "WorldPartition/RuntimeHashSet/RuntimePartitionLHGrid.h"
 #include "WorldPartition/RuntimeHashSet/WorldPartitionRuntimeHashSet.h"
 #include "WorldPartition/WorldPartition.h"
+#include "WorldPartition/WorldPartitionActorDescInstance.h"
+#include "WorldPartition/WorldPartitionHandle.h"
+#include "WorldPartition/WorldPartitionHelpers.h"
 #include "WorldPartition/WorldPartitionRuntimeHash.h"
 #include "WorldPartition/WorldPartitionRuntimeSpatialHash.h"
 
@@ -372,6 +378,33 @@ namespace UEAgentKitWorldEdit
 			return false;
 		}
 		if (!Path.StartsWith(TEXT("/Game/"), ESearchCase::CaseSensitive))
+		{
+			return false;
+		}
+		if (Path.Contains(TEXT("\\")) || Path.Contains(TEXT("..")) || Path.Contains(TEXT(":")))
+		{
+			return false;
+		}
+		for (const TCHAR Ch : Path)
+		{
+			if (Ch < 32 || Ch == 127)
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+
+	bool IsAllowedTemplateMapPath(const FString& Path)
+	{
+		if (Path.IsEmpty() || Path.Len() > MaxAssetPathLength)
+		{
+			return false;
+		}
+		const bool bAllowedRoot =
+			Path.StartsWith(TEXT("/Game/"), ESearchCase::CaseSensitive) ||
+			Path.StartsWith(TEXT("/Engine/Maps/Templates/"), ESearchCase::CaseSensitive);
+		if (!bAllowedRoot)
 		{
 			return false;
 		}
@@ -1262,6 +1295,7 @@ namespace UEAgentKitWorldEdit
 		bool bDryRun = false;
 		bool bIncludeWorldPackage = true;
 		bool bIncludeExternalActors = true;
+		bool bReleasePinnedActors = true;
 		TSet<FGuid> FilterActorGuids;
 		TArray<FString> ExtraAssetPaths;
 		TArray<FString> ExplicitMapPaths;
@@ -1272,6 +1306,7 @@ namespace UEAgentKitWorldEdit
 			Params->TryGetBoolField(TEXT("dryRun"), bDryRun);
 			Params->TryGetBoolField(TEXT("includeWorldPackage"), bIncludeWorldPackage);
 			Params->TryGetBoolField(TEXT("includeExternalActors"), bIncludeExternalActors);
+			Params->TryGetBoolField(TEXT("releasePinnedActors"), bReleasePinnedActors);
 
 			const TArray<TSharedPtr<FJsonValue>>* GuidArray = nullptr;
 			if (Params->TryGetArrayField(TEXT("actorGuids"), GuidArray) && GuidArray != nullptr)
@@ -1334,6 +1369,7 @@ namespace UEAgentKitWorldEdit
 
 		TArray<UPackage*> PackagesToSave;
 		TSet<UPackage*> SeenPackages;
+		TArray<FString> ResolvedWorldPackageNames;
 
 		auto AddWorldPackages = [&](const FString& InMapPath) -> bool
 		{
@@ -1343,6 +1379,10 @@ namespace UEAgentKitWorldEdit
 			if (!ResolveTargetWorld(InMapPath, World, bIsCurrent, bLoaded, OutErrorCode, OutErrorMessage))
 			{
 				return false;
+			}
+			if (World != nullptr && World->GetPackage() != nullptr)
+			{
+				ResolvedWorldPackageNames.AddUnique(World->GetPackage()->GetName());
 			}
 			TArray<UPackage*> WorldPkgs;
 			CollectTargetWorldDirtyPackages(World, bIncludeWorldPackage, bIncludeExternalActors, FilterActorGuids, WorldPkgs);
@@ -1465,13 +1505,572 @@ namespace UEAgentKitWorldEdit
 			return false;
 		}
 
+		int32 TotalReleasedPinned = 0;
+		int32 TotalSkippedDirtyPinned = 0;
+		int32 TotalRemainingPinned = 0;
+		if (bReleasePinnedActors)
+		{
+			for (const FString& WorldPkgName : ResolvedWorldPackageNames)
+			{
+				int32 Rel = 0;
+				int32 Skip = 0;
+				int32 Rem = 0;
+				ReleasePinnedExternalActors(WorldPkgName, FilterActorGuids, /*bSkipDirty=*/ true, Rel, Skip, Rem);
+				TotalReleasedPinned += Rel;
+				TotalSkippedDirtyPinned += Skip;
+				TotalRemainingPinned += Rem;
+			}
+		}
+
 		TSharedRef<FJsonObject> Result = MakeShared<FJsonObject>();
 		Result->SetStringField(TEXT("action"), TEXT("save-world-packages"));
 		Result->SetBoolField(TEXT("dryRun"), false);
 		Result->SetBoolField(TEXT("saved"), true);
 		Result->SetNumberField(TEXT("savedPackageCount"), SavedCount);
+		Result->SetNumberField(TEXT("releasedPinnedActorCount"), TotalReleasedPinned);
+		Result->SetNumberField(TEXT("remainingPinnedActorCount"), TotalRemainingPinned);
 		Result->SetArrayField(TEXT("packages"), PackageReports);
 		OutResult = Result;
 		return true;
+	}
+
+	namespace
+	{
+		struct FPinnedExternalActorEntry
+		{
+			TWeakObjectPtr<UWorld> World;
+			FWorldPartitionReference Reference;
+		};
+
+		TMap<FString, TMap<FGuid, FPinnedExternalActorEntry>> GPinnedExternalActorsByWorld;
+		FDelegateHandle GPreWorldFinishDestroyHandle;
+
+		void EnsureWorldDestroyCleanupHook()
+		{
+			if (!GPreWorldFinishDestroyHandle.IsValid())
+			{
+				GPreWorldFinishDestroyHandle = FWorldDelegates::OnPreWorldFinishDestroy.AddLambda([](UWorld* World)
+				{
+					if (World == nullptr || World->GetPackage() == nullptr)
+					{
+						return;
+					}
+					const FString PkgName = World->GetPackage()->GetName();
+					if (TMap<FGuid, FPinnedExternalActorEntry>* WorldPins = GPinnedExternalActorsByWorld.Find(PkgName))
+					{
+						FWorldPartitionLoadingContext::FDeferred LoadingContext;
+						WorldPins->Empty();
+						GPinnedExternalActorsByWorld.Remove(PkgName);
+					}
+				});
+			}
+		}
+	}
+
+	bool PinExternalActor(
+		UWorldPartition* WorldPartition,
+		const FGuid& ActorGuid,
+		AActor*& OutActor,
+		bool& bOutWasAlreadyLoaded,
+		FString& OutError)
+	{
+		OutActor = nullptr;
+		bOutWasAlreadyLoaded = false;
+		OutError.Reset();
+
+		if (WorldPartition == nullptr || !ActorGuid.IsValid())
+		{
+			OutError = TEXT("Valid WorldPartition and ActorGuid are required.");
+			return false;
+		}
+		UWorld* World = WorldPartition->GetWorld();
+		if (World == nullptr || World->GetPackage() == nullptr)
+		{
+			OutError = TEXT("WorldPartition has no valid owning World.");
+			return false;
+		}
+
+		const FString WorldPkgName = World->GetPackage()->GetName();
+		if (TMap<FGuid, FPinnedExternalActorEntry>* ExistingWorldPins = GPinnedExternalActorsByWorld.Find(WorldPkgName))
+		{
+			if (FPinnedExternalActorEntry* Existing = ExistingWorldPins->Find(ActorGuid))
+			{
+				if (Existing->World.Get() == World && Existing->Reference.IsValid() && Existing->Reference.GetActor() != nullptr)
+				{
+					OutActor = Existing->Reference.GetActor();
+					bOutWasAlreadyLoaded = false;
+					return true;
+				}
+				ExistingWorldPins->Remove(ActorGuid);
+			}
+		}
+
+		const FWorldPartitionActorDescInstance* Desc = WorldPartition->GetActorDescInstance(ActorGuid);
+		if (Desc == nullptr)
+		{
+			OutError = FString::Printf(TEXT("Actor descriptor %s not found in World Partition."), *ActorGuid.ToString(EGuidFormats::DigitsWithHyphensLower));
+			return false;
+		}
+
+		if (AActor* LoadedActor = Desc->GetActor())
+		{
+			OutActor = LoadedActor;
+			bOutWasAlreadyLoaded = true;
+			return true;
+		}
+
+		EnsureWorldDestroyCleanupHook();
+		FWorldPartitionReference Ref(WorldPartition, ActorGuid);
+		AActor* LoadedActor = Ref.GetActor();
+		if (!Ref.IsValid() || LoadedActor == nullptr)
+		{
+			OutError = FString::Printf(TEXT("Failed to load external actor %s via FWorldPartitionReference."), *ActorGuid.ToString(EGuidFormats::DigitsWithHyphensLower));
+			return false;
+		}
+
+		FPinnedExternalActorEntry Entry;
+		Entry.World = World;
+		Entry.Reference = MoveTemp(Ref);
+		GPinnedExternalActorsByWorld.FindOrAdd(WorldPkgName).Add(ActorGuid, MoveTemp(Entry));
+		OutActor = LoadedActor;
+		bOutWasAlreadyLoaded = false;
+		return true;
+	}
+
+	void ReleasePinnedExternalActors(
+		const FString& WorldPackageName,
+		const TSet<FGuid>& FilterGuids,
+		bool bSkipDirty,
+		int32& OutReleasedCount,
+		int32& OutSkippedDirtyCount,
+		int32& OutRemainingCount)
+	{
+		OutReleasedCount = 0;
+		OutSkippedDirtyCount = 0;
+		OutRemainingCount = 0;
+
+		FWorldPartitionLoadingContext::FDeferred LoadingContext;
+		TArray<FString> WorldKeys;
+		if (!WorldPackageName.IsEmpty())
+		{
+			if (GPinnedExternalActorsByWorld.Contains(WorldPackageName))
+			{
+				WorldKeys.Add(WorldPackageName);
+			}
+		}
+		else
+		{
+			GPinnedExternalActorsByWorld.GetKeys(WorldKeys);
+		}
+
+		for (const FString& Key : WorldKeys)
+		{
+			TMap<FGuid, FPinnedExternalActorEntry>* WorldPins = GPinnedExternalActorsByWorld.Find(Key);
+			if (WorldPins == nullptr)
+			{
+				continue;
+			}
+
+			TArray<FGuid> KeysToRemove;
+			for (const TPair<FGuid, FPinnedExternalActorEntry>& Pair : *WorldPins)
+			{
+				if (!FilterGuids.IsEmpty() && !FilterGuids.Contains(Pair.Key))
+				{
+					continue;
+				}
+				if (!Pair.Value.World.IsValid() || !Pair.Value.Reference.IsValid())
+				{
+					KeysToRemove.Add(Pair.Key);
+					continue;
+				}
+				if (bSkipDirty)
+				{
+					AActor* Actor = Pair.Value.Reference.GetActor();
+					if (Actor != nullptr && Actor->GetPackage() != nullptr && Actor->GetPackage()->IsDirty())
+					{
+						++OutSkippedDirtyCount;
+						continue;
+					}
+				}
+				KeysToRemove.Add(Pair.Key);
+			}
+
+			for (const FGuid& RemoveGuid : KeysToRemove)
+			{
+				WorldPins->Remove(RemoveGuid);
+				++OutReleasedCount;
+			}
+
+			OutRemainingCount += WorldPins->Num();
+			if (WorldPins->IsEmpty())
+			{
+				GPinnedExternalActorsByWorld.Remove(Key);
+			}
+		}
+	}
+
+	void GetPinnedExternalActorGuids(
+		const FString& WorldPackageName,
+		TArray<FGuid>& OutGuids)
+	{
+		OutGuids.Reset();
+		if (const TMap<FGuid, FPinnedExternalActorEntry>* WorldPins = GPinnedExternalActorsByWorld.Find(WorldPackageName))
+		{
+			for (const TPair<FGuid, FPinnedExternalActorEntry>& Pair : *WorldPins)
+			{
+				if (Pair.Value.World.IsValid() && Pair.Value.Reference.IsValid())
+				{
+					OutGuids.Add(Pair.Key);
+				}
+			}
+		}
+	}
+
+	void ClearAllPinnedExternalActors()
+	{
+		if (GPreWorldFinishDestroyHandle.IsValid())
+		{
+			FWorldDelegates::OnPreWorldFinishDestroy.Remove(GPreWorldFinishDestroyHandle);
+			GPreWorldFinishDestroyHandle.Reset();
+		}
+		if (!GPinnedExternalActorsByWorld.IsEmpty())
+		{
+			FWorldPartitionLoadingContext::FDeferred LoadingContext;
+			GPinnedExternalActorsByWorld.Empty();
+		}
+	}
+
+	bool HasUnsavedDirtyWorldPackages(
+		UWorld* World,
+		TArray<FString>& OutDirtyPackages)
+	{
+		OutDirtyPackages.Reset();
+		if (World == nullptr)
+		{
+			return false;
+		}
+		TArray<UPackage*> DirtyPkgs;
+		CollectTargetWorldDirtyPackages(World, /*bIncludeWorldPackage=*/ true, /*bIncludeExternalActors=*/ true, TSet<FGuid>(), DirtyPkgs);
+		for (UPackage* Pkg : DirtyPkgs)
+		{
+			if (Pkg != nullptr)
+			{
+				OutDirtyPackages.Add(Pkg->GetName());
+			}
+		}
+		return !OutDirtyPackages.IsEmpty();
+	}
+
+	TSharedRef<FJsonObject> ExportVectorJson(const FVector& Vec)
+	{
+		return VectorToJson(Vec);
+	}
+
+	TSharedRef<FJsonObject> ExportTransformJson(const FTransform& Transform)
+	{
+		TSharedRef<FJsonObject> Obj = MakeShared<FJsonObject>();
+		Obj->SetObjectField(TEXT("location"), VectorToJson(Transform.GetLocation()));
+		const FRotator Rot = Transform.Rotator();
+		TSharedRef<FJsonObject> RotObj = MakeShared<FJsonObject>();
+		RotObj->SetNumberField(TEXT("pitch"), Rot.Pitch);
+		RotObj->SetNumberField(TEXT("yaw"), Rot.Yaw);
+		RotObj->SetNumberField(TEXT("roll"), Rot.Roll);
+		Obj->SetObjectField(TEXT("rotation"), RotObj);
+		Obj->SetObjectField(TEXT("scale"), VectorToJson(Transform.GetScale3D()));
+		return Obj;
+	}
+
+	TSharedRef<FJsonObject> ExportBoxJson(const FBox& Box)
+	{
+		TSharedRef<FJsonObject> Obj = MakeShared<FJsonObject>();
+		Obj->SetBoolField(TEXT("isValid"), Box.IsValid != 0);
+		if (Box.IsValid)
+		{
+			Obj->SetObjectField(TEXT("min"), VectorToJson(Box.Min));
+			Obj->SetObjectField(TEXT("max"), VectorToJson(Box.Max));
+			Obj->SetObjectField(TEXT("center"), VectorToJson(Box.GetCenter()));
+			Obj->SetObjectField(TEXT("extent"), VectorToJson(Box.GetExtent()));
+		}
+		return Obj;
+	}
+
+	bool ParseVectorJson(const TSharedPtr<FJsonObject>& Obj, FVector& OutVec, FString& OutError)
+	{
+		if (!Obj.IsValid())
+		{
+			OutError = TEXT("Vector JSON must be an object with numeric x/y/z fields.");
+			return false;
+		}
+		double X = OutVec.X;
+		double Y = OutVec.Y;
+		double Z = OutVec.Z;
+		const bool bHasX = Obj->TryGetNumberField(TEXT("x"), X);
+		const bool bHasY = Obj->TryGetNumberField(TEXT("y"), Y);
+		const bool bHasZ = Obj->TryGetNumberField(TEXT("z"), Z);
+		if (!bHasX && !bHasY && !bHasZ)
+		{
+			OutError = TEXT("Vector object must specify at least one numeric field (x, y, or z).");
+			return false;
+		}
+		if (!FMath::IsFinite(X) || !FMath::IsFinite(Y) || !FMath::IsFinite(Z))
+		{
+			OutError = TEXT("Vector components must be finite numbers.");
+			return false;
+		}
+		OutVec = FVector(X, Y, Z);
+		return true;
+	}
+
+	bool ParseTransformJson(
+		const TSharedPtr<FJsonObject>& Obj,
+		FTransform& InOutTransform,
+		bool& bOutAnyFieldSet,
+		FString& OutError)
+	{
+		bOutAnyFieldSet = false;
+		if (!Obj.IsValid())
+		{
+			OutError = TEXT("transform must be a JSON object.");
+			return false;
+		}
+		const TSharedPtr<FJsonObject>* LocObj = nullptr;
+		if (Obj->TryGetObjectField(TEXT("location"), LocObj) && LocObj != nullptr && LocObj->IsValid())
+		{
+			FVector Loc = InOutTransform.GetLocation();
+			if (!ParseVectorJson(*LocObj, Loc, OutError))
+			{
+				return false;
+			}
+			InOutTransform.SetLocation(Loc);
+			bOutAnyFieldSet = true;
+		}
+		const TSharedPtr<FJsonObject>* RotObj = nullptr;
+		if (Obj->TryGetObjectField(TEXT("rotation"), RotObj) && RotObj != nullptr && RotObj->IsValid())
+		{
+			FRotator Rot = InOutTransform.Rotator();
+			double Pitch = Rot.Pitch;
+			double Yaw = Rot.Yaw;
+			double Roll = Rot.Roll;
+			const bool bP = (*RotObj)->TryGetNumberField(TEXT("pitch"), Pitch);
+			const bool bY = (*RotObj)->TryGetNumberField(TEXT("yaw"), Yaw);
+			const bool bR = (*RotObj)->TryGetNumberField(TEXT("roll"), Roll);
+			if (!bP && !bY && !bR)
+			{
+				OutError = TEXT("rotation object must specify at least one numeric field (pitch, yaw, or roll).");
+				return false;
+			}
+			if (!FMath::IsFinite(Pitch) || !FMath::IsFinite(Yaw) || !FMath::IsFinite(Roll))
+			{
+				OutError = TEXT("rotation components must be finite numbers.");
+				return false;
+			}
+			InOutTransform.SetRotation(FQuat(FRotator(Pitch, Yaw, Roll)));
+			bOutAnyFieldSet = true;
+		}
+		const TSharedPtr<FJsonObject>* ScaleObj = nullptr;
+		if (Obj->TryGetObjectField(TEXT("scale"), ScaleObj) && ScaleObj != nullptr && ScaleObj->IsValid())
+		{
+			FVector Scale = InOutTransform.GetScale3D();
+			if (!ParseVectorJson(*ScaleObj, Scale, OutError))
+			{
+				return false;
+			}
+			InOutTransform.SetScale3D(Scale);
+			bOutAnyFieldSet = true;
+		}
+		return true;
+	}
+
+	bool ResolveActorBySelector(
+		UWorld* World,
+		const TSharedPtr<FJsonObject>& Selector,
+		AActor*& OutLoadedActor,
+		const FWorldPartitionActorDescInstance*& OutDescInstance,
+		FString& OutError)
+	{
+		OutLoadedActor = nullptr;
+		OutDescInstance = nullptr;
+		OutError.Reset();
+
+		if (World == nullptr || !Selector.IsValid())
+		{
+			OutError = TEXT("World and selector object are required.");
+			return false;
+		}
+
+		FString GuidStr, ActorPath, ActorName, ActorLabel;
+		Selector->TryGetStringField(TEXT("actorGuid"), GuidStr);
+		Selector->TryGetStringField(TEXT("actorPath"), ActorPath);
+		Selector->TryGetStringField(TEXT("actorName"), ActorName);
+		Selector->TryGetStringField(TEXT("actorLabel"), ActorLabel);
+
+		if (GuidStr.IsEmpty() && ActorPath.IsEmpty() && ActorName.IsEmpty() && ActorLabel.IsEmpty())
+		{
+			OutError = TEXT("Specify at least one of actorGuid, actorPath, actorName, or actorLabel.");
+			return false;
+		}
+
+		FGuid TargetGuid;
+		const bool bHasGuid = !GuidStr.IsEmpty();
+		if (bHasGuid && !FGuid::Parse(GuidStr, TargetGuid))
+		{
+			OutError = FString::Printf(TEXT("Invalid actorGuid: %s"), *GuidStr);
+			return false;
+		}
+
+		// 1. Search loaded levels (PersistentLevel + loaded streaming levels).
+		TArray<ULevel*> LevelsToSearch;
+		if (World->PersistentLevel != nullptr)
+		{
+			LevelsToSearch.Add(World->PersistentLevel);
+		}
+		for (ULevel* Level : World->GetLevels())
+		{
+			if (Level != nullptr)
+			{
+				LevelsToSearch.AddUnique(Level);
+			}
+		}
+
+		for (ULevel* Level : LevelsToSearch)
+		{
+			for (AActor* Actor : Level->Actors)
+			{
+				if (Actor == nullptr || !IsValid(Actor))
+				{
+					continue;
+				}
+				bool bMatch = false;
+				if (bHasGuid)
+				{
+					bMatch = (Actor->GetActorGuid() == TargetGuid);
+				}
+				else if (!ActorPath.IsEmpty())
+				{
+					bMatch = Actor->GetPathName().Equals(ActorPath, ESearchCase::IgnoreCase);
+				}
+				else if (!ActorName.IsEmpty())
+				{
+					bMatch = Actor->GetName().Equals(ActorName, ESearchCase::IgnoreCase);
+				}
+				else if (!ActorLabel.IsEmpty())
+				{
+					bMatch = Actor->GetActorLabel(false).Equals(ActorLabel, ESearchCase::IgnoreCase);
+				}
+				if (bMatch)
+				{
+					OutLoadedActor = Actor;
+					if (UWorldPartition* WP = World->GetWorldPartition())
+					{
+						if (WP->IsInitialized() && Actor->GetActorGuid().IsValid())
+						{
+							OutDescInstance = WP->GetActorDescInstance(Actor->GetActorGuid());
+						}
+					}
+					return true;
+				}
+			}
+		}
+
+		// 2. Fall back to World Partition ActorDescInstances (handles unloaded External Actors).
+		if (UWorldPartition* WP = World->GetWorldPartition())
+		{
+			if (WP->IsInitialized())
+			{
+				if (bHasGuid)
+				{
+					if (const FWorldPartitionActorDescInstance* Desc = WP->GetActorDescInstance(TargetGuid))
+					{
+						OutDescInstance = Desc;
+						OutLoadedActor = Desc->GetActor();
+						return true;
+					}
+				}
+				else
+				{
+					FWorldPartitionHelpers::ForEachActorDescInstance<AActor>(WP, [&](const FWorldPartitionActorDescInstance* Desc)
+					{
+						if (Desc == nullptr)
+						{
+							return true;
+						}
+						bool bMatch = false;
+						if (!ActorPath.IsEmpty())
+						{
+							bMatch = Desc->GetActorSoftPath().ToString().Equals(ActorPath, ESearchCase::IgnoreCase);
+						}
+						else if (!ActorName.IsEmpty())
+						{
+							bMatch = Desc->GetActorNameString().Equals(ActorName, ESearchCase::IgnoreCase);
+						}
+						else if (!ActorLabel.IsEmpty())
+						{
+							bMatch = Desc->GetActorLabelString().Equals(ActorLabel, ESearchCase::IgnoreCase);
+						}
+						if (bMatch)
+						{
+							OutDescInstance = Desc;
+							OutLoadedActor = Desc->GetActor();
+							return false;
+						}
+						return true;
+					});
+					if (OutDescInstance != nullptr)
+					{
+						return true;
+					}
+				}
+			}
+		}
+
+		OutError = TEXT("Target actor was not found in loaded levels or World Partition actor descriptors.");
+		return false;
+	}
+
+	UDataLayerInstance* ResolveDataLayerInstance(
+		UWorld* World,
+		const FString& Identifier)
+	{
+		if (World == nullptr || Identifier.IsEmpty())
+		{
+			return nullptr;
+		}
+		AWorldDataLayers* WDL = World->GetWorldDataLayers();
+		if (WDL == nullptr)
+		{
+			return nullptr;
+		}
+
+		const FString Trimmed = Identifier.TrimStartAndEnd();
+		FString NormPkg, NormObj, NormAsset;
+		const bool bIsGamePath = NormalizeGameAssetPath(Trimmed, NormPkg, NormObj, NormAsset);
+
+		UDataLayerInstance* Found = nullptr;
+		WDL->ForEachDataLayerInstance([&](UDataLayerInstance* Instance)
+		{
+			if (Instance == nullptr)
+			{
+				return true;
+			}
+			if (Instance->GetDataLayerFName().ToString().Equals(Trimmed, ESearchCase::IgnoreCase)
+				|| Instance->GetDataLayerShortName().Equals(Trimmed, ESearchCase::IgnoreCase)
+				|| Instance->GetDataLayerFullName().Equals(Trimmed, ESearchCase::IgnoreCase))
+			{
+				Found = Instance;
+				return false;
+			}
+			if (const UDataLayerAsset* Asset = Instance->GetAsset())
+			{
+				if (Asset->GetPathName().Equals(Trimmed, ESearchCase::IgnoreCase)
+					|| Asset->GetName().Equals(Trimmed, ESearchCase::IgnoreCase)
+					|| (bIsGamePath && Asset->GetPathName().Equals(NormObj, ESearchCase::IgnoreCase)))
+				{
+					Found = Instance;
+					return false;
+				}
+			}
+			return true;
+		});
+		return Found;
 	}
 }

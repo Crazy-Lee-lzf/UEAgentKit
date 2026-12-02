@@ -1,4 +1,5 @@
 #include "WorldEdit.h"
+#include "WorldEditActorsAndMaps.h"
 #include "WorldEditCore.h"
 
 #include "StructuredPropertyJson.h"
@@ -1226,8 +1227,13 @@ namespace UEAgentKitWorldEdit
 					Entry.bWasUnloaded = true;
 					if (!bDryRun)
 					{
-						Entry.TempRef = FWorldPartitionReference(WP, DescInst->GetGuid());
-						Entry.Actor = Cast<ALevelInstance>(Entry.TempRef.GetActor());
+						AActor* PinnedActor = nullptr;
+						bool bAlreadyLoaded = false;
+						FString PinErr;
+						if (PinExternalActor(WP, DescInst->GetGuid(), PinnedActor, bAlreadyLoaded, PinErr))
+						{
+							Entry.Actor = Cast<ALevelInstance>(PinnedActor);
+						}
 					}
 					SeenGuids.Add(Entry.Guid);
 					Matches.Add(MoveTemp(Entry));
@@ -2371,6 +2377,20 @@ namespace UEAgentKitWorldEdit
 			if (Action == TEXT("batch_configure_maps"))
 			{
 				return HandleBatchConfigureMaps(Params, bDryRun, OutResult, OutErrorCode, OutErrorMessage);
+			}
+
+			bool bP0BHandled = false;
+			const bool bP0BResult = UEAgentKitWorldEditActorsAndMaps::TryDispatchP0BEdit(
+				Action,
+				Params,
+				bDryRun,
+				OutResult,
+				OutErrorCode,
+				OutErrorMessage,
+				bP0BHandled);
+			if (bP0BHandled)
+			{
+				return bP0BResult;
 			}
 
 			return Fail(

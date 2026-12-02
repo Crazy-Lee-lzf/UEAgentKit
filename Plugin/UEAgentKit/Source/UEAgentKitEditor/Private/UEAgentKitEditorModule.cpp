@@ -1,5 +1,6 @@
 #include "EditorBridge.h"
 #include "NativePreviewMenuSettings.h"
+#include "WorldEditCore.h"
 #include "Native/NativeGraphMenuBinding.h"
 #include "Native/NativeNodeRegistry.h"
 #include "Misc/CommandLine.h"
@@ -39,6 +40,7 @@ public:
 
 	virtual void ShutdownModule() override
 	{
+		UEAgentKitWorldEdit::ClearAllPinnedExternalActors();
 #if WITH_DEV_AUTOMATION_TESTS
 		// Never leave a disabled graph widget behind if the module unloads.
 		UEAgentKitBlueprintEdit::FBlueprintEditSessionUIGate::Get().ClearSessionTarget();
