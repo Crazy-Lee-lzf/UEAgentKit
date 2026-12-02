@@ -35,6 +35,33 @@ WORLD_SAVE_METHOD = "editor.world.save"
 
 MAX_REQUEST_BYTES = 128 * 1024
 MAX_BATCH_MAPS = 64
+WORLD_READ_TIMEOUT_SECONDS = 30.0
+WORLD_HEAVY_TIMEOUT_SECONDS = 120.0
+_HEAVY_WORLD_ACTIONS = frozenset(
+    {
+        "analyze_hlod",
+        "inspect_world_partition",
+        "create_map",
+        "duplicate_map",
+        "open_map",
+        "close_map",
+        "save_map",
+        "batch_configure_maps",
+        "batch_edit_actors",
+        "batch_edit_level_instances",
+    }
+)
+
+
+def _call_world_rpc(
+    live_editor_service: Any,
+    method: str,
+    params: dict[str, Any],
+    *,
+    action: str = "",
+) -> dict[str, Any]:
+    timeout = WORLD_HEAVY_TIMEOUT_SECONDS if action in _HEAVY_WORLD_ACTIONS else WORLD_READ_TIMEOUT_SECONDS
+    return live_editor_service.call_method(method, params, timeout_seconds=timeout)
 
 WORLD_READ_ACTIONS: tuple[str, ...] = (
     "list_maps",
@@ -720,8 +747,9 @@ def build_world_edit_params(
 
     elif action == "add_level_instance":
         params["worldAsset"] = _check_game_path(world_asset, "world_asset")
-        if label:
-            params["label"] = label
+        effective_label = label or actor_label
+        if effective_label:
+            params["label"] = effective_label
         if runtime_behavior:
             params["runtimeBehavior"] = runtime_behavior
         if hlod_layer is not ...:
@@ -834,7 +862,7 @@ def build_world_edit_params(
             params,
             transform=transform,
             transform_delta=None,
-            label=label,
+            label=label or actor_label,
             folder_path=folder_path,
             tags=tags,
             static_mesh=static_mesh,
@@ -1213,11 +1241,11 @@ def register_world_read_tools(
                 offset=offset,
                 limit=limit,
             )
-            return live_editor_service.call(WORLD_INSPECT_METHOD, params)
+            return _call_world_rpc(live_editor_service, WORLD_INSPECT_METHOD, params, action=action)
         except WorldToolError as exc:
             return error_response(exc.code, exc.message, {"action": action})
         except LiveEditorError as exc:
-            return error_response(exc.code, exc.message, {"action": action})
+            return error_response(exc.code, str(exc), {"action": action})
 
 
 def register_world_edit_tools(
@@ -1477,7 +1505,7 @@ def register_world_edit_tools(
             if action == "save_map":
                 preview_params = dict(params)
                 preview_params["dryRun"] = True
-                preview = live_editor_service.call(WORLD_SAVE_METHOD, preview_params)
+                preview = _call_world_rpc(live_editor_service, WORLD_SAVE_METHOD, preview_params, action=action)
                 dirty_pkgs = [
                     str(entry.get("packageName", ""))
                     for entry in preview.get("packages", [])
@@ -1507,11 +1535,11 @@ def register_world_edit_tools(
                     )
                 apply_params = dict(params)
                 apply_params["dryRun"] = False
-                return live_editor_service.call(WORLD_SAVE_METHOD, apply_params)
+                return _call_world_rpc(live_editor_service, WORLD_SAVE_METHOD, apply_params, action=action)
 
             rpc_method = WORLD_PREVIEW_EDIT_METHOD if dry_run else WORLD_APPLY_EDIT_METHOD
-            return live_editor_service.call(rpc_method, params)
+            return _call_world_rpc(live_editor_service, rpc_method, params, action=action)
         except WorldToolError as exc:
             return error_response(exc.code, exc.message, {"action": action})
         except LiveEditorError as exc:
-            return error_response(exc.code, exc.message, {"action": action})
+            return error_response(exc.code, str(exc), {"action": action})

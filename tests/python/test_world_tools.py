@@ -46,19 +46,28 @@ class _DummyServer:
 class _DummyLiveEditorService:
     def __init__(self, responses: dict[str, Any] | None = None) -> None:
         self.calls: list[tuple[str, dict[str, Any]]] = []
+        self.timeouts: list[float | None] = []
         self.responses = responses or {}
         self.raise_error: LiveEditorError | None = None
 
-    def call(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
-        self.calls.append((method, params))
+    def call_method(
+        self,
+        method: str,
+        params: dict[str, Any] | None = None,
+        *,
+        timeout_seconds: float | None = None,
+    ) -> dict[str, Any]:
+        payload = params or {}
+        self.calls.append((method, payload))
+        self.timeouts.append(timeout_seconds)
         if self.raise_error is not None:
             raise self.raise_error
         val = self.responses.get(method)
         if callable(val):
-            return val(params)
+            return val(payload)
         if isinstance(val, dict):
             return dict(val)
-        return {"ok": True, "method": method, "params": params}
+        return {"ok": True, "method": method, "params": payload}
 
 
 def _dummy_error(code: str, message: str, details: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -482,6 +491,46 @@ class WorldToolsTests(unittest.TestCase):
         bad_threshold = ue_world(action="analyze_hlod", cross_cell_threshold=0.5)
         self.assertFalse(bad_threshold["ok"])
         self.assertEqual(bad_threshold["error"]["code"], "world-invalid-parameters")
+
+    def test_live_bridge_call_method_timeout_error_and_label_fallback(self) -> None:
+        server, live = self._setup_tools()
+        ue_world = server.tools[WORLD_INSPECT_TOOL_NAME]
+        ue_world_edit = server.tools[WORLD_EDIT_TOOL_NAME]
+
+        # Heavy actions must use >= 120s timeout so real Open World OFPA ops never hit 2s default.
+        ue_world_edit(
+            action="duplicate_map",
+            source_map_path="/Game/Maps/OpenWorld",
+            dest_map_path="/Game/Maps/OpenWorld_Copy",
+        )
+        self.assertGreaterEqual(live.timeouts[-1] or 0.0, 120.0)
+
+        # add_level_instance and spawn_actor accept actor_label as fallback for label.
+        ue_world_edit(
+            action="add_level_instance",
+            world_asset="/Game/Maps/SubA",
+            actor_label="LI_FallbackLabel",
+        )
+        self.assertEqual(live.calls[-1][1]["label"], "LI_FallbackLabel")
+
+        ue_world_edit(
+            action="spawn_actor",
+            actor_class="/Script/Engine.StaticMeshActor",
+            actor_label="Actor_FallbackLabel",
+        )
+        self.assertEqual(live.calls[-1][1]["label"], "Actor_FallbackLabel")
+
+        # LiveEditorError has str(exc), not .message — both facades must return structured error dicts.
+        live.raise_error = LiveEditorError("world-invalid-parameters", "Bridge rejected request.")
+        read_err = ue_world(action="inspect_world")
+        self.assertFalse(read_err["ok"])
+        self.assertEqual(read_err["error"]["code"], "world-invalid-parameters")
+        self.assertIn("Bridge rejected request.", read_err["error"]["message"])
+
+        edit_err = ue_world_edit(action="set_world_settings", properties={"KillZ": -5000})
+        self.assertFalse(edit_err["ok"])
+        self.assertEqual(edit_err["error"]["code"], "world-invalid-parameters")
+        self.assertIn("Bridge rejected request.", edit_err["error"]["message"])
 
 
 if __name__ == "__main__":
