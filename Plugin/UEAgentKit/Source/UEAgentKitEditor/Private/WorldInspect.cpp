@@ -1,5 +1,6 @@
 #include "WorldInspect.h"
 #include "WorldEditCore.h"
+#include "WorldHLODAnalyze.h"
 
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "AssetRegistry/IAssetRegistry.h"
@@ -2149,6 +2150,10 @@ namespace UEAgentKitWorldInspect
 		if (Action == TEXT("inspect_actor"))
 		{
 			return HandleInspectActor(Params, OutResult, OutErrorCode, OutErrorMessage);
+		}
+		if (Action == TEXT("analyze_hlod"))
+		{
+			return UEAgentKitWorldHLODAnalyze::HandleAnalyzeHLOD(Params, OutResult, OutErrorCode, OutErrorMessage);
 		}
 
 		return Fail(

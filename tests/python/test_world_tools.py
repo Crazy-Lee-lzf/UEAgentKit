@@ -456,6 +456,33 @@ class WorldToolsTests(unittest.TestCase):
         self.assertTrue(res["ok"])
         self.assertEqual(live.calls[-1][1]["action"], "release_external_actors")
 
+    def test_p1_analyze_hlod_routing_and_validation(self) -> None:
+        server, live = self._setup_tools()
+        ue_world = server.tools[WORLD_INSPECT_TOOL_NAME]
+
+        res = ue_world(
+            action="analyze_hlod",
+            map_path="/Game/Maps/OpenWorld",
+            hlod_layer="HLOD_L0",
+            data_layer="DL_Env",
+            cross_cell_threshold=2.0,
+            max_inspect_load_count=64,
+            offset=0,
+            limit=50,
+        )
+        self.assertTrue(res["ok"])
+        method, params = live.calls[-1]
+        self.assertEqual(method, WORLD_INSPECT_METHOD)
+        self.assertEqual(params["action"], "analyze_hlod")
+        self.assertEqual(params["hlodLayer"], "HLOD_L0")
+        self.assertEqual(params["dataLayer"], "DL_Env")
+        self.assertEqual(params["crossCellThreshold"], 2.0)
+        self.assertEqual(params["maxInspectLoadCount"], 64)
+
+        bad_threshold = ue_world(action="analyze_hlod", cross_cell_threshold=0.5)
+        self.assertFalse(bad_threshold["ok"])
+        self.assertEqual(bad_threshold["error"]["code"], "world-invalid-parameters")
+
 
 if __name__ == "__main__":
     unittest.main()

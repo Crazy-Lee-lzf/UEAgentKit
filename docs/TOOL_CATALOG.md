@@ -47,7 +47,7 @@
 | Facade 工具 | 所属分组 | 风险 | 支持的 `action` 值（按代码精确校验） | 说明 |
 |---|---|---|---|---|
 | `ue_pie` | `live-read` | R0 | `state`, `worlds`, `list_actors`, `inspect_actor`, `scalars`, `list_properties`, `read_properties` | PIE 运行期严格只读诊断（含声明类来源） |
-| `ue_world` | `live-read` | R0 | `list_maps`, `inspect_world`, `inspect_world_partition`, `inspect_level_instances`, `inspect_data_layers`, `inspect_hlod_config`, `query_actors`, `inspect_actor` | Live 地图只读检查：子关卡引用、WorldSettings、World Partition（双适配 `RuntimeHashSet`/`RuntimeSpatialHash` + Cell/ActorDesc 分布）、Level Instance 嵌套与流送冲突、DataLayer、HLOD 配置及已加载/未加载 Actor 与 Component 多条件检索 |
+| `ue_world` | `live-read` | R0 | `list_maps`, `inspect_world`, `inspect_world_partition`, `inspect_level_instances`, `inspect_data_layers`, `inspect_hlod_config`, `query_actors`, `inspect_actor`, `analyze_hlod` | Live 地图只读检查：子关卡引用、WorldSettings、World Partition（双适配 `RuntimeHashSet`/`RuntimeSpatialHash` + Cell/ActorDesc 分布）、Level Instance 嵌套与流送冲突、DataLayer、HLOD 配置、已加载/未加载 Actor 与 Component 多条件检索及 HLOD 产物深度分析与异常诊断 |
 | `ue_memory` | `memory` | R0 | `search`, `get`, `toc`, `aliases`, `get_context`, `expand_node`, `get_evidence` | Project Memory v8 检索、批量读取（最多 8 条）与别名列表 |
 | `ue_memory_write` | `memory` | R1 | `add_rule`, `record_finding`, `record_task`, `mark_superseded`, `validate`, `set_alias`, `delete_alias`, 知识树 (`create_node`/`update_node`/`delete_node`/`attach_record`/`detach_record`/`add_record`/`update_record`/`confirm_record`), 工作流 (`plan`/`start`/`get`/`add_todo`/`complete_todo`/`reopen_todo`/`set_next_action`/`block`/`resume`/`complete`/`cancel`/`set_links`) | 写入/修订/确认记忆、维护业务别名与 Work Item |
 | `ue_set_property` | `live-action` | R1 | `blueprint_default`, `component_property`, `pin_default`, `material_parameter` | 最常用的蓝图/组件/Pin/材质单参数 Plan 工具 |
@@ -103,7 +103,7 @@
 
 - **编辑器与资产状态**：`ue_editor_status`、`ue_get_selection`、`ue_get_open_assets`、`ue_get_dirty_assets`、`ue_get_current_level`、`ue_get_output_log`、`ue_get_compile_errors`
 - **资产与栈实时检查**：`ue_inspect_asset_live`（支持 `Blueprint` / `DataTable` / `DataAsset` / `MaterialInstanceConstant`，附带 `memoryHints`）、`ue_get_niagara_module_stack`
-- **地图与 World Partition 实时检查**：`ue_world`（含 8 个只读 action：地图列表与引用、WorldSettings、World Partition 与 Cell/ActorDesc 分布、Level Instance 嵌套与冲突、DataLayer、HLOD 配置及已加载/未加载 Actor 与 Component 查询检查）
+- **地图与 World Partition 实时检查**：`ue_world`（含 9 个只读 action：地图列表与引用、WorldSettings、World Partition 与 Cell/ActorDesc 分布、Level Instance 嵌套与冲突、DataLayer、HLOD 配置、已加载/未加载 Actor 与 Component 查询检查及 `analyze_hlod` 产物深度诊断）
 - **PIE 只读诊断**：`ue_pie`（含 7 个只读 action）
 - **蓝图图上下文与布局预检**：`ue_get_blueprint_graph_selection`、`ue_get_blueprint_graph_layout_preflight`、`ue_get_focused_blueprint_graph_context`、`ue_get_blueprint_graph_context`、`ue_preview_blueprint_graph_layout`、`ue_search_node_actions`
 - **实验性图预览**（需 `--enable-experimental-graphpatch-edit`）：`ue_preview_blueprint_patch_experimental`

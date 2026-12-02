@@ -16,6 +16,7 @@ class FJsonObject;
  *   - inspect_hlod_config
  *   - query_actors (loaded + unloaded WP ActorDescs with multi-criteria filtering)
  *   - inspect_actor (actor + components + reflected properties, optional read-only temporary load)
+ *   - analyze_hlod (Phase P1: HLOD source mappings, coverage, anomalies, resource stats, stage diagnostics)
  */
 namespace UEAgentKitWorldInspect
 {

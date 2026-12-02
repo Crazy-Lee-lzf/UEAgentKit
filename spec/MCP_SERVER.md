@@ -55,7 +55,7 @@
 旧版 52 个零散单动词名称保留在历史映射表（`replaced_tool_names()`），永不再注册到 MCP 工具列表；当前对外提供以下 12 个领域 Facade：
 
 - `ue_pie` [`live-read`, R0]：`state`, `worlds`, `list_actors`, `inspect_actor`, `scalars`, `list_properties`, `read_properties`
-- `ue_world` [`live-read`, R0]：`list_maps`, `inspect_world`, `inspect_world_partition`, `inspect_level_instances`, `inspect_data_layers`, `inspect_hlod_config`, `query_actors`, `inspect_actor`
+- `ue_world` [`live-read`, R0]：`list_maps`, `inspect_world`, `inspect_world_partition`, `inspect_level_instances`, `inspect_data_layers`, `inspect_hlod_config`, `query_actors`, `inspect_actor`, `analyze_hlod`
 - `ue_memory` [`memory`, R0]：`search`, `get`, `toc`, `aliases`, `get_context`, `expand_node`, `get_evidence`
 - `ue_memory_write` [`memory`, R1]：`add_rule`, `record_finding`, `record_task`, `mark_superseded`, `validate`, `set_alias`, `delete_alias`, 知识节点操作（`create_node` 等 8 项）, Work 操作（`plan` 等 12 项）
 - `ue_set_property` [`live-action`, R1]：`blueprint_default`, `component_property`, `pin_default`, `material_parameter`

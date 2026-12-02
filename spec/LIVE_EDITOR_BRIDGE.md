@@ -44,7 +44,7 @@
 | `editor.getNiagaraModuleStack` | 读取 Niagara 发射器/系统模块输入栈 |
 | `editor.getBlueprintGraphSelection` / `getBlueprintGraphContext` / `getFocusedBlueprintGraphContext` | 读取普通蓝图图表节点、连线、引脚与选区（仅支持普通 Blueprint 编辑器） |
 | `editor.getBlueprintGraphLayoutPreflight` / `getFocusedBlueprintGraphLayoutProjection` | 布局预览与完整性预检 |
-| `editor.world.inspect` | 地图只读检查（`list_maps`、`inspect_world`、`inspect_world_partition` 含 Cell/ActorDesc 分布、`inspect_level_instances`、`inspect_data_layers`、`inspect_hlod_config`、`query_actors`、`inspect_actor`，支持双 Hash 适配与未加载 External Actor / `FLevelInstanceActorDesc` 只读检查） |
+| `editor.world.inspect` | 地图只读检查（`list_maps`、`inspect_world`、`inspect_world_partition` 含 Cell/ActorDesc 分布、`inspect_level_instances`、`inspect_data_layers`、`inspect_hlod_config`、`query_actors`、`inspect_actor`、`analyze_hlod` 产物覆盖率/空壳/无效引用/重复代理/跨地块合并与分阶段诊断，支持双 Hash 适配与未加载 External Actor / `FLevelInstanceActorDesc` 只读检查） |
 | `editor.batchTask.start` / `status` / `cancel` | 当前世界分帧有界扫描任务（如 `scanCurrentWorld`） |
 
 ### 3.2 导航、校验与只读测试（R0）

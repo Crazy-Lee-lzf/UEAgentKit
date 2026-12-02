@@ -45,6 +45,7 @@ WORLD_READ_ACTIONS: tuple[str, ...] = (
     "inspect_hlod_config",
     "query_actors",
     "inspect_actor",
+    "analyze_hlod",
 )
 
 WORLD_EDIT_ACTIONS: tuple[str, ...] = (
@@ -378,6 +379,12 @@ def build_world_inspect_params(
     component_name: str = "",
     include_component_properties: bool = False,
     component_property_names: list[str] | None = None,
+    inspect_actor_objects: bool = True,
+    include_source_mappings: bool = True,
+    include_coverage: bool = True,
+    include_resource_stats: bool = True,
+    cross_cell_threshold: float = 1.5,
+    max_inspect_load_count: int = 128,
     offset: int = 0,
     limit: int = 100,
 ) -> dict[str, Any]:
@@ -500,6 +507,26 @@ def build_world_inspect_params(
         params["includeComponentProperties"] = bool(include_component_properties)
         if component_property_names:
             params["componentPropertyNames"] = list(component_property_names)
+    elif action == "analyze_hlod":
+        if map_path:
+            params["mapPath"] = _check_game_path(map_path, "map_path")
+        if hlod_layer:
+            params["hlodLayer"] = hlod_layer
+        if data_layer:
+            params["dataLayer"] = data_layer
+        if not 1.0 <= float(cross_cell_threshold) <= 16.0:
+            raise WorldToolError(
+                "world-invalid-parameters",
+                "cross_cell_threshold must be between 1.0 and 16.0.",
+            )
+        params["inspectActorObjects"] = bool(inspect_actor_objects)
+        params["includeSourceMappings"] = bool(include_source_mappings)
+        params["includeCoverage"] = bool(include_coverage)
+        params["includeResourceStats"] = bool(include_resource_stats)
+        params["crossCellThreshold"] = float(cross_cell_threshold)
+        params["maxInspectLoadCount"] = max(0, min(int(max_inspect_load_count), 500))
+        params["offset"] = int(offset)
+        params["limit"] = int(limit)
 
     _check_payload_size(params)
     return params
@@ -1075,7 +1102,7 @@ def register_world_read_tools(
             "Level Instances (including unloaded WP descriptors and parent/child streaming conflicts), "
             "DataLayers, HLOD Layers, and loaded/unloaded Actors & Components. "
             "Actions: list_maps, inspect_world, inspect_world_partition, inspect_level_instances, "
-            "inspect_data_layers, inspect_hlod_config, query_actors, inspect_actor."
+            "inspect_data_layers, inspect_hlod_config, query_actors, inspect_actor, analyze_hlod."
         ),
         annotations=read_annotations,
     )
@@ -1123,6 +1150,12 @@ def register_world_read_tools(
         component_name: str = "",
         include_component_properties: bool = False,
         component_property_names: list[str] | None = None,
+        inspect_actor_objects: bool = True,
+        include_source_mappings: bool = True,
+        include_coverage: bool = True,
+        include_resource_stats: bool = True,
+        cross_cell_threshold: float = 1.5,
+        max_inspect_load_count: int = 128,
         offset: int = 0,
         limit: int = 100,
     ) -> dict[str, Any]:
@@ -1171,6 +1204,12 @@ def register_world_read_tools(
                 component_name=component_name,
                 include_component_properties=include_component_properties,
                 component_property_names=component_property_names,
+                inspect_actor_objects=inspect_actor_objects,
+                include_source_mappings=include_source_mappings,
+                include_coverage=include_coverage,
+                include_resource_stats=include_resource_stats,
+                cross_cell_threshold=cross_cell_threshold,
+                max_inspect_load_count=max_inspect_load_count,
                 offset=offset,
                 limit=limit,
             )
