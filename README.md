@@ -6,6 +6,8 @@
 
 当前版本 **0.10.0** · 验证基线：**Unreal Engine 5.6 / Windows x64 / Python 3.11–3.14**（源码保持 UE 5.7 向前兼容，**尚未在 UE 5.7 实测验收**） · [MIT License](LICENSE)
 
+> **文档状态（0.11.0 预览分支）**：本分支已包含尚未发布的 World/HLOD P0+P1 与蓝图结构编辑 B1–B4 代码；README 能力表、`ROADMAP`、`CHANGELOG`、英文状态页等文档**尚未全部同步**。当前能力请以 [`docs/TOOL_CATALOG.md`](docs/TOOL_CATALOG.md)、[`spec/`](spec/) 与 `ue_get_capabilities` 返回为准。
+
 ---
 
 ## 为什么需要 UE Agent Kit？

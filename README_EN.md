@@ -6,6 +6,8 @@
 
 Current version: **0.10.0** · Verified baseline: **Unreal Engine 5.6 / Windows x64 / Python 3.11–3.14** (source maintains UE 5.7 forward compatibility; **not yet tested on UE 5.7**) · [MIT License](LICENSE)
 
+> **Documentation status (0.11.0 preview branch):** this branch already carries the unreleased World/HLOD P0+P1 and Blueprint structural editing B1–B4 work, while parts of the docs (this README's capability table, `ROADMAP`, `CHANGELOG`, and the English status page) are **not fully synced yet**. Treat [`docs/TOOL_CATALOG.md`](docs/TOOL_CATALOG.md), [`spec/`](spec/), and the live `ue_get_capabilities` response as the current source of truth.
+
 ---
 
 ## Why UE Agent Kit?
