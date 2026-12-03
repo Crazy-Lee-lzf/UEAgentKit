@@ -4,9 +4,9 @@
 
 [English](README_EN.md) · [0.10.0 发布说明](docs/RELEASE_0.10.0.md) · [5 分钟快速上手](docs/AGENT_QUICKSTART.md) · [MCP 工具目录](docs/TOOL_CATALOG.md) · [文档导航](docs/README.md)
 
-当前版本 **0.10.0** · 验证基线：**Unreal Engine 5.6 / Windows x64 / Python 3.11–3.14**（源码保持 UE 5.7 向前兼容，**尚未在 UE 5.7 实测验收**） · [MIT License](LICENSE)
+当前版本 **0.10.0** · 验证基线：**Unreal Engine 5.6 / 5.7（已于 UE 5.6.1 与 UE 5.7.4 / Windows x64 构建与自动化测试通过） · Python 3.11–3.14** · [MIT License](LICENSE)
 
-> **文档状态（0.11.0 预览分支）**：本分支已包含尚未发布的 World/HLOD P0+P1 与蓝图结构编辑 B1–B4 代码；README 能力表、`ROADMAP`、`CHANGELOG`、英文状态页等文档**尚未全部同步**。当前能力请以 [`docs/TOOL_CATALOG.md`](docs/TOOL_CATALOG.md)、[`spec/`](spec/) 与 `ue_get_capabilities` 返回为准。
+> **0.11.0 预览分支说明**：本分支在 `0.10.0` 基线上新增了 **World Partition / 关卡 / HLOD 全链路能力（P0+P1：`ue_world`、`ue_world_edit` 与独立 Commandlet 编排脚本 `scripts/hlod_build.py`）** 及蓝图结构编辑 B1–B4；版本号仍保持 `0.10.0` 待正式发版统一升级。完整工具与契约以 [`docs/TOOL_CATALOG.md`](docs/TOOL_CATALOG.md)、[`spec/`](spec/) 与运行期 `ue_get_capabilities` 为准。
 
 ---
 
@@ -34,8 +34,8 @@
    └── 热层 · Live Editor Bridge  localhost TCP 连接运行中 Editor（实时观测 / PIE 只读 / 事务写入）
         │
         ▼
-  Unreal Engine 5.6 Editor Plugin
-   ├── UEAgentKitEditor       生产运行期模块（Live Bridge / 只读诊断 / 原子写入 / 只读导出 Commandlet）
+  Unreal Engine 5.6 / 5.7 Editor Plugin
+   ├── UEAgentKitEditor       生产运行期模块（Live Bridge / 只读诊断 / World & HLOD / 原子写入 / 只读导出 Commandlet）
    └── UEAgentKitEditorTests  独立纯 C++ Automation Test 模块（与运行期解耦）
 ```
 
@@ -49,8 +49,8 @@
 # 创建 Python 3.11–3.14 虚拟环境并安装 MCP 依赖
 scripts\setup_python.cmd -WithMcp
 
-# 编译双模块插件（产出 UEAgentKitEditor + UEAgentKitEditorTests）
-scripts\BuildPluginDirect.cmd -EngineRoot "<UE_5.6>"
+# 编译双模块插件（支持 UE 5.6 或 UE 5.7，产出 UEAgentKitEditor + UEAgentKitEditorTests）
+scripts\BuildPluginDirect.cmd -EngineRoot "<UE_5.6_OR_5.7>"
 ```
 
 ### 2. 在目标工程启用插件并跑一键体检
@@ -90,6 +90,7 @@ scripts\RunMcp.cmd -Mode dev -ProjectPath "<PROJECT_ROOT>\ProjectName.uproject" 
 | **实时编辑器与 Live Overlay** | 当前选区、打开/脏资产、编译蓝图与报错读取、资产/目录校验、精确名称 Automation Test；`LiveAssetOverlay` 自动融合 Blueprint / DataTable / DataAsset / MaterialInstance 的实时内存状态 |
 | **PIE 运行期诊断（只读）** | 聚合工具 `ue_pie`：查看 Server/Client World、分页检索 Actor、检查组件/Transform/NetRole 与任意反射 `UPROPERTY`（含声明类来源与引用链逐跳查看） |
 | **受控 Live 单轨写入** | 蓝图默认值 / 组件属性 / Pin 默认值、DataAsset 标量/引用/结构化属性（支持 `/Game/..._C`）、DataTable 增删改重命名行、材质实例参数、Niagara Local 输入、多资产批量事务与整批恢复 |
+| **World Partition 与 HLOD（0.11.0-preview）** | `ue_world` 只读巡检（地图、WP 网格/Cell、OFPA 未加载 Actor、DataLayer、LevelInstance、多级 HLOD 覆盖率与空壳/失效引用/跨格合并诊断）；`ue_world_edit` 事务化编辑地图/Actor/组件/DataLayer/LevelInstance/WP/多级 HLODLayer 与显式 `save_map`；独立 CLI `scripts/hlod_build.py` 编排多图/分层 HLOD Commandlet 构建、内存门禁与断点续跑 |
 | **实验性蓝图图结构编辑** | 默认关闭（MCP + INI 双门禁）：支持 7 种原子跨 Writer 操作（`createNode` / `connect` / `disconnect` / `setPinDefault` / `createVariable` / `rewirePin` / `removeNode`）、Action Registry 节点创建与可控布局 Apply |
 | **Project Memory v8** | 零向量/零外挂的纯 SQLite 实时记忆：任务上下文 300ms 有界召回、关键 Read 工具随读附带只读 `memoryHints`、中文/业务别名 `aliases`、C++ `Source/...` 修订锚点、`ue-agent memory maintain` 与本地 Knowledge Web UI |
 | **Perforce 协作辅助（opt-in）** | 只读状态/CL/锁检查、精确 `p4 edit`、建 CL、受限纯文本 `resolve -am`（永不代执行 `submit` / `revert` / `delete` 或二进制 resolve） |

@@ -4,9 +4,9 @@
 
 [中文 README](README.md) · [0.10.0 Release Notes](docs/RELEASE_0.10.0_EN.md) · [5-Minute Quickstart](docs/AGENT_QUICKSTART_EN.md) · [MCP Tool Catalog](docs/TOOL_CATALOG.md) · [Docs Map](docs/README.md)
 
-Current version: **0.10.0** · Verified baseline: **Unreal Engine 5.6 / Windows x64 / Python 3.11–3.14** (source maintains UE 5.7 forward compatibility; **not yet tested on UE 5.7**) · [MIT License](LICENSE)
+Current version: **0.10.0** · Verified baseline: **Unreal Engine 5.6 / 5.7 (built and automation-tested on UE 5.6.1 & UE 5.7.4 / Windows x64) · Python 3.11–3.14** · [MIT License](LICENSE)
 
-> **Documentation status (0.11.0 preview branch):** this branch already carries the unreleased World/HLOD P0+P1 and Blueprint structural editing B1–B4 work, while parts of the docs (this README's capability table, `ROADMAP`, `CHANGELOG`, and the English status page) are **not fully synced yet**. Treat [`docs/TOOL_CATALOG.md`](docs/TOOL_CATALOG.md), [`spec/`](spec/), and the live `ue_get_capabilities` response as the current source of truth.
+> **0.11.0 preview branch note:** this branch adds **World Partition / Level / HLOD P0+P1 workflows (`ue_world`, `ue_world_edit`, and standalone Commandlet orchestrator `scripts/hlod_build.py`)** plus Blueprint structural editing B1–B4 on top of `0.10.0` (version stays `0.10.0` until release cut). Treat [`docs/TOOL_CATALOG.md`](docs/TOOL_CATALOG.md), [`spec/`](spec/), and live `ue_get_capabilities` as the authoritative reference.
 
 ---
 
@@ -34,8 +34,8 @@ AI coding agents (Claude Code, Codex, Cursor, Antigravity) handle C++ source wel
    └── Hot  · Live Editor Bridge Localhost TCP bridge to running Editor (Live Read / Read-only PIE / Atomic Writes)
         │
         ▼
-  Unreal Engine 5.6 Editor Plugin
-   ├── UEAgentKitEditor       Runtime plugin (Live Bridge / Read-only Diagnostics / Atomic Writes / Read-only Exporters)
+  Unreal Engine 5.6 / 5.7 Editor Plugin
+   ├── UEAgentKitEditor       Runtime plugin (Live Bridge / Read-only Diagnostics / World & HLOD / Atomic Writes / Read-only Exporters)
    └── UEAgentKitEditorTests  Isolated pure C++ Automation Tests module (decoupled from production runtime)
 ```
 
@@ -49,8 +49,8 @@ AI coding agents (Claude Code, Codex, Cursor, Antigravity) handle C++ source wel
 # Create a Python 3.11–3.14 virtual environment with MCP dependencies
 scripts\setup_python.cmd -WithMcp
 
-# Build both Editor modules (UEAgentKitEditor + UEAgentKitEditorTests)
-scripts\BuildPluginDirect.cmd -EngineRoot "<UE_5.6>"
+# Build both Editor modules for UE 5.6 or UE 5.7 (UEAgentKitEditor + UEAgentKitEditorTests)
+scripts\BuildPluginDirect.cmd -EngineRoot "<UE_5.6_OR_5.7>"
 ```
 
 ### 2. Enable in Your Project and Run Diagnostics
@@ -90,6 +90,7 @@ scripts\RunMcp.cmd -Mode dev -ProjectPath "<PROJECT_ROOT>\ProjectName.uproject" 
 | **Live Editor & Multi-Asset Overlay** | Selection, open/dirty packages, Blueprint compile & error capture, asset/folder validation, exact Automation Tests; `LiveAssetOverlay` merges live Editor state for Blueprint, DataTable, DataAsset, and MaterialInstanceConstant |
 | **PIE Runtime Inspector (Read-Only)** | Consolidated `ue_pie`: Server/Client worlds, paged actor queries, components/Transform/NetRole, and reflected `UPROPERTY` inspection with declaring-class provenance and explicit hop-by-hop reference traversal |
 | **Bounded Live Single-Track Writes** | Blueprint defaults / component properties / pin defaults, DataAsset scalar/reference/structured properties (including `/Game/..._C`), DataTable row CRUD, Material Instance parameters, Niagara Local inputs, and multi-asset atomic batches |
+| **World Partition & HLOD (0.11.0-preview)** | `ue_world` read-only inspection (maps, WP grids/cells, unloaded OFPA actors, DataLayers, LevelInstances, multi-tier HLOD coverage & empty-shell/stale-ref/cross-cell diagnostics); `ue_world_edit` transactional map/actor/component/DataLayer/LevelInstance/WP/multi-tier HLODLayer edits with explicit `save_map`; standalone `scripts/hlod_build.py` Commandlet queue runner with host/process RAM gates & checkpoints |
 | **Experimental Blueprint Graph Edits** | Default-off (dual MCP + INI opt-in): 7 atomic cross-writer operations (`createNode`, `connect`, `disconnect`, `setPinDefault`, `createVariable`, `rewirePin`, `removeNode`), Action Registry node creation, and bounded graph layout Apply |
 | **Project Memory v8** | Lean SQLite real-time memory with zero vector/mount overhead: 300ms bounded recall in `ue_get_task_context`, read-only piggyback `memoryHints`, business `aliases`, C++ `Source/...` revision anchors, `ue-agent memory maintain`, and local Knowledge Web UI |
 | **Perforce Advisory Helpers (Opt-In)** | Read-only status/CL/lock inspection, exact `p4 edit`, changelist preparation, and bounded plain-text `resolve -am` (never executes `submit`, `revert`, `delete`, or binary resolves) |
