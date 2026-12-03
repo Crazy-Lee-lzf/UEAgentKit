@@ -1037,6 +1037,12 @@ namespace UEAgentKitWorldHLODAnalyze
 									Entry.SourceRuntimeGrids.Add(FoundSrc->RuntimeGrid);
 								}
 							}
+							else if (SrcGuid.IsValid() && SeenHLODGuids.Contains(SrcGuid))
+							{
+								// Multi-tier HLOD (e.g. L1 referencing L0 HLOD actors, or L2 referencing L1):
+								// child HLOD actors are valid lower-tier inputs, not stale source references.
+								Entry.ChildHLODGuids.AddUnique(SrcGuid);
+							}
 							else if (SrcGuid.IsValid())
 							{
 								CoveredSourceGuids.Add(SrcGuid);

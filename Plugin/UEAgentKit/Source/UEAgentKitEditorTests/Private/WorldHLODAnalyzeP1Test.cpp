@@ -183,13 +183,14 @@ bool FUEAgentKitWorldHLODAnalyzeP1Test::RunTest(const FString& Parameters)
 	EmptyHlod->SetHLODBounds(FBox(FVector(0.0, 0.0, -100.0), FVector(1000.0, 1000.0, 500.0)));
 	EmptyHlod->SetSourceActors(MakeSourceActors(EmptyHlod, {}));
 
-	// (c) Oversized cross-cell HLOD (1000m x 1000m > 1.5x default 256m cellSize)
+	// (c) Oversized cross-cell HLOD (1000m x 1000m > 1.5x default 256m cellSize) that also references ValidHlod as a child HLOD tier.
+	// Referencing another AWorldPartitionHLOD GUID (multi-tier L1->L0) MUST NOT trigger a false-positive stale source reference!
 	AWorldPartitionHLOD* CrossHlod = World->SpawnActor<AWorldPartitionHLOD>(AWorldPartitionHLOD::StaticClass(), FTransform::Identity, SP);
 	TestNotNull(TEXT("spawn CrossHlod"), CrossHlod);
 	CrossHlod->SetActorLabel(TEXT("HLOD_CrossCell"));
 	CrossHlod->SetSourceCellGuid(CrossCellGuid);
 	CrossHlod->SetHLODBounds(FBox(FVector(-50000.0, -50000.0, -100.0), FVector(50000.0, 50000.0, 500.0)));
-	CrossHlod->SetSourceActors(MakeSourceActors(CrossHlod, {}));
+	CrossHlod->SetSourceActors(MakeSourceActors(CrossHlod, { ValidHlod->GetActorGuid() }));
 	UStaticMeshComponent* CrossSm = NewObject<UStaticMeshComponent>(CrossHlod, TEXT("HLODMesh_Cross"));
 	CrossSm->SetStaticMesh(CubeMesh);
 	CrossHlod->SetHLODComponents({ CrossSm });
@@ -226,7 +227,7 @@ bool FUEAgentKitWorldHLODAnalyzeP1Test::RunTest(const FString& Parameters)
 
 	const TSharedPtr<FJsonObject> Anom = Res->GetObjectField(TEXT("anomalies"));
 	TestEqual(TEXT("emptyShellCount == 1"), static_cast<int32>(Anom->GetNumberField(TEXT("emptyShellCount"))), 1);
-	TestTrue(TEXT("invalidReferenceCount >= 1 (stale source ref)"), Anom->GetNumberField(TEXT("invalidReferenceCount")) >= 1.0);
+	TestEqual(TEXT("invalidReferenceCount == 1 (only StaleSourceGuid, NOT child HLOD ref)"), static_cast<int32>(Anom->GetNumberField(TEXT("invalidReferenceCount"))), 1);
 	TestEqual(TEXT("duplicateProxyCount == 1"), static_cast<int32>(Anom->GetNumberField(TEXT("duplicateProxyCount"))), 1);
 	TestEqual(TEXT("crossCellMergeCount == 1"), static_cast<int32>(Anom->GetNumberField(TEXT("crossCellMergeCount"))), 1);
 
