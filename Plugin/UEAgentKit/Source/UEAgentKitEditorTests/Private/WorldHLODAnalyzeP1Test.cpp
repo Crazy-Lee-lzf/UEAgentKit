@@ -206,9 +206,22 @@ bool FUEAgentKitWorldHLODAnalyzeP1Test::RunTest(const FString& Parameters)
 	TestEqual(TEXT("hlodActorCount == 3"), static_cast<int32>(Res->GetNumberField(TEXT("hlodActorCount"))), 3);
 
 	const TSharedPtr<FJsonObject> Cov = Res->GetObjectField(TEXT("coverage"));
+	// P1-07 regression: DefaultPhysicsVolume / Brush / non-visual engine actors MUST NOT appear in uncoveredActors!
 	TestTrue(TEXT("expectedSourceActorCount >= 2"), Cov->GetNumberField(TEXT("expectedSourceActorCount")) >= 2.0);
 	TestEqual(TEXT("coveredSourceActorCount == 1"), static_cast<int32>(Cov->GetNumberField(TEXT("coveredSourceActorCount"))), 1);
 	TestTrue(TEXT("uncoveredSourceActorCount >= 1"), Cov->GetNumberField(TEXT("uncoveredSourceActorCount")) >= 1.0);
+	const TArray<TSharedPtr<FJsonValue>>* UncovArr = nullptr;
+	if (TestTrue(TEXT("uncoveredSourceActors array present"), Cov->TryGetArrayField(TEXT("uncoveredSourceActors"), UncovArr) && UncovArr != nullptr))
+	{
+		for (const TSharedPtr<FJsonValue>& Val : *UncovArr)
+		{
+			const TSharedPtr<FJsonObject> UObj = Val.IsValid() ? Val->AsObject() : nullptr;
+			if (!UObj.IsValid()) { continue; }
+			const FString Cls = UObj->GetStringField(TEXT("classPath"));
+			TestFalse(*FString::Printf(TEXT("no PhysicsVolume/Brush in uncoveredSourceActors (%s)"), *Cls),
+				Cls.Contains(TEXT("PhysicsVolume")) || Cls.Contains(TEXT("Brush")) || Cls.Contains(TEXT("GameplayDebugger")) || Cls.Contains(TEXT("ChaosDebugDraw")));
+		}
+	}
 	TestTrue(TEXT("missingRegionCount >= 1"), Cov->GetNumberField(TEXT("missingRegionCount")) >= 1.0);
 
 	const TSharedPtr<FJsonObject> Anom = Res->GetObjectField(TEXT("anomalies"));

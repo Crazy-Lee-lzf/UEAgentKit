@@ -131,6 +131,43 @@ bool FUEAgentKitWorldEditP0BMapLifecycleTest::RunTest(const FString& Parameters)
 		QueryP->SetStringField(TEXT("labelContains"), TEXT("CopySourceCube"));
 		TestTrue(TEXT("query duplicated actor in WpCopy"), TryInspectWorld(QueryP, Res, ErrCode, ErrMsg));
 		TestEqual(TEXT("CopySourceCube duplicated into WpCopy"), static_cast<int32>(Res->GetNumberField(TEXT("totalCount"))), 1);
+
+		// P0-03a regression: querying non-current WP map (WpMap while WpCopy is current) MUST enumerate OFPA actors.
+		TSharedRef<FJsonObject> NonCurQ = MakeShared<FJsonObject>();
+		NonCurQ->SetStringField(TEXT("action"), TEXT("query_actors"));
+		NonCurQ->SetStringField(TEXT("mapPath"), WpMap);
+		NonCurQ->SetStringField(TEXT("labelContains"), TEXT("CopySourceCube"));
+		NonCurQ->SetBoolField(TEXT("includeUnloaded"), true);
+		TestTrue(TEXT("query_actors on non-current WP map succeeds"), TryInspectWorld(NonCurQ, Res, ErrCode, ErrMsg));
+		TestTrue(
+			TEXT("non-current WP query_actors found CopySourceCube"),
+			static_cast<int32>(Res->GetNumberField(TEXT("totalCount"))) >= 1);
+
+		// P0-15 regression: dirtying an inactive non-current world (WpMap while WpCopy is current) MUST be caught by open_map guard,
+		// and open_map with allowDiscardCurrentUnsaved=true MUST detach/GC cleanly without crashing.
+		TSharedRef<FJsonObject> BgWs = MakeShared<FJsonObject>();
+		BgWs->SetStringField(TEXT("action"), TEXT("set_world_settings"));
+		BgWs->SetStringField(TEXT("mapPath"), WpMap);
+		TSharedRef<FJsonObject> BgProps = MakeShared<FJsonObject>();
+		BgProps->SetNumberField(TEXT("KillZ"), -33333.0);
+		BgWs->SetObjectField(TEXT("properties"), BgProps);
+		TestTrue(TEXT("dirty inactive background WpMap"), TryApplyWorldEdit(BgWs, Res, ErrCode, ErrMsg));
+
+		TSharedRef<FJsonObject> OpenBlocked = MakeShared<FJsonObject>();
+		OpenBlocked->SetStringField(TEXT("action"), TEXT("open_map"));
+		OpenBlocked->SetStringField(TEXT("mapPath"), WpMap);
+		TestFalse(TEXT("open_map refuses when inactive background world is dirty"), TryApplyWorldEdit(OpenBlocked, Res, ErrCode, ErrMsg));
+		TestEqual(TEXT("inactive dirty refusal code"), ErrCode, FString(TEXT("world-dirty-unsaved-changes")));
+
+		OpenBlocked->SetBoolField(TEXT("allowDiscardCurrentUnsaved"), true);
+		TestTrue(TEXT("open_map detaches dirty inactive world and opens cleanly"), TryApplyWorldEdit(OpenBlocked, Res, ErrCode, ErrMsg));
+
+		// Re-open WpCopy cleanly for the subsequent dirty guard checks.
+		TSharedRef<FJsonObject> ReopenCopy = MakeShared<FJsonObject>();
+		ReopenCopy->SetStringField(TEXT("action"), TEXT("open_map"));
+		ReopenCopy->SetStringField(TEXT("mapPath"), WpCopy);
+		ReopenCopy->SetBoolField(TEXT("allowDiscardCurrentUnsaved"), true);
+		TestTrue(TEXT("reopen WpCopy cleanly"), TryApplyWorldEdit(ReopenCopy, Res, ErrCode, ErrMsg));
 	}
 
 	// 3. Dirty guard check on open_map & close_map

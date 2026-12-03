@@ -532,6 +532,17 @@ class WorldToolsTests(unittest.TestCase):
         self.assertEqual(edit_err["error"]["code"], "world-invalid-parameters")
         self.assertIn("Bridge rejected request.", edit_err["error"]["message"])
 
+    def test_write_policy_supports_dict_shaped_allow_roots(self) -> None:
+        from types import SimpleNamespace
+
+        from ue_agent_kit.world_tools import WorldToolError, _check_write_policy_path
+
+        wf_dict = SimpleNamespace(policy={"allowRoots": ["/Game/AllowedMaps"]})
+        _check_write_policy_path(wf_dict, "/Game/AllowedMaps/Sub01", "map_path")
+        with self.assertRaises(WorldToolError) as ctx:
+            _check_write_policy_path(wf_dict, "/Game/Forbidden/MapA", "map_path")
+        self.assertEqual(ctx.exception.code, "world-policy-root-rejected")
+
 
 if __name__ == "__main__":
     unittest.main()

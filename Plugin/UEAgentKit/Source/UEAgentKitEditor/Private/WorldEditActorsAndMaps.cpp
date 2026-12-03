@@ -35,11 +35,13 @@
 #include "ScopedTransaction.h"
 #include "UObject/Package.h"
 #include "UObject/UObjectGlobals.h"
+#include "UObject/UObjectIterator.h"
 #include "WorldPartition/DataLayer/DataLayerAsset.h"
 #include "WorldPartition/DataLayer/DataLayerInstance.h"
 #include "WorldPartition/DataLayer/DataLayerInstanceWithAsset.h"
 #include "WorldPartition/DataLayer/WorldDataLayers.h"
 #include "WorldPartition/HLOD/HLODLayer.h"
+#include "WorldPartition/RuntimeHashSet/WorldPartitionRuntimeHashSet.h"
 #include "WorldPartition/WorldPartition.h"
 #include "WorldPartition/WorldPartitionActorDescInstance.h"
 #include "WorldPartition/WorldPartitionHandle.h"
@@ -145,6 +147,26 @@ namespace UEAgentKitWorldEditActorsAndMaps
 			return Total;
 		}
 
+		void CollectActiveEditorWorlds(UWorld* CurrentWorld, TSet<UWorld*>& OutActiveWorlds)
+		{
+			OutActiveWorlds.Reset();
+			if (CurrentWorld == nullptr)
+			{
+				return;
+			}
+			OutActiveWorlds.Add(CurrentWorld);
+			for (ULevelStreaming* Streaming : CurrentWorld->GetStreamingLevels())
+			{
+				if (Streaming != nullptr && Streaming->GetLoadedLevel() != nullptr)
+				{
+					if (UWorld* SubWorld = Cast<UWorld>(Streaming->GetLoadedLevel()->GetOuter()))
+					{
+						OutActiveWorlds.Add(SubWorld);
+					}
+				}
+			}
+		}
+
 		bool CheckCurrentWorldDirtyGuard(
 			const bool bAllowDiscardUnsaved,
 			TArray<FString>& OutDirtyPackages,
@@ -157,21 +179,134 @@ namespace UEAgentKitWorldEditActorsAndMaps
 				return Fail(OutErrorCode, OutErrorMessage, TEXT("live-editor-unavailable"), TEXT("Unreal Editor is unavailable."));
 			}
 			UWorld* CurrentWorld = GEditor->GetEditorWorldContext().World();
-			if (CurrentWorld != nullptr && HasUnsavedDirtyWorldPackages(CurrentWorld, OutDirtyPackages))
+			TSet<UWorld*> ActiveWorlds;
+			CollectActiveEditorWorlds(CurrentWorld, ActiveWorlds);
+
+			TArray<FString> CurrentDirty;
+			if (CurrentWorld != nullptr)
 			{
-				if (!bAllowDiscardUnsaved)
+				HasUnsavedDirtyWorldPackages(CurrentWorld, CurrentDirty);
+				OutDirtyPackages.Append(CurrentDirty);
+			}
+
+			TArray<FString> InactiveDirtyWorlds;
+			for (TObjectIterator<UWorld> It; It; ++It)
+			{
+				UWorld* Candidate = *It;
+				if (Candidate == nullptr || ActiveWorlds.Contains(Candidate) || Candidate->IsTemplate()
+					|| Candidate->WorldType == EWorldType::PIE || Candidate->GetPackage() == nullptr)
+				{
+					continue;
+				}
+				const FString CandPkg = Candidate->GetPackage()->GetName();
+				if (!CandPkg.StartsWith(TEXT("/Game/"), ESearchCase::CaseSensitive))
+				{
+					continue;
+				}
+				TArray<FString> CandDirty;
+				if (HasUnsavedDirtyWorldPackages(Candidate, CandDirty))
+				{
+					InactiveDirtyWorlds.AddUnique(CandPkg);
+					for (const FString& D : CandDirty)
+					{
+						OutDirtyPackages.AddUnique(D);
+					}
+				}
+			}
+
+			if (!OutDirtyPackages.IsEmpty() && !bAllowDiscardUnsaved)
+			{
+				if (!InactiveDirtyWorlds.IsEmpty() && CurrentDirty.IsEmpty())
 				{
 					return Fail(
 						OutErrorCode,
 						OutErrorMessage,
 						TEXT("world-dirty-unsaved-changes"),
 						FString::Printf(
-							TEXT("Current world has %d unsaved dirty package(s) (e.g. %s). Save first via save_map or pass allowDiscardCurrentUnsaved=true."),
+							TEXT("Background/inactive world(s) (%s) have %d unsaved dirty package(s) (e.g. %s). Save first via save_map(mapPaths=[...]) or pass allowDiscardCurrentUnsaved=true."),
+							*FString::Join(InactiveDirtyWorlds, TEXT(", ")),
 							OutDirtyPackages.Num(),
 							*OutDirtyPackages[0]));
 				}
+				if (!InactiveDirtyWorlds.IsEmpty())
+				{
+					return Fail(
+						OutErrorCode,
+						OutErrorMessage,
+						TEXT("world-dirty-unsaved-changes"),
+						FString::Printf(
+							TEXT("Current world and background world(s) (%s) have %d unsaved dirty package(s) (e.g. %s). Save first via save_map or pass allowDiscardCurrentUnsaved=true."),
+							*FString::Join(InactiveDirtyWorlds, TEXT(", ")),
+							OutDirtyPackages.Num(),
+							*OutDirtyPackages[0]));
+				}
+				return Fail(
+					OutErrorCode,
+					OutErrorMessage,
+					TEXT("world-dirty-unsaved-changes"),
+					FString::Printf(
+						TEXT("Current world has %d unsaved dirty package(s) (e.g. %s). Save first via save_map or pass allowDiscardCurrentUnsaved=true."),
+						OutDirtyPackages.Num(),
+						*OutDirtyPackages[0]));
 			}
 			return true;
+		}
+
+		// Detach non-current /Game/ worlds (e.g. loaded via StaticLoadObject with RF_Standalone by batch ops)
+		// before a map transition so Unreal's EditorServer LoadMap/NewLevel cleanup never crashes on leaked worlds.
+		void PrepareNonCurrentGameWorldsForMapTransition(const bool bAllowDiscardUnsaved)
+		{
+			if (GEditor == nullptr)
+			{
+				return;
+			}
+			UWorld* CurrentWorld = GEditor->GetEditorWorldContext().World();
+			TSet<UWorld*> ActiveWorlds;
+			CollectActiveEditorWorlds(CurrentWorld, ActiveWorlds);
+
+			bool bDetachedAny = false;
+			for (TObjectIterator<UWorld> It; It; ++It)
+			{
+				UWorld* Candidate = *It;
+				if (Candidate == nullptr || ActiveWorlds.Contains(Candidate) || Candidate->IsTemplate()
+					|| Candidate->WorldType == EWorldType::PIE || Candidate->GetPackage() == nullptr)
+				{
+					continue;
+				}
+				const FString CandPkg = Candidate->GetPackage()->GetName();
+				if (!CandPkg.StartsWith(TEXT("/Game/"), ESearchCase::CaseSensitive))
+				{
+					continue;
+				}
+
+				int32 Rel = 0, Skip = 0, Rem = 0;
+				ReleasePinnedExternalActors(CandPkg, TSet<FGuid>(), /*bSkipDirty=*/ !bAllowDiscardUnsaved, Rel, Skip, Rem);
+
+				if (bAllowDiscardUnsaved)
+				{
+					TArray<UPackage*> DirtyPkgs;
+					CollectTargetWorldDirtyPackages(Candidate, true, true, TSet<FGuid>(), DirtyPkgs);
+					for (UPackage* DirtyPkg : DirtyPkgs)
+					{
+						if (DirtyPkg != nullptr)
+						{
+							DirtyPkg->SetDirtyFlag(false);
+						}
+					}
+				}
+
+				if (Candidate->HasAnyFlags(RF_Standalone)
+					|| (Candidate->GetWorldPartition() != nullptr && Candidate->GetWorldPartition()->IsInitialized()))
+				{
+					DetachInactiveGameWorldForGC(Candidate);
+					bDetachedAny = true;
+				}
+			}
+
+			if (bDetachedAny)
+			{
+				CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
+			}
 		}
 
 		UClass* ResolveActorClass(const FString& RawClassSpec, FString& OutError)
@@ -940,6 +1075,8 @@ namespace UEAgentKitWorldEditActorsAndMaps
 				}
 			}
 
+			PrepareNonCurrentGameWorldsForMapTransition(bAllowDiscard);
+
 			const bool bOk = !TemplateObjPath.IsEmpty()
 				? LevelSub->NewLevelFromTemplate(DestPkg, TemplateObjPath)
 				: LevelSub->NewLevel(DestPkg, bWorldPartition);
@@ -1054,6 +1191,89 @@ namespace UEAgentKitWorldEditActorsAndMaps
 				}
 			}
 
+			// Capture source world HLODLayer configuration before NewLevelFromTemplate so we can enforce
+			// duplicateHlodLayers=false (UE 5.7 NewLevelFromTemplate auto-clones HLODLayers in DestFolder)
+			// and avoid double-cloning when duplicateHlodLayers=true.
+			FString SourceDefaultHlodPath;
+			TMap<FName, TMap<FName, TArray<FString>>> SourceSetupHlodPaths;
+			const FString DestFolder = FPackageName::GetLongPackagePath(DestPkg);
+			TSet<FString> PreExistingDestHlodPackages;
+#if WITH_EDITOR
+			{
+				IAssetRegistry& AR = FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry")).Get();
+				TArray<FAssetData> ExistingAssets;
+				AR.GetAssetsByPath(FName(*DestFolder), ExistingAssets, /*bRecursive=*/ true);
+				for (const FAssetData& AD : ExistingAssets)
+				{
+					if (AD.AssetClassPath == UHLODLayer::StaticClass()->GetClassPathName())
+					{
+						PreExistingDestHlodPackages.Add(AD.PackageName.ToString());
+					}
+				}
+
+				UWorld* SrcWorldForRead = nullptr;
+				bool bLoadedSrcTemp = false;
+				if (UWorld* CurW = GEditor->GetEditorWorldContext().World())
+				{
+					if (CurW->GetPackage() != nullptr && CurW->GetPackage()->GetName().Equals(SrcPkg, ESearchCase::IgnoreCase))
+					{
+						SrcWorldForRead = CurW;
+					}
+				}
+				if (SrcWorldForRead == nullptr)
+				{
+					if (UPackage* ExistingSrcPkg = FindPackage(nullptr, *SrcPkg))
+					{
+						SrcWorldForRead = UWorld::FindWorldInPackage(ExistingSrcPkg);
+					}
+				}
+				if (SrcWorldForRead == nullptr)
+				{
+					SrcWorldForRead = LoadObject<UWorld>(nullptr, *SrcObj);
+					bLoadedSrcTemp = (SrcWorldForRead != nullptr);
+				}
+				if (SrcWorldForRead != nullptr && SrcWorldForRead->GetWorldPartition() != nullptr)
+				{
+					UWorldPartition* SrcWP = SrcWorldForRead->GetWorldPartition();
+					if (UHLODLayer* SrcDef = SrcWP->GetDefaultHLODLayer())
+					{
+						SourceDefaultHlodPath = SrcDef->GetPathName();
+					}
+					if (UWorldPartitionRuntimeHashSet* SrcHS = Cast<UWorldPartitionRuntimeHashSet>(SrcWP->RuntimeHash))
+					{
+						if (const FArrayProperty* PartProp = FindFProperty<FArrayProperty>(UWorldPartitionRuntimeHashSet::StaticClass(), TEXT("RuntimePartitions")))
+						{
+							const TArray<FRuntimePartitionDesc>* SrcParts = PartProp->ContainerPtrToValuePtr<TArray<FRuntimePartitionDesc>>(SrcHS);
+							if (SrcParts != nullptr)
+							{
+								for (const FRuntimePartitionDesc& PartDesc : *SrcParts)
+								{
+									TMap<FName, TArray<FString>>& SetupMap = SourceSetupHlodPaths.FindOrAdd(PartDesc.Name);
+									for (const FRuntimePartitionHLODSetup& Setup : PartDesc.HLODSetups)
+									{
+										TArray<FString>& LayerList = SetupMap.FindOrAdd(Setup.Name);
+										for (const TObjectPtr<const UHLODLayer>& L : Setup.HLODLayers)
+										{
+											if (L != nullptr)
+											{
+												LayerList.Add(L->GetPathName());
+											}
+										}
+									}
+								}
+							}
+						}
+					}
+				}
+				if (bLoadedSrcTemp && SrcWorldForRead != nullptr)
+				{
+					DetachInactiveGameWorldForGC(SrcWorldForRead);
+				}
+			}
+#endif
+
+			PrepareNonCurrentGameWorldsForMapTransition(bAllowDiscard);
+
 			// NewLevelFromTemplate loads Source as template (migrating all OFPA External Actors/Objects) and saves cleanly to DestPkg.
 			if (!LevelSub->NewLevelFromTemplate(DestPkg, SrcObj))
 			{
@@ -1069,26 +1289,150 @@ namespace UEAgentKitWorldEditActorsAndMaps
 				UHLODLayer* CurDefault = WP->GetDefaultHLODLayer();
 				if (bDuplicateHlodLayers && CurDefault != nullptr)
 				{
-					const FString DestFolder = FPackageName::GetLongPackagePath(DestPkg);
-					UHLODLayer* Cloned = UHLODLayer::DuplicateHLODLayersSetup(CurDefault, DestFolder, DestAsset + TEXT("_"));
-					if (Cloned != nullptr)
+					const bool bAlreadyAutoCloned = !SourceDefaultHlodPath.IsEmpty()
+						&& !CurDefault->GetPathName().Equals(SourceDefaultHlodPath, ESearchCase::IgnoreCase)
+						&& CurDefault->GetPackage() != nullptr
+						&& CurDefault->GetPackage()->GetName().StartsWith(DestFolder + TEXT("/"), ESearchCase::IgnoreCase);
+
+					UHLODLayer* TargetCloned = CurDefault;
+					if (!bAlreadyAutoCloned)
 					{
-						WP->SetDefaultHLODLayer(Cloned);
-						DupWorld->MarkPackageDirty();
-						TArray<UPackage*> PkgsToSave;
-						PkgsToSave.Add(DupWorld->GetPackage());
-						UHLODLayer* Iter = Cloned;
+						UHLODLayer* Cloned = UHLODLayer::DuplicateHLODLayersSetup(CurDefault, DestFolder, DestAsset + TEXT("_"));
+						if (Cloned != nullptr)
+						{
+							WP->SetDefaultHLODLayer(Cloned);
+							DupWorld->MarkPackageDirty();
+							TargetCloned = Cloned;
+						}
+					}
+					TArray<UPackage*> PkgsToSave;
+					PkgsToSave.Add(DupWorld->GetPackage());
+					UHLODLayer* Iter = TargetCloned;
+					int32 Guard = 0;
+					while (Iter != nullptr && Guard++ < 16)
+					{
+						if (UPackage* LPkg = Iter->GetPackage())
+						{
+							PkgsToSave.AddUnique(LPkg);
+						}
+						Iter = Iter->GetParentLayer();
+					}
+					UEditorLoadingAndSavingUtils::SavePackages(PkgsToSave, /*bOnlyDirty=*/ false);
+					CurDefault = TargetCloned;
+				}
+				else if (!bDuplicateHlodLayers)
+				{
+					// Restore source HLOD layers if NewLevelFromTemplate auto-cloned them into DestFolder,
+					// then clean up any unwanted newly created HLODLayer assets.
+					TSet<UHLODLayer*> AutoClonedLayers;
+					auto CollectAutoClonedChain = [&](const UHLODLayer* Layer)
+					{
+						const UHLODLayer* Iter = Layer;
 						int32 Guard = 0;
 						while (Iter != nullptr && Guard++ < 16)
 						{
-							if (UPackage* LPkg = Iter->GetPackage())
+							UPackage* LPkg = Iter->GetPackage();
+							if (LPkg != nullptr)
 							{
-								PkgsToSave.AddUnique(LPkg);
+								const FString LPkgName = LPkg->GetName();
+								if (LPkgName.StartsWith(DestFolder + TEXT("/"), ESearchCase::IgnoreCase)
+									&& !PreExistingDestHlodPackages.Contains(LPkgName))
+								{
+									AutoClonedLayers.Add(const_cast<UHLODLayer*>(Iter));
+								}
 							}
 							Iter = Iter->GetParentLayer();
 						}
+					};
+
+					bool bRestoredAny = false;
+					if (!SourceDefaultHlodPath.IsEmpty()
+						&& (CurDefault == nullptr || !CurDefault->GetPathName().Equals(SourceDefaultHlodPath, ESearchCase::IgnoreCase)))
+					{
+						CollectAutoClonedChain(CurDefault);
+						if (UHLODLayer* SrcDefLayer = LoadObject<UHLODLayer>(nullptr, *SourceDefaultHlodPath))
+						{
+							WP->SetDefaultHLODLayer(SrcDefLayer);
+							CurDefault = SrcDefLayer;
+							bRestoredAny = true;
+						}
+					}
+
+					if (UWorldPartitionRuntimeHashSet* DupHS = Cast<UWorldPartitionRuntimeHashSet>(WP->RuntimeHash))
+					{
+						if (FArrayProperty* PartProp = FindFProperty<FArrayProperty>(UWorldPartitionRuntimeHashSet::StaticClass(), TEXT("RuntimePartitions")))
+						{
+							TArray<FRuntimePartitionDesc>* DupParts = PartProp->ContainerPtrToValuePtr<TArray<FRuntimePartitionDesc>>(DupHS);
+							if (DupParts != nullptr)
+							{
+								for (FRuntimePartitionDesc& PartDesc : *DupParts)
+								{
+									if (const TMap<FName, TArray<FString>>* SetupMap = SourceSetupHlodPaths.Find(PartDesc.Name))
+									{
+										for (FRuntimePartitionHLODSetup& Setup : PartDesc.HLODSetups)
+										{
+											if (const TArray<FString>* SrcLayers = SetupMap->Find(Setup.Name))
+											{
+												for (const TObjectPtr<const UHLODLayer>& CurL : Setup.HLODLayers)
+												{
+													CollectAutoClonedChain(CurL);
+												}
+												TArray<TObjectPtr<const UHLODLayer>> RestoredLayers;
+												for (const FString& SrcLPath : *SrcLayers)
+												{
+													if (UHLODLayer* LoadedL = LoadObject<UHLODLayer>(nullptr, *SrcLPath))
+													{
+														RestoredLayers.Add(LoadedL);
+													}
+												}
+												if (RestoredLayers.Num() == SrcLayers->Num())
+												{
+													Setup.HLODLayers = MoveTemp(RestoredLayers);
+													bRestoredAny = true;
+												}
+											}
+										}
+									}
+								}
+							}
+						}
+					}
+
+					if (bRestoredAny)
+					{
+						DupWorld->MarkPackageDirty();
+						TArray<UPackage*> PkgsToSave;
+						PkgsToSave.Add(DupWorld->GetPackage());
 						UEditorLoadingAndSavingUtils::SavePackages(PkgsToSave, /*bOnlyDirty=*/ false);
-						CurDefault = Cloned;
+					}
+
+					if (!AutoClonedLayers.IsEmpty())
+					{
+						TArray<UObject*> ObjsToDelete;
+						TArray<FString> FilesToDelete;
+						for (UHLODLayer* ClonedL : AutoClonedLayers)
+						{
+							if (ClonedL != nullptr)
+							{
+								ObjsToDelete.Add(ClonedL);
+								if (UPackage* LPkg = ClonedL->GetPackage())
+								{
+									FString FilePath;
+									if (FPackageName::TryConvertLongPackageNameToFilename(LPkg->GetName(), FilePath, FPackageName::GetAssetPackageExtension()))
+									{
+										FilesToDelete.AddUnique(FilePath);
+									}
+								}
+							}
+						}
+						ObjectTools::ForceDeleteObjects(ObjsToDelete, /*bShowConfirmation=*/ false);
+						for (const FString& F : FilesToDelete)
+						{
+							if (IFileManager::Get().FileExists(*F))
+							{
+								IFileManager::Get().Delete(*F, false, true);
+							}
+						}
 					}
 				}
 				FinalDefaultHlod = CurDefault != nullptr ? CurDefault->GetPathName() : FString();
@@ -1159,6 +1503,7 @@ namespace UEAgentKitWorldEditActorsAndMaps
 			{
 				return Fail(OutErrorCode, OutErrorMessage, TEXT("live-editor-unavailable"), TEXT("ULevelEditorSubsystem is unavailable."));
 			}
+			PrepareNonCurrentGameWorldsForMapTransition(bAllowDiscard);
 			if (!LevelSub->LoadLevel(Pkg))
 			{
 				return Fail(OutErrorCode, OutErrorMessage, TEXT("world-open-failed"), FString::Printf(TEXT("Failed to open map '%s'."), *Pkg));
@@ -1244,6 +1589,7 @@ namespace UEAgentKitWorldEditActorsAndMaps
 
 			int32 Rel = 0, Skip = 0, Rem = 0;
 			ReleasePinnedExternalActors(PrevPkg, TSet<FGuid>(), /*bSkipDirty=*/ !bAllowDiscard, Rel, Skip, Rem);
+			PrepareNonCurrentGameWorldsForMapTransition(bAllowDiscard);
 			UWorld* EmptyWorld = GEditor->NewMap(/*bIsPartitionedWorld=*/ false);
 			Result->SetBoolField(TEXT("closed"), EmptyWorld != nullptr);
 			Result->SetNumberField(TEXT("releasedPinnedActorCount"), Rel);

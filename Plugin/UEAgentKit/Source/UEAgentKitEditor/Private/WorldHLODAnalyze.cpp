@@ -7,11 +7,15 @@
 #include "Components/StaticMeshComponent.h"
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
+#include "Engine/Brush.h"
 #include "Engine/Level.h"
+#include "Engine/Light.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/Texture.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
+#include "GameFramework/Info.h"
+#include "GameFramework/Volume.h"
 #include "HAL/FileManager.h"
 #include "LevelInstance/LevelInstanceActor.h"
 #include "LevelInstance/LevelInstanceTypes.h"
@@ -21,6 +25,7 @@
 #include "StaticMeshResources.h"
 #include "UObject/Package.h"
 #include "UObject/UnrealType.h"
+#include "WorldPartition/ActorDescContainerInstance.h"
 #include "WorldPartition/DataLayer/WorldDataLayers.h"
 #include "WorldPartition/HLOD/HLODActor.h"
 #include "WorldPartition/HLOD/HLODActorDesc.h"
@@ -31,6 +36,7 @@
 #include "WorldPartition/HLOD/HLODStats.h"
 #include "WorldPartition/LevelInstance/LevelInstanceActorDesc.h"
 #include "WorldPartition/WorldPartition.h"
+#include "WorldPartition/WorldPartitionActorContainerID.h"
 #include "WorldPartition/WorldPartitionActorDescInstance.h"
 #include "WorldPartition/WorldPartitionHandle.h"
 #include "WorldPartition/WorldPartitionHelpers.h"
@@ -55,7 +61,11 @@ namespace UEAgentKitWorldHLODAnalyze
 			{
 				if (NativeClass->IsChildOf(AWorldPartitionHLOD::StaticClass())
 					|| NativeClass->IsChildOf(AWorldDataLayers::StaticClass())
-					|| NativeClass->IsChildOf(AWorldPartitionMiniMap::StaticClass()))
+					|| NativeClass->IsChildOf(AWorldPartitionMiniMap::StaticClass())
+					|| NativeClass->IsChildOf(ABrush::StaticClass())
+					|| NativeClass->IsChildOf(AVolume::StaticClass())
+					|| NativeClass->IsChildOf(AInfo::StaticClass())
+					|| NativeClass->IsChildOf(ALight::StaticClass()))
 				{
 					return true;
 				}
@@ -66,12 +76,24 @@ namespace UEAgentKitWorldHLODAnalyze
 				|| ClassPath.Contains(TEXT("WorldSettings"), ESearchCase::IgnoreCase)
 				|| ClassPath.Contains(TEXT("PlayerStart"), ESearchCase::IgnoreCase)
 				|| ClassPath.Contains(TEXT("DirectionalLight"), ESearchCase::IgnoreCase)
+				|| ClassPath.Contains(TEXT("PointLight"), ESearchCase::IgnoreCase)
+				|| ClassPath.Contains(TEXT("SpotLight"), ESearchCase::IgnoreCase)
+				|| ClassPath.Contains(TEXT("RectLight"), ESearchCase::IgnoreCase)
 				|| ClassPath.Contains(TEXT("SkyLight"), ESearchCase::IgnoreCase)
 				|| ClassPath.Contains(TEXT("SkyAtmosphere"), ESearchCase::IgnoreCase)
 				|| ClassPath.Contains(TEXT("ExponentialHeightFog"), ESearchCase::IgnoreCase)
 				|| ClassPath.Contains(TEXT("VolumetricCloud"), ESearchCase::IgnoreCase)
 				|| ClassPath.Contains(TEXT("PostProcessVolume"), ESearchCase::IgnoreCase)
+				|| ClassPath.Contains(TEXT("PhysicsVolume"), ESearchCase::IgnoreCase)
 				|| ClassPath.Contains(TEXT("CameraActor"), ESearchCase::IgnoreCase)
+				|| ClassPath.Contains(TEXT("GameplayDebugger"), ESearchCase::IgnoreCase)
+				|| ClassPath.Contains(TEXT("ChaosDebugDraw"), ESearchCase::IgnoreCase)
+				|| ClassPath.Contains(TEXT("ReflectionCapture"), ESearchCase::IgnoreCase)
+				|| ClassPath.Contains(TEXT("NavData"), ESearchCase::IgnoreCase)
+				|| ClassPath.Contains(TEXT("RecastNavMesh"), ESearchCase::IgnoreCase)
+				|| ClassPath.Contains(TEXT("LevelBounds"), ESearchCase::IgnoreCase)
+				|| ClassPath.Contains(TEXT("Brush"), ESearchCase::IgnoreCase)
+				|| ClassPath.Contains(TEXT("Volume"), ESearchCase::IgnoreCase)
 				|| ClassPath.Contains(TEXT("Trigger"), ESearchCase::IgnoreCase);
 		}
 
@@ -719,7 +741,7 @@ namespace UEAgentKitWorldHLODAnalyze
 				Info.Bounds = Desc->GetRuntimeBounds();
 				Info.bLoaded = Desc->IsLoaded(false);
 				Info.bSpatiallyLoaded = Desc->GetIsSpatiallyLoaded();
-				Info.bIncludeInHLOD = true;
+				Info.bIncludeInHLOD = (Desc->GetActorDesc() != nullptr) ? Desc->GetActorDesc()->GetActorIsHLODRelevant() : true;
 				for (const FName& DlN : Desc->GetDataLayers())
 				{
 					Info.DataLayers.AddUnique(DlN.ToString());
@@ -745,6 +767,108 @@ namespace UEAgentKitWorldHLODAnalyze
 				SourceGuidByPath.Add(Info.ActorPath.ToLower(), Info.Guid);
 				return true;
 			});
+
+			// Pass B2: Recursively index Embedded (Partitioned) LevelInstance child container actors so
+			// container HLOD source mappings resolve cleanly by combined FActorContainerID::GetActorGuid.
+			TFunction<void(const UActorDescContainerInstance*, int32)> IndexEmbeddedChildContainers;
+			IndexEmbeddedChildContainers = [&](const UActorDescContainerInstance* ParentContainerInst, int32 Depth)
+			{
+				if (ParentContainerInst == nullptr || Depth >= 8)
+				{
+					return;
+				}
+				for (const TPair<FGuid, TObjectPtr<UActorDescContainerInstance>>& ChildPair : ParentContainerInst->GetChildContainerInstances())
+				{
+					const UActorDescContainerInstance* ChildContainerInst = ChildPair.Value.Get();
+					if (ChildContainerInst == nullptr)
+					{
+						continue;
+					}
+					// Skip Standalone (LevelStreaming) LevelInstances; they build their own HLODs inside the child map.
+					if (const FWorldPartitionActorDescInstance* OwnerDesc = ParentContainerInst->GetActorDescInstance(ChildPair.Key))
+					{
+						if (const FLevelInstanceActorDesc* OwnerLIDesc = static_cast<const FLevelInstanceActorDesc*>(OwnerDesc->GetActorDesc()))
+						{
+							if (OwnerDesc->GetActorNativeClass() != nullptr
+								&& OwnerDesc->GetActorNativeClass()->IsChildOf(ALevelInstance::StaticClass())
+								&& OwnerLIDesc->GetDesiredRuntimeBehavior() == ELevelInstanceRuntimeBehavior::LevelStreaming)
+							{
+								continue;
+							}
+						}
+					}
+
+					const FActorContainerID& ChildContainerID = ChildContainerInst->GetContainerID();
+					const FTransform& ChildTransform = ChildContainerInst->GetTransform();
+					for (UActorDescContainerInstance::TConstIterator<AActor> It(ChildContainerInst); It; ++It)
+					{
+						const FWorldPartitionActorDescInstance* ChildDesc = *It;
+						if (ChildDesc == nullptr)
+						{
+							continue;
+						}
+						const UClass* ChildNativeClass = ChildDesc->GetActorNativeClass();
+						if (ChildNativeClass != nullptr && ChildNativeClass->IsChildOf(AWorldPartitionHLOD::StaticClass()))
+						{
+							continue;
+						}
+						const FString ChildClassPath = ChildDesc->GetBaseClass().IsValid()
+							? ChildDesc->GetBaseClass().ToString()
+							: (ChildNativeClass != nullptr ? ChildNativeClass->GetPathName() : FString());
+						if (IsNonVisualOrMetaActorClass(ChildNativeClass, ChildClassPath))
+						{
+							continue;
+						}
+
+						const FGuid CombinedGuid = ChildContainerID.GetActorGuid(ChildDesc->GetGuid());
+						if (!CombinedGuid.IsValid() || SeenSourceGuids.Contains(CombinedGuid))
+						{
+							continue;
+						}
+						SeenSourceGuids.Add(CombinedGuid);
+
+						FSourceActorInfo Info;
+						Info.Guid = CombinedGuid;
+						Info.Name = ChildDesc->GetActorNameString();
+						Info.Label = ChildDesc->GetActorLabelString();
+						Info.ActorPath = ChildDesc->GetActorSoftPath().ToString();
+						Info.ClassPath = ChildClassPath;
+						Info.PackageName = ChildDesc->GetActorPackage().ToString();
+						Info.RuntimeGrid = ChildDesc->GetRuntimeGrid().ToString();
+						Info.ExplicitHLODLayer = ChildDesc->GetHLODLayer().ToString();
+						Info.EffectiveHLODLayer = !Info.ExplicitHLODLayer.IsEmpty() ? Info.ExplicitHLODLayer : DefaultHLODLayerPath;
+						const FBox LocalBounds = ChildDesc->GetRuntimeBounds();
+						Info.Bounds = LocalBounds.IsValid ? LocalBounds.TransformBy(ChildTransform) : LocalBounds;
+						Info.bLoaded = ChildDesc->IsLoaded(false);
+						Info.bSpatiallyLoaded = ChildDesc->GetIsSpatiallyLoaded();
+						Info.bIncludeInHLOD = (ChildDesc->GetActorDesc() != nullptr) ? ChildDesc->GetActorDesc()->GetActorIsHLODRelevant() : true;
+						for (const FName& DlN : ChildDesc->GetDataLayers())
+						{
+							Info.DataLayers.AddUnique(DlN.ToString());
+						}
+						if (ChildNativeClass != nullptr && ChildNativeClass->IsChildOf(ALevelInstance::StaticClass()))
+						{
+							Info.bIsLevelInstance = true;
+							if (const FLevelInstanceActorDesc* SubLI = static_cast<const FLevelInstanceActorDesc*>(ChildDesc->GetActorDesc()))
+							{
+								Info.LevelInstanceWorldAsset = SubLI->GetChildContainerPackage().ToString();
+								Info.LevelInstanceMode = (SubLI->GetDesiredRuntimeBehavior() == ELevelInstanceRuntimeBehavior::LevelStreaming)
+									? TEXT("Standalone")
+									: TEXT("Embedded");
+							}
+						}
+						if (!Info.bSpatiallyLoaded) { ++TotalNonSpatialSourceActors; }
+						SourceActorsByGuid.Add(Info.Guid, Info);
+						if (!Info.ActorPath.IsEmpty())
+						{
+							SourceGuidByPath.FindOrAdd(Info.ActorPath.ToLower()) = Info.Guid;
+						}
+					}
+
+					IndexEmbeddedChildContainers(ChildContainerInst, Depth + 1);
+				}
+			};
+			IndexEmbeddedChildContainers(WP->GetActorDescContainerInstance(), 0);
 		}
 #endif
 
@@ -872,30 +996,53 @@ namespace UEAgentKitWorldHLODAnalyze
 						{
 							const FGuid SrcGuid = Mapping.ActorInstanceGuid;
 							const FString SrcPath = Mapping.Path.ToString();
+							const FSourceActorInfo* FoundSrc = nullptr;
+							FGuid ResolvedGuid = SrcGuid;
+
 							if (SrcGuid.IsValid())
 							{
 								Entry.SourceActorGuids.AddUnique(SrcGuid);
-								CoveredSourceGuids.Add(SrcGuid);
-								if (const FSourceActorInfo* FoundSrc = SourceActorsByGuid.Find(SrcGuid))
+								FoundSrc = SourceActorsByGuid.Find(SrcGuid);
+								if (FoundSrc == nullptr && !Mapping.ContainerID.IsMainContainer())
 								{
-									if (!FoundSrc->RuntimeGrid.IsEmpty())
+									const FGuid CombinedGuid = Mapping.ContainerID.GetActorGuid(SrcGuid);
+									if (const FSourceActorInfo* ByCombined = SourceActorsByGuid.Find(CombinedGuid))
 									{
-										Entry.SourceRuntimeGrids.Add(FoundSrc->RuntimeGrid);
+										FoundSrc = ByCombined;
+										ResolvedGuid = CombinedGuid;
 									}
 								}
-								else
-								{
-									Entry.StaleSourceRefs.AddUnique(FString::Printf(TEXT("%s (%s)"), *SrcPath, *SrcGuid.ToString(EGuidFormats::DigitsWithHyphensLower)));
-								}
 							}
-							else if (!SrcPath.IsEmpty())
+							if (FoundSrc == nullptr && !SrcPath.IsEmpty())
 							{
 								Entry.SourceActorPaths.AddUnique(SrcPath);
 								if (const FGuid* ByPathGuid = SourceGuidByPath.Find(SrcPath.ToLower()))
 								{
-									CoveredSourceGuids.Add(*ByPathGuid);
+									FoundSrc = SourceActorsByGuid.Find(*ByPathGuid);
+									if (FoundSrc != nullptr)
+									{
+										ResolvedGuid = *ByPathGuid;
+									}
 								}
 							}
+
+							if (FoundSrc != nullptr)
+							{
+								if (ResolvedGuid.IsValid())
+								{
+									CoveredSourceGuids.Add(ResolvedGuid);
+								}
+								if (!FoundSrc->RuntimeGrid.IsEmpty())
+								{
+									Entry.SourceRuntimeGrids.Add(FoundSrc->RuntimeGrid);
+								}
+							}
+							else if (SrcGuid.IsValid())
+							{
+								CoveredSourceGuids.Add(SrcGuid);
+								Entry.StaleSourceRefs.AddUnique(FString::Printf(TEXT("%s (%s)"), *SrcPath, *SrcGuid.ToString(EGuidFormats::DigitsWithHyphensLower)));
+							}
+
 							if (!Mapping.ContainerPackage.IsNone())
 							{
 								Entry.SourceContainerPackages.Add(Mapping.ContainerPackage.ToString());
@@ -1197,7 +1344,7 @@ namespace UEAgentKitWorldHLODAnalyze
 			for (const TPair<FGuid, FSourceActorInfo>& Pair : SourceActorsByGuid)
 			{
 				const FSourceActorInfo& Src = Pair.Value;
-				if (!Src.bSpatiallyLoaded || !Src.bIncludeInHLOD)
+				if (!Src.bSpatiallyLoaded || !Src.bIncludeInHLOD || Src.bIsLevelInstance)
 				{
 					continue;
 				}

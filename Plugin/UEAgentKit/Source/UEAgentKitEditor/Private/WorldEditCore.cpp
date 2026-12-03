@@ -1370,6 +1370,7 @@ namespace UEAgentKitWorldEdit
 		TArray<UPackage*> PackagesToSave;
 		TSet<UPackage*> SeenPackages;
 		TArray<FString> ResolvedWorldPackageNames;
+		TArray<TWeakObjectPtr<UWorld>> ResolvedNonCurrentWorlds;
 
 		auto AddWorldPackages = [&](const FString& InMapPath) -> bool
 		{
@@ -1383,6 +1384,10 @@ namespace UEAgentKitWorldEdit
 			if (World != nullptr && World->GetPackage() != nullptr)
 			{
 				ResolvedWorldPackageNames.AddUnique(World->GetPackage()->GetName());
+				if (!bIsCurrent)
+				{
+					ResolvedNonCurrentWorlds.AddUnique(World);
+				}
 			}
 			TArray<UPackage*> WorldPkgs;
 			CollectTargetWorldDirtyPackages(World, bIncludeWorldPackage, bIncludeExternalActors, FilterActorGuids, WorldPkgs);
@@ -1459,6 +1464,40 @@ namespace UEAgentKitWorldEdit
 			Result->SetBoolField(TEXT("saved"), false);
 			Result->SetNumberField(TEXT("dirtyPackageCount"), PackagesToSave.Num());
 			Result->SetArrayField(TEXT("packages"), PackageReports);
+
+			if (MapPath.IsEmpty() && ExplicitMapPaths.IsEmpty())
+			{
+				TArray<TSharedPtr<FJsonValue>> OtherDirtyWorldsJson;
+				UWorld* CurrentEditorWorld = GEditor != nullptr ? GEditor->GetEditorWorldContext().World() : nullptr;
+				for (TObjectIterator<UWorld> It; It; ++It)
+				{
+					UWorld* Candidate = *It;
+					if (Candidate == nullptr || Candidate == CurrentEditorWorld || Candidate->IsTemplate()
+						|| Candidate->WorldType == EWorldType::PIE || Candidate->GetPackage() == nullptr)
+					{
+						continue;
+					}
+					const FString CandPkg = Candidate->GetPackage()->GetName();
+					if (!CandPkg.StartsWith(TEXT("/Game/"), ESearchCase::CaseSensitive))
+					{
+						continue;
+					}
+					TArray<FString> CandDirty;
+					if (HasUnsavedDirtyWorldPackages(Candidate, CandDirty))
+					{
+						TSharedRef<FJsonObject> WObj = MakeShared<FJsonObject>();
+						WObj->SetStringField(TEXT("mapPath"), CandPkg);
+						WObj->SetNumberField(TEXT("dirtyPackageCount"), CandDirty.Num());
+						WObj->SetStringField(TEXT("firstDirtyPackage"), CandDirty[0]);
+						OtherDirtyWorldsJson.Add(MakeShared<FJsonValueObject>(WObj));
+					}
+				}
+				if (!OtherDirtyWorldsJson.IsEmpty())
+				{
+					Result->SetArrayField(TEXT("otherDirtyWorlds"), OtherDirtyWorldsJson);
+				}
+			}
+
 			OutResult = Result;
 			return true;
 		}
@@ -1471,26 +1510,33 @@ namespace UEAgentKitWorldEdit
 
 		int32 SavedCount = 0;
 		int32 StillDirtyCount = 0;
+		TArray<FString> FailedDetails;
 		for (UPackage* Pkg : PackagesToSave)
 		{
 			const bool bDirtyAfter = Pkg->IsDirty();
+			const FString Ext = Pkg->ContainsMap() ? FPackageName::GetMapPackageExtension() : FPackageName::GetAssetPackageExtension();
+			const FString Filename = FPackageName::LongPackageNameToFilename(Pkg->GetName(), Ext);
+			const int64 SizeAfter = IFileManager::Get().FileSize(*Filename);
+			const bool bReadOnly = IFileManager::Get().FileExists(*Filename) && IFileManager::Get().IsReadOnly(*Filename);
 			if (bDirtyAfter)
 			{
 				++StillDirtyCount;
+				if (FailedDetails.Num() < 8)
+				{
+					FailedDetails.Add(FString::Printf(TEXT("%s (readOnly=%s)"), *Pkg->GetName(), bReadOnly ? TEXT("true") : TEXT("false")));
+				}
 			}
 			else
 			{
 				++SavedCount;
 			}
-			const FString Ext = Pkg->ContainsMap() ? FPackageName::GetMapPackageExtension() : FPackageName::GetAssetPackageExtension();
-			const FString Filename = FPackageName::LongPackageNameToFilename(Pkg->GetName(), Ext);
-			const int64 SizeAfter = IFileManager::Get().FileSize(*Filename);
 
 			TSharedRef<FJsonObject> Entry = MakeShared<FJsonObject>();
 			Entry->SetStringField(TEXT("packageName"), Pkg->GetName());
 			Entry->SetBoolField(TEXT("containsMap"), Pkg->ContainsMap());
 			Entry->SetBoolField(TEXT("dirtyAfter"), bDirtyAfter);
 			Entry->SetBoolField(TEXT("saved"), !bDirtyAfter);
+			Entry->SetBoolField(TEXT("readOnly"), bReadOnly);
 			Entry->SetNumberField(TEXT("fileSizeAfter"), static_cast<double>(SizeAfter));
 			PackageReports.Add(MakeShared<FJsonValueObject>(Entry));
 		}
@@ -1498,11 +1544,52 @@ namespace UEAgentKitWorldEdit
 		if (!bSaveOk || StillDirtyCount > 0)
 		{
 			OutErrorCode = TEXT("world-save-failed");
+			const FString DetailSuffix = !FailedDetails.IsEmpty()
+				? FString::Printf(TEXT(" Failed packages: %s"), *FString::Join(FailedDetails, TEXT(", ")))
+				: TEXT(" SavePackages returned false.");
 			OutErrorMessage = FString::Printf(
-				TEXT("Failed to save %d of %d dirty package(s)."),
+				TEXT("Failed to save %d of %d dirty package(s).%s"),
 				StillDirtyCount,
-				PackagesToSave.Num());
+				PackagesToSave.Num(),
+				*DetailSuffix);
 			return false;
+		}
+
+		// Refresh AssetRegistry for saved external actor folders so subsequent non-current WP queries see newly saved actors immediately.
+		{
+			TArray<FString> PathsToScan;
+			for (const FString& WorldPkgName : ResolvedWorldPackageNames)
+			{
+				for (const FString& ExtPath : ULevel::GetExternalActorsPaths(WorldPkgName))
+				{
+					PathsToScan.AddUnique(ExtPath);
+				}
+			}
+			if (!PathsToScan.IsEmpty())
+			{
+				IAssetRegistry& AR = FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry")).Get();
+				AR.ScanPathsSynchronous(PathsToScan, /*bForceRescan=*/ true);
+			}
+		}
+
+		// Safely detach any non-current /Game/ worlds that are now completely clean so subsequent map transitions can GC them safely.
+		for (const TWeakObjectPtr<UWorld>& WeakWorld : ResolvedNonCurrentWorlds)
+		{
+			UWorld* NonCurrent = WeakWorld.Get();
+			if (NonCurrent == nullptr || NonCurrent->IsTemplate())
+			{
+				continue;
+			}
+			UWorld* CurEditorWorld = GEditor != nullptr ? GEditor->GetEditorWorldContext().World() : nullptr;
+			if (NonCurrent == CurEditorWorld)
+			{
+				continue;
+			}
+			TArray<FString> RemainingDirty;
+			if (!HasUnsavedDirtyWorldPackages(NonCurrent, RemainingDirty))
+			{
+				DetachInactiveGameWorldForGC(NonCurrent);
+			}
 		}
 
 		int32 TotalReleasedPinned = 0;
@@ -1759,6 +1846,28 @@ namespace UEAgentKitWorldEdit
 			}
 		}
 		return !OutDirtyPackages.IsEmpty();
+	}
+
+	void DetachInactiveGameWorldForGC(UWorld* InactiveWorld)
+	{
+		if (InactiveWorld == nullptr || InactiveWorld->IsTemplate())
+		{
+			return;
+		}
+#if WITH_EDITOR
+		if (UWorldPartition* InactiveWP = InactiveWorld->GetWorldPartition())
+		{
+			if (InactiveWP->IsInitialized())
+			{
+				InactiveWP->Uninitialize();
+			}
+		}
+#endif
+		if (InactiveWorld->bIsWorldInitialized)
+		{
+			InactiveWorld->DestroyWorld(/*bInformEngineOfWorld=*/ false);
+		}
+		InactiveWorld->ClearFlags(RF_Standalone);
 	}
 
 	TSharedRef<FJsonObject> ExportVectorJson(const FVector& Vec)

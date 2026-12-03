@@ -61,7 +61,12 @@ def _add_queue_args(parser: argparse.ArgumentParser) -> None:
         help="HLOD operation(s) to run per map in order (repeatable)",
     )
     parser.add_argument("--hlod-layer", default="", help="Optional -BuildHLODLayer=<Name> filter")
-    parser.add_argument("--single-hlod", action="append", default=[], help="Optional -BuildSingleHLOD=<ActorName> (repeatable)")
+    parser.add_argument(
+        "--single-hlod",
+        action="append",
+        default=[],
+        help="Optional -BuildSingleHLOD=<ActorLabel> (full HLOD actor label, repeatable)",
+    )
     parser.add_argument("--distributed-shards", type=int, default=1, help="Split build across K -DistributedBuild shards")
     parser.add_argument("--resume-build", type=int, default=None, help="Optional initial -ResumeBuild=<N> index")
     parser.add_argument("--reuse-parent-branch-hlods", action="store_true", help="Pass UE 5.7 -ReuseParentBranchHLODs")

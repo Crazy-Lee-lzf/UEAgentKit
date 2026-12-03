@@ -174,7 +174,10 @@ def _check_write_policy_path(workflow_service: Any | None, path: str, label: str
     policy = getattr(workflow_service, "policy", None)
     if policy is None:
         return
-    allow_roots = getattr(policy, "allow_roots", None) or ()
+    if isinstance(policy, dict):
+        allow_roots = policy.get("allow_roots") or policy.get("allowRoots") or ()
+    else:
+        allow_roots = getattr(policy, "allow_roots", None) or getattr(policy, "allowRoots", None) or ()
     if not allow_roots:
         return
     pkg_part = path.split(".", 1)[0]

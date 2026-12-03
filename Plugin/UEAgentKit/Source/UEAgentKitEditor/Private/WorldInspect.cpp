@@ -27,6 +27,8 @@
 #include "UObject/Package.h"
 #include "UObject/TopLevelAssetPath.h"
 #include "UObject/UnrealType.h"
+#include "WorldPartition/ActorDescContainer.h"
+#include "WorldPartition/ActorDescContainerSubsystem.h"
 #include "WorldPartition/DataLayer/DataLayerAsset.h"
 #include "WorldPartition/DataLayer/DataLayerInstance.h"
 #include "WorldPartition/DataLayer/WorldDataLayers.h"
@@ -1837,58 +1839,50 @@ namespace UEAgentKitWorldInspect
 
 			// 2. Unloaded World Partition ActorDescInstances (skipped if propertyFilter or includeInHLOD requires loaded actor).
 #if WITH_EDITOR
-			if (bIncludeUnloaded && WP != nullptr && WP->IsInitialized() && PropFilterPath.IsEmpty() && !bHasHlodRelevantFilter && !bOnlyDirty)
+			if (bIncludeUnloaded && WP != nullptr && PropFilterPath.IsEmpty() && !bHasHlodRelevantFilter && !bOnlyDirty)
 			{
-				FWorldPartitionHelpers::ForEachActorDescInstance<AActor>(WP, [&](const FWorldPartitionActorDescInstance* Desc)
+				auto ProcessUnloadedActorDesc = [&](
+					const FGuid& Guid,
+					const FString& Name,
+					const FString& Label,
+					const FString& ClassPath,
+					const FString& ActorSoftPath,
+					const FString& ActorPackage,
+					const FString& FolderStr,
+					const bool bSpatiallyLoaded,
+					const FString& GridStr,
+					const FString& HlodPath,
+					const FBox& Bounds,
+					const TArray<FName>& DataLayerNames)
 				{
-					if (Desc == nullptr)
-					{
-						return true;
-					}
-					const FGuid Guid = Desc->GetGuid();
-					if (SeenLoadedGuids.Contains(Guid) || Desc->IsLoaded(false))
-					{
-						return true;
-					}
-
-					const FString Name = Desc->GetActorNameString();
-					const FString Label = Desc->GetActorLabelString();
-					const FString ClassPath = Desc->GetBaseClass().IsValid()
-						? Desc->GetBaseClass().ToString()
-						: (Desc->GetActorNativeClass() != nullptr ? Desc->GetActorNativeClass()->GetPathName() : FString());
 					FString ClassName = ClassPath;
 					int32 DotIdx = INDEX_NONE;
 					if (ClassPath.FindLastChar(TEXT('.'), DotIdx))
 					{
 						ClassName = ClassPath.Mid(DotIdx + 1);
 					}
-					const FString FolderStr = Desc->GetFolderPath().ToString();
-					const bool bSpatiallyLoaded = Desc->GetIsSpatiallyLoaded();
-					const FString GridStr = Desc->GetRuntimeGrid().ToString();
-					const FString HlodPath = Desc->GetHLODLayer().ToString();
-					const FBox Bounds = Desc->GetRuntimeBounds();
 
-					if (!MatchesClassFilter(ClassName, ClassPath, ClassFilter)) { return true; }
-					if (!NameContains.IsEmpty() && !Name.Contains(NameContains, ESearchCase::IgnoreCase) && !Label.Contains(NameContains, ESearchCase::IgnoreCase)) { return true; }
-					if (!LabelContains.IsEmpty() && !Label.Contains(LabelContains, ESearchCase::IgnoreCase)) { return true; }
-					if (!FolderPrefix.IsEmpty() && !FolderStr.StartsWith(FolderPrefix, ESearchCase::IgnoreCase)) { return true; }
-					if (bHasSpatialFilter && bSpatiallyLoaded != bFilterSpatiallyLoaded) { return true; }
-					if (!RuntimeGridFilter.IsEmpty() && !GridStr.Equals(RuntimeGridFilter, ESearchCase::IgnoreCase)) { return true; }
-					if (!MatchesHLODFilter(HlodPath, HLODLayerFilter)) { return true; }
-					if (bHasBoundsFilter && (!Bounds.IsValid || !BoundsFilterBox.Intersect(Bounds))) { return true; }
+					if (!MatchesClassFilter(ClassName, ClassPath, ClassFilter)) { return; }
+					if (!NameContains.IsEmpty() && !Name.Contains(NameContains, ESearchCase::IgnoreCase) && !Label.Contains(NameContains, ESearchCase::IgnoreCase)) { return; }
+					if (!LabelContains.IsEmpty() && !Label.Contains(LabelContains, ESearchCase::IgnoreCase)) { return; }
+					if (!FolderPrefix.IsEmpty() && !FolderStr.StartsWith(FolderPrefix, ESearchCase::IgnoreCase)) { return; }
+					if (bHasSpatialFilter && bSpatiallyLoaded != bFilterSpatiallyLoaded) { return; }
+					if (!RuntimeGridFilter.IsEmpty() && !GridStr.Equals(RuntimeGridFilter, ESearchCase::IgnoreCase)) { return; }
+					if (!MatchesHLODFilter(HlodPath, HLODLayerFilter)) { return; }
+					if (bHasBoundsFilter && (!Bounds.IsValid || !BoundsFilterBox.Intersect(Bounds))) { return; }
 
 					TArray<FString> DlTokens;
-					for (const FName& DlName : Desc->GetDataLayers())
+					for (const FName& DlName : DataLayerNames)
 					{
 						DlTokens.Add(DlName.ToString());
 					}
-					if (!MatchesDataLayerTokens(DlTokens)) { return true; }
+					if (!MatchesDataLayerTokens(DlTokens)) { return; }
 
 					const int32 MatchIndex = TotalMatched++;
 					++UnloadedMatched;
 					if (MatchIndex < Offset || MatchedActors.Num() >= Limit)
 					{
-						return true;
+						return;
 					}
 
 					TSharedRef<FJsonObject> Item = MakeShared<FJsonObject>();
@@ -1897,10 +1891,10 @@ namespace UEAgentKitWorldInspect
 					Item->SetStringField(TEXT("label"), Label);
 					Item->SetStringField(TEXT("className"), ClassName);
 					Item->SetStringField(TEXT("classPath"), ClassPath);
-					Item->SetStringField(TEXT("actorPath"), Desc->GetActorSoftPath().ToString());
+					Item->SetStringField(TEXT("actorPath"), ActorSoftPath);
 					Item->SetBoolField(TEXT("loaded"), false);
 					Item->SetBoolField(TEXT("isExternal"), true);
-					Item->SetStringField(TEXT("packageName"), Desc->GetActorPackage().ToString());
+					Item->SetStringField(TEXT("packageName"), ActorPackage);
 					Item->SetBoolField(TEXT("packageDirty"), false);
 					Item->SetStringField(TEXT("folderPath"), FolderStr);
 					Item->SetBoolField(TEXT("isSpatiallyLoaded"), bSpatiallyLoaded);
@@ -1916,8 +1910,95 @@ namespace UEAgentKitWorldInspect
 					Item->SetArrayField(TEXT("dataLayers"), DlJson);
 
 					MatchedActors.Add(MakeShared<FJsonValueObject>(Item));
-					return true;
-				});
+				};
+
+				int32 IteratedUnloadedDescs = 0;
+				if (WP->IsInitialized())
+				{
+					FWorldPartitionHelpers::ForEachActorDescInstance<AActor>(WP, [&](const FWorldPartitionActorDescInstance* Desc)
+					{
+						if (Desc == nullptr)
+						{
+							return true;
+						}
+						++IteratedUnloadedDescs;
+						const FGuid Guid = Desc->GetGuid();
+						if (SeenLoadedGuids.Contains(Guid))
+						{
+							return true;
+						}
+						const FString ClassPath = Desc->GetBaseClass().IsValid()
+							? Desc->GetBaseClass().ToString()
+							: (Desc->GetActorNativeClass() != nullptr ? Desc->GetActorNativeClass()->GetPathName() : FString());
+						ProcessUnloadedActorDesc(
+							Guid,
+							Desc->GetActorNameString(),
+							Desc->GetActorLabelString(),
+							ClassPath,
+							Desc->GetActorSoftPath().ToString(),
+							Desc->GetActorPackage().ToString(),
+							Desc->GetFolderPath().ToString(),
+							Desc->GetIsSpatiallyLoaded(),
+							Desc->GetRuntimeGrid().ToString(),
+							Desc->GetHLODLayer().ToString(),
+							Desc->GetRuntimeBounds(),
+							Desc->GetDataLayers());
+						return true;
+					});
+				}
+				if ((!WP->IsInitialized() || (!bIsCurrent && IteratedUnloadedDescs == 0))
+					&& World->GetPackage() != nullptr
+					&& UActorDescContainerSubsystem::Get() != nullptr)
+				{
+					// Non-current WorldPartition map: ensure AssetRegistry knows about recently saved OFPA files,
+					// then enumerate descriptors read-only via UActorDescContainerSubsystem.
+					const FString WorldPkgStr = World->GetPackage()->GetName();
+					IAssetRegistry& AR = FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry")).Get();
+					const TArray<FString> ExtActorPaths = ULevel::GetExternalActorsPaths(WorldPkgStr);
+					if (!ExtActorPaths.IsEmpty())
+					{
+						AR.ScanPathsSynchronous(ExtActorPaths, /*bForceRescan=*/ true);
+					}
+					UActorDescContainerSubsystem& ContainerSub = UActorDescContainerSubsystem::GetChecked();
+					UActorDescContainer::FInitializeParams InitParams(World->GetPackage()->GetFName());
+					InitParams.bShouldRegisterEditorDeletages = false;
+					if (UActorDescContainer* Container = ContainerSub.RegisterContainer(InitParams))
+					{
+						ON_SCOPE_EXIT
+						{
+							ContainerSub.UnregisterContainer(Container);
+						};
+						for (FActorDescList::TConstIterator<AActor> It(Container); It; ++It)
+						{
+							const FWorldPartitionActorDesc* Desc = *It;
+							if (Desc == nullptr)
+							{
+								continue;
+							}
+							const FGuid Guid = Desc->GetGuid();
+							if (SeenLoadedGuids.Contains(Guid))
+							{
+								continue;
+							}
+							const FString ClassPath = Desc->GetBaseClass().IsValid()
+								? Desc->GetBaseClass().ToString()
+								: (Desc->GetActorNativeClass() != nullptr ? Desc->GetActorNativeClass()->GetPathName() : FString());
+							ProcessUnloadedActorDesc(
+								Guid,
+								Desc->GetActorNameString(),
+								Desc->GetActorLabelString(),
+								ClassPath,
+								Desc->GetActorSoftPath().ToString(),
+								Desc->GetActorPackage().ToString(),
+								Desc->GetFolderPath().ToString(),
+								Desc->GetIsSpatiallyLoaded(),
+								Desc->GetRuntimeGrid().ToString(),
+								Desc->GetHLODLayer().ToString(),
+								Desc->GetRuntimeBounds(),
+								Desc->GetDataLayers());
+						}
+					}
+				}
 			}
 #endif
 

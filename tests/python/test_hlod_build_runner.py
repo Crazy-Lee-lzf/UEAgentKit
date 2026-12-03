@@ -109,11 +109,34 @@ class HLODBuildRunnerTests(unittest.TestCase):
             operations=["setup", "build"],
             distributed_shards=2,
         )
-        # 2 maps * (1 setup + 2 build shards) = 6 tasks
-        self.assertEqual(len(tasks), 6)
+        # P1-15: 2 maps * (1 distributed setup + 2 build shards + 1 auto-appended finalize) = 8 tasks
+        self.assertEqual(len(tasks), 8)
         self.assertEqual(tasks[0].operation, "setup")
+        self.assertEqual(tasks[0].shard_count, 2)
+        self.assertIsNone(tasks[0].shard_index)
         self.assertEqual(tasks[1].shard_index, 0)
         self.assertEqual(tasks[2].shard_index, 1)
+        self.assertEqual(tasks[3].operation, "finalize")
+        self.assertEqual(tasks[3].shard_count, 2)
+
+        setup_cmd = build_hlod_command(
+            engine_root="E:/EPICGAME/UE_5.7",
+            project_path="E:/Proj/Game.uproject",
+            task=tasks[0],
+        )
+        self.assertIn("-SetupHLODs", setup_cmd)
+        self.assertIn("-DistributedBuild", setup_cmd)
+        self.assertIn("-BuilderCount=2", setup_cmd)
+        self.assertFalse(any(a.startswith("-BuilderIdx=") for a in setup_cmd))
+
+        finalize_cmd = build_hlod_command(
+            engine_root="E:/EPICGAME/UE_5.7",
+            project_path="E:/Proj/Game.uproject",
+            task=tasks[3],
+        )
+        self.assertIn("-FinalizeHLODs", finalize_cmd)
+        self.assertIn("-DistributedBuild", finalize_cmd)
+        self.assertIn("-BuilderCount=2", finalize_cmd)
 
         single_tasks = plan_hlod_queue(
             maps=["/Game/Maps/OpenWorld"],
@@ -123,6 +146,60 @@ class HLODBuildRunnerTests(unittest.TestCase):
         self.assertEqual(len(single_tasks), 2)
         self.assertEqual(single_tasks[0].single_hlod, "HLOD0_Actor_A")
         self.assertEqual(single_tasks[1].single_hlod, "HLOD0_Actor_B")
+
+    def test_parse_log_ignores_bloom_substring_and_detects_zero_work(self) -> None:
+        # P1-17/P1-19 regression: "r.BloomQuality:5" must NEVER trigger false-positive "oom" on clean exit!
+        clean_log = "\n".join(
+            [
+                "LogConsoleManager: Display: r.BloomQuality:5",
+                "LogWorldPartitionHLODsBuilder: Display: #### Built 4 HLOD actors ####",
+            ]
+        )
+        clean_report = parse_hlod_build_log(clean_log, exit_code=0)
+        self.assertIsNone(clean_report["failureClassification"])
+        self.assertEqual(clean_report["builtHlods"], 4)
+        self.assertEqual(clean_report["completedHlods"], 4)
+
+        # P1-15 regression: single-HLOD build exiting 0 with "Built 0 HLOD actors" must fail with zero_work_completed.
+        with tempfile.TemporaryDirectory() as tmpdir:
+            state_file = Path(tmpdir) / "zero_work.json"
+            log_dir = Path(tmpdir) / "logs"
+
+            def _launch_zero(cmd: list[str]) -> _FakeProcess:
+                for arg in cmd:
+                    if arg.startswith("-abslog="):
+                        lp = Path(arg.split("=", 1)[1])
+                        lp.parent.mkdir(parents=True, exist_ok=True)
+                        lp.write_text(
+                            "LogWorldPartitionHLODsBuilder: Display: #### Built 0 HLOD actors ####\n",
+                            encoding="utf-8",
+                        )
+                return _FakeProcess(exit_code=0, polls_before_exit=0)
+
+            cfg = HLODQueueConfig(
+                engine_root="E:/EPICGAME/UE_5.7",
+                project_path="E:/Proj/Game.uproject",
+                state_file=str(state_file),
+                log_dir=str(log_dir),
+                min_free_ram_mb=512.0,
+                poll_interval_sec=0.01,
+                max_retries=0,
+            )
+            good_mem = SystemMemorySnapshot(total_ram_mb=32768.0, avail_ram_mb=16384.0, memory_load_pct=50.0)
+            tasks = plan_hlod_queue(
+                maps=["/Game/Maps/OpenWorld"],
+                operations=["build"],
+                single_hlods=["WrongActorName"],
+            )
+            runner = HLODBuildQueueRunner(
+                cfg,
+                memory_sampler=lambda: good_mem,
+                process_launcher=_launch_zero,
+                sleep_fn=lambda _s: None,
+            )
+            res = runner.run_queue(tasks)
+            self.assertEqual(res["status"], "failed")
+            self.assertEqual(res["tasks"][0]["failure_classification"], "zero_work_completed")
 
     def test_parse_hlod_build_log_extracts_stages_progress_and_oom(self) -> None:
         sample_log = "\n".join(

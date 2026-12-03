@@ -49,6 +49,8 @@ _RENDERING_REQUIRED_OPERATIONS = frozenset({"build", "rebuild"})
 _SAFE_TOKEN_RE = re.compile(r"^[A-Za-z0-9_./:-]{1,256}$")
 _PROGRESS_RE = re.compile(r"\[(\d+)\s*/\s*(\d+)\]")
 _HLOD_ACTOR_RE = re.compile(r"(HLOD[A-Za-z0-9_]+|WorldPartitionHLOD[A-Za-z0-9_]+)")
+_BUILT_HLODS_RE = re.compile(r"####\s+Built\s+(\d+)\s+HLOD\s+actors?\s+####", re.IGNORECASE)
+_OOM_TOKEN_RE = re.compile(r"\boom\b", re.IGNORECASE)
 
 
 class HLODRunnerError(ValueError):
@@ -311,16 +313,24 @@ def build_hlod_command(
         args.append(f"-ResumeBuild={int(task.resume_build_index)}")
 
     if task.shard_count is not None and task.shard_count > 1:
-        idx = int(task.shard_index or 0)
-        if idx < 0 or idx >= int(task.shard_count):
-            raise HLODRunnerError(f"shard_index {idx} out of range for shard_count {task.shard_count}.")
-        args.extend(
-            [
-                "-DistributedBuild",
-                f"-BuilderCount={int(task.shard_count)}",
-                f"-BuilderIdx={idx}",
-            ]
-        )
+        if task.operation in {"setup", "finalize"}:
+            args.extend(
+                [
+                    "-DistributedBuild",
+                    f"-BuilderCount={int(task.shard_count)}",
+                ]
+            )
+        else:
+            idx = int(task.shard_index or 0)
+            if idx < 0 or idx >= int(task.shard_count):
+                raise HLODRunnerError(f"shard_index {idx} out of range for shard_count {task.shard_count}.")
+            args.extend(
+                [
+                    "-DistributedBuild",
+                    f"-BuilderCount={int(task.shard_count)}",
+                    f"-BuilderIdx={idx}",
+                ]
+            )
 
     if task.reuse_parent_branch_hlods:
         args.append("-ReuseParentBranchHLODs")
@@ -362,8 +372,10 @@ def plan_hlod_queue(
 
     tasks: list[HLODTaskSpec] = []
     seq = 1
+    has_explicit_finalize = "finalize" in validated_ops
     for map_path in validated_maps:
         map_short = map_path.rsplit("/", 1)[-1].split(".", 1)[0]
+        emitted_distributed_build = False
         for op in validated_ops:
             if singles and op in {"build", "rebuild"}:
                 for actor_name in singles:
@@ -379,6 +391,7 @@ def plan_hlod_queue(
                     )
                     seq += 1
             elif distributed_shards > 1 and op in {"build", "rebuild"}:
+                emitted_distributed_build = True
                 for shard_idx in range(distributed_shards):
                     tasks.append(
                         HLODTaskSpec(
@@ -393,6 +406,19 @@ def plan_hlod_queue(
                         )
                     )
                     seq += 1
+            elif distributed_shards > 1 and op in {"setup", "finalize"}:
+                tasks.append(
+                    HLODTaskSpec(
+                        task_id=f"{seq:03d}_{map_short}_{op}_dist{distributed_shards}",
+                        map_path=map_path,
+                        operation=op,
+                        hlod_layer=layer,
+                        shard_index=None,
+                        shard_count=distributed_shards,
+                        reuse_parent_branch_hlods=reuse_parent_branch_hlods,
+                    )
+                )
+                seq += 1
             else:
                 tasks.append(
                     HLODTaskSpec(
@@ -405,6 +431,19 @@ def plan_hlod_queue(
                     )
                 )
                 seq += 1
+        if emitted_distributed_build and not has_explicit_finalize:
+            tasks.append(
+                HLODTaskSpec(
+                    task_id=f"{seq:03d}_{map_short}_finalize_dist{distributed_shards}",
+                    map_path=map_path,
+                    operation="finalize",
+                    hlod_layer=layer,
+                    shard_index=None,
+                    shard_count=distributed_shards,
+                    reuse_parent_branch_hlods=reuse_parent_branch_hlods,
+                )
+            )
+            seq += 1
     return tasks
 
 
@@ -419,6 +458,7 @@ def parse_hlod_build_log(log_text: str, *, exit_code: int | None = None) -> dict
     failed_actors: list[str] = []
     completed_hlods = 0
     total_hlods = 0
+    built_hlods: int | None = None
     last_hlod_actor = ""
     failure_class: str | None = None
 
@@ -461,6 +501,12 @@ def parse_hlod_build_log(log_text: str, *, exit_code: int | None = None) -> dict
                 completed_hlods = max(completed_hlods, cur_val)
                 total_hlods = max(total_hlods, tot_val)
 
+        built_match = _BUILT_HLODS_RE.search(line)
+        if built_match:
+            built_count = int(built_match.group(1))
+            built_hlods = built_count if built_hlods is None else built_hlods + built_count
+            completed_hlods = max(completed_hlods, built_hlods)
+
         actor_match = _HLOD_ACTOR_RE.search(line)
         if actor_match:
             last_hlod_actor = actor_match.group(1)
@@ -484,12 +530,19 @@ def parse_hlod_build_log(log_text: str, *, exit_code: int | None = None) -> dict
             if actor_match and actor_match.group(1) not in failed_actors and len(failed_actors) < 50:
                 failed_actors.append(actor_match.group(1))
 
-        if "ran out of memory" in low or "out of video memory" in low or "oom" in low:
+        if (
+            "ran out of memory" in low
+            or "out of video memory" in low
+            or (is_error and _OOM_TOKEN_RE.search(line) is not None)
+        ):
             failure_class = "oom"
         elif "exception_access_violation" in low or "0xc0000005" in low:
             failure_class = failure_class or "access_violation"
         elif "assertion failed" in low or "check failed" in low:
             failure_class = failure_class or "assertion_failed"
+
+    if exit_code == 0 and not errors:
+        failure_class = None
 
     if failure_class is None and exit_code is not None and exit_code != 0:
         if exit_code in (-1073741819, 3221225477):
@@ -507,6 +560,7 @@ def parse_hlod_build_log(log_text: str, *, exit_code: int | None = None) -> dict
         "stages": stages,
         "completedHlods": completed_hlods,
         "totalHlods": total_hlods,
+        "builtHlods": built_hlods,
         "lastHlodActor": last_hlod_actor,
         "suggestedResumeIndex": suggested_resume,
         "failureClassification": failure_class,
@@ -706,12 +760,46 @@ class HLODBuildQueueRunner:
                         f"(peakPrivateMB={task.peak_private_mb:.1f}, durationSec={task.duration_sec:.1f})."
                     )
                 elif task.exit_code == 0:
-                    task.status = "succeeded"
-                    task.failure_classification = None
-                    task.error_message = ""
-                    state["tasks"][idx] = asdict(task)
-                    self._persist(state)
-                    break
+                    zero_work_error: str | None = None
+                    built_hlods = parsed.get("builtHlods")
+                    low_log = log_text.lower()
+                    if (
+                        task.single_hlod
+                        and task.operation in {"build", "rebuild"}
+                        and built_hlods == 0
+                        and task.completed_hlods == 0
+                    ):
+                        zero_work_error = (
+                            f"Single-HLOD build for '{task.single_hlod}' completed 0 HLOD actors "
+                            "(ensure --single-hlod matches the full HLOD ActorLabel, e.g. 'HLOD_Layer/Map_Grid_L0_X0_Y0_Z0')."
+                        )
+                    elif (
+                        task.shard_count is not None
+                        and task.shard_count > 1
+                        and task.operation in {"build", "rebuild"}
+                        and task.completed_hlods == 0
+                        and (
+                            "build manifest file" in low_log
+                            or "no section [" in low_log
+                            or (built_hlods == 0 and "skipping world" in low_log)
+                        )
+                    ):
+                        zero_work_error = (
+                            f"Distributed HLOD shard {task.shard_index}/{task.shard_count} completed 0 HLOD actors "
+                            f"(ensure setup ran with -DistributedBuild -BuilderCount={task.shard_count})."
+                        )
+
+                    if zero_work_error is not None:
+                        task.status = "failed"
+                        task.failure_classification = "zero_work_completed"
+                        task.error_message = zero_work_error
+                    else:
+                        task.status = "succeeded"
+                        task.failure_classification = None
+                        task.error_message = ""
+                        state["tasks"][idx] = asdict(task)
+                        self._persist(state)
+                        break
                 else:
                     task.status = "failed"
                     task.failure_classification = parsed["failureClassification"] or "commandlet_error"

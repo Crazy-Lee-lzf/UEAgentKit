@@ -19,6 +19,8 @@
 #include "Misc/ScopeExit.h"
 #include "UObject/Package.h"
 #include "WorldPartition/HLOD/HLODLayer.h"
+#include "WorldPartition/RuntimeHashSet/RuntimePartition.h"
+#include "WorldPartition/RuntimeHashSet/WorldPartitionRuntimeHashSet.h"
 #include "WorldPartition/WorldPartition.h"
 
 namespace UEAgentKitWorldEditP0ATestPrivate
@@ -265,9 +267,41 @@ bool FUEAgentKitWorldEditP0AWPAndHLODTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("enableStreaming is true"), WpObj->GetBoolField(TEXT("enableStreaming")));
 		TestEqual(TEXT("hashType is RuntimeHashSet"), WpObj->GetStringField(TEXT("hashType")), FString(TEXT("RuntimeHashSet")));
 		TestTrue(TEXT("defaultHLODLayer set to HLOD_Test_L0"), WpObj->GetStringField(TEXT("defaultHLODLayer")).Contains(TEXT("HLOD_Test_L0")));
+
+		// P1-03 regression: PartitionLayer->Name MUST match Setup.Name so UE 5.6/5.7 ResolveRuntimePartition("GameplayGrid:HLOD0_Setup") succeeds!
+		UWorld* MapWorld = LoadObject<UWorld>(nullptr, *(MapPkg + TEXT(".") + FPackageName::GetShortName(MapPkg)));
+		TestNotNull(TEXT("loaded WP_HashAndHLOD world"), MapWorld);
+		if (MapWorld != nullptr && MapWorld->GetWorldPartition() != nullptr)
+		{
+			UWorldPartitionRuntimeHashSet* HashSet = Cast<UWorldPartitionRuntimeHashSet>(MapWorld->GetWorldPartition()->RuntimeHash);
+			TestNotNull(TEXT("RuntimeHashSet present"), HashSet);
+			if (HashSet != nullptr)
+			{
+				const FArrayProperty* PartProp = FindFProperty<FArrayProperty>(UWorldPartitionRuntimeHashSet::StaticClass(), TEXT("RuntimePartitions"));
+				const TArray<FRuntimePartitionDesc>* Parts = PartProp != nullptr
+					? PartProp->ContainerPtrToValuePtr<TArray<FRuntimePartitionDesc>>(HashSet)
+					: nullptr;
+				const FRuntimePartitionDesc* FoundPart = Parts != nullptr
+					? Parts->FindByPredicate([](const FRuntimePartitionDesc& D) { return D.Name == FName(TEXT("GameplayGrid")); })
+					: nullptr;
+				TestNotNull(TEXT("GameplayGrid partition present"), FoundPart);
+				if (FoundPart != nullptr && FoundPart->HLODSetups.Num() > 0)
+				{
+					TestEqual(TEXT("HLODSetup.Name == HLOD0_Setup"), FoundPart->HLODSetups[0].Name, FName(TEXT("HLOD0_Setup")));
+					TestNotNull(TEXT("HLODSetup.PartitionLayer allocated"), FoundPart->HLODSetups[0].PartitionLayer.Get());
+					if (FoundPart->HLODSetups[0].PartitionLayer != nullptr)
+					{
+						TestEqual(
+							TEXT("HLODSetup.PartitionLayer->Name synced to Setup.Name"),
+							FoundPart->HLODSetups[0].PartitionLayer->Name,
+							FName(TEXT("HLOD0_Setup")));
+					}
+				}
+			}
+		}
 	}
 
-	// 3. Verify inspect_hlod_config follows ParentLayer chain (L0 -> L1).
+	// 3. Verify inspect_hlod_config follows ParentLayer chain (L0 -> L1), and P0-16 multi-hop cycle is rejected.
 	{
 		TSharedRef<FJsonObject> Insp = MakeShared<FJsonObject>();
 		Insp->SetStringField(TEXT("action"), TEXT("inspect_hlod_config"));
@@ -282,6 +316,17 @@ bool FUEAgentKitWorldEditP0AWPAndHLODTest::RunTest(const FString& Parameters)
 			return false;
 		}
 		TestEqual(TEXT("chain has 2 HLOD layers (L0 + L1)"), static_cast<int32>(Res->GetNumberField(TEXT("hlodLayerCount"))), 2);
+
+		// P0-16 regression: 2-hop cycle L1 -> L0 (when L0 -> L1 already exists) MUST fail with hlod-parent-cycle.
+		TSharedRef<FJsonObject> CycleReq = MakeShared<FJsonObject>();
+		CycleReq->SetStringField(TEXT("action"), TEXT("manage_hlod_layer"));
+		CycleReq->SetStringField(TEXT("mode"), TEXT("configure"));
+		CycleReq->SetStringField(TEXT("assetPath"), HlodL1Pkg);
+		CycleReq->SetStringField(TEXT("parentLayer"), HlodL0Pkg);
+		TSharedPtr<FJsonObject> CycleRes;
+		FString CycleCode, CycleMsg;
+		TestFalse(TEXT("2-hop HLOD parent cycle rejected"), TryApplyWorldEdit(CycleReq, CycleRes, CycleCode, CycleMsg));
+		TestEqual(TEXT("2-hop cycle error code"), CycleCode, FString(TEXT("hlod-parent-cycle")));
 	}
 
 	// 4. Verify RuntimeSpatialHash adapter path also works cleanly.

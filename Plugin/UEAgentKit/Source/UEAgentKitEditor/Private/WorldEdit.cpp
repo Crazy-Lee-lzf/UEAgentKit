@@ -20,6 +20,7 @@
 #include "Misc/PackageName.h"
 #include "Modules/ModuleManager.h"
 #include "ObjectTools.h"
+#include "Runtime/Launch/Resources/Version.h"
 #include "ScopedTransaction.h"
 #include "UObject/Package.h"
 #include "UObject/SoftObjectPath.h"
@@ -29,6 +30,7 @@
 #include "WorldPartition/LevelInstance/LevelInstanceActorDesc.h"
 #include "WorldPartition/RuntimeHashSet/RuntimePartition.h"
 #include "WorldPartition/RuntimeHashSet/RuntimePartitionLHGrid.h"
+#include "WorldPartition/RuntimeHashSet/RuntimePartitionPersistent.h"
 #include "WorldPartition/RuntimeHashSet/WorldPartitionRuntimeHashSet.h"
 #include "WorldPartition/WorldPartition.h"
 #include "WorldPartition/WorldPartitionActorDesc.h"
@@ -783,21 +785,47 @@ namespace UEAgentKitWorldEdit
 										Desc.HLODSetups[SetupIdx].Name = SetupName;
 									}
 									FRuntimePartitionHLODSetup& Setup = Desc.HLODSetups[SetupIdx];
+									Setup.Name = SetupName;
+#if ENGINE_MAJOR_VERSION > 5 || (ENGINE_MAJOR_VERSION == 5 && ENGINE_MINOR_VERSION >= 7)
+									Setup.RowDisplayName = SetupName;
+#endif
 									bool bSpatial = true;
 									if (SetupObj->TryGetBoolField(TEXT("isSpatiallyLoaded"), bSpatial))
 									{
 										Setup.bIsSpatiallyLoaded = bSpatial;
 									}
 #if WITH_EDITOR
-									if (Setup.PartitionLayer == nullptr && Desc.MainLayer != nullptr)
+									if (!Setup.bIsSpatiallyLoaded)
 									{
-										Setup.PartitionLayer = Desc.MainLayer->CreateHLODRuntimePartition(SetupIdx);
-									}
-									if (Setup.PartitionLayer != nullptr)
-									{
-										if (!ConfigureRuntimePartitionObject(Setup.PartitionLayer, SetupObj, false, OutErrorCode, OutErrorMessage))
+										if (Setup.PartitionLayer == nullptr || !Setup.PartitionLayer->IsA<URuntimePartitionPersistent>())
 										{
-											return false;
+											Setup.PartitionLayer = NewObject<URuntimePartitionPersistent>(HashSet, NAME_None, RF_Transactional);
+										}
+										if (Setup.PartitionLayer != nullptr)
+										{
+											Setup.PartitionLayer->Name = Setup.Name;
+										}
+									}
+									else
+									{
+										if (Setup.PartitionLayer == nullptr || Setup.PartitionLayer->IsA<URuntimePartitionPersistent>())
+										{
+											if (Desc.MainLayer != nullptr)
+											{
+												Setup.PartitionLayer = Desc.MainLayer->CreateHLODRuntimePartition(SetupIdx);
+												if (Setup.PartitionLayer != nullptr)
+												{
+													Setup.PartitionLayer->UpdateHLODRuntimePartitionFrom(Desc.MainLayer);
+												}
+											}
+										}
+										if (Setup.PartitionLayer != nullptr)
+										{
+											Setup.PartitionLayer->Name = Setup.Name;
+											if (!ConfigureRuntimePartitionObject(Setup.PartitionLayer, SetupObj, false, OutErrorCode, OutErrorMessage))
+											{
+												return false;
+											}
 										}
 									}
 #endif
@@ -1689,6 +1717,29 @@ namespace UEAgentKitWorldEdit
 				if (TargetParent == Layer)
 				{
 					return Fail(OutErrorCode, OutErrorMessage, TEXT("hlod-parent-cycle"), TEXT("A UHLODLayer cannot be its own ParentLayer."));
+				}
+				if (TargetParent != nullptr)
+				{
+					TSet<const UHLODLayer*> Visited;
+					Visited.Add(Layer);
+					const UHLODLayer* Ancestor = TargetParent;
+					int32 Hop = 0;
+					while (Ancestor != nullptr && Hop++ < 64)
+					{
+						if (Visited.Contains(Ancestor))
+						{
+							return Fail(
+								OutErrorCode,
+								OutErrorMessage,
+								TEXT("hlod-parent-cycle"),
+								FString::Printf(
+									TEXT("Setting parentLayer of '%s' to '%s' would create a cyclic ParentLayer chain."),
+									*Layer->GetPathName(),
+									*TargetParent->GetPathName()));
+						}
+						Visited.Add(Ancestor);
+						Ancestor = Ancestor->GetParentLayer();
+					}
 				}
 			}
 

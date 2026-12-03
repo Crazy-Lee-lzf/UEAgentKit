@@ -159,6 +159,9 @@ namespace UEAgentKitWorldEdit
 		UWorld* World,
 		TArray<FString>& OutDirtyPackages);
 
+	/** Safely uninitializes WorldPartition and clears RF_Standalone on a non-current /Game/ UWorld before GC. */
+	UEAGENTKITEDITOR_API void DetachInactiveGameWorldForGC(UWorld* InactiveWorld);
+
 	/** JSON conversion helpers for FTransform, FVector, and FBox. */
 	UEAGENTKITEDITOR_API TSharedRef<FJsonObject> ExportVectorJson(const FVector& Vec);
 	UEAGENTKITEDITOR_API TSharedRef<FJsonObject> ExportTransformJson(const FTransform& Transform);
