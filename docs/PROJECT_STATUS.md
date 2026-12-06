@@ -3,7 +3,7 @@
 > **TL;DR（三句话看懂）**
 > 1. **当前版本**：**0.10.0**（`pyproject.toml` 与 `UEAgentKit.uplugin` 一致），采用 **Live Editor 单轨写入 + R0–R3 风险分级 + 双模块插件 + Project Memory v8** 架构。
 > 2. **已移除的历史路径**：离线写盘 Commandlet（`AssetPatchCommandlet` / `BlueprintPatchCommandlet` / `RunPatch.*` / `RunRollback.*`）、5 组专用动画算法工具（及 `IKRig` 依赖），以及 Memory 离线向量/挂载层均已下线。
-> 3. **验证口径**：当前已验证基线为 **Unreal Engine 5.6 / Windows x64 / Python 3.11–3.14**；源码保持对 **UE 5.7 的向前兼容设计**（尚未在 UE 5.7 实测验收）。
+> 3. **验证口径**：当前已验证基线为 **Unreal Engine 5.6 / 5.7（已于 UE 5.6.1 与 UE 5.7.4 / Windows x64 完成构建与自动化测试，并在 UE 5.7.4 完成真机 World Partition / 多级 HLOD / PIE 流送实测） · Python 3.11–3.14**。
 
 [English Status](PROJECT_STATUS_EN.md) · [MCP 工具目录](TOOL_CATALOG.md) · [构建与运行](BUILD_AND_RUN.md)
 
@@ -54,6 +54,6 @@
 
 ## 四、已知范围限制与版本口径
 
-- **引擎与平台**：已验证基线为 **UE 5.6 / Windows x64**（编辑器需提前启用 `UEAgentKit` 插件并打开目标工程才可建立 Live Bridge）；UE 5.7 保持源码向前兼容，**未在 UE 5.7 实测前不宣称支持认证**。
-- **不涵盖内容**：通用关卡（Level）世界大纲任意批量建模、Material/Niagara 图节点拓扑重构、任意 UObject 方法反射、任意 Python/Shell/Console 执行。
+- **引擎与平台**：已验证基线为 **UE 5.6 / 5.7（UE 5.6.1 与 UE 5.7.4 / Windows x64）**（编辑器需提前启用 `UEAgentKit` 插件并打开目标工程才可建立 Live Bridge）。
+- **不涵盖内容**：任意程序化场景/地形美术建模、Material/Niagara 图节点拓扑重构、任意 UObject 方法反射、任意 Python/Shell/Console 执行。
 - **独立校验**：当开启 `SubprocessWorkflow=True`（INI）+ `--enable-subprocess-workflow` 时，可通过 `ue_save_asset(..., verification_mode="immediate")` 或 `ue_live_write(action="verify")` 启动独立 UE 进程重载校验；日常开发默认使用 `resident` 常驻校验以节省重启耗时。

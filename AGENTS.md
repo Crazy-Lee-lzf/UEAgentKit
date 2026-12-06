@@ -17,7 +17,7 @@
 ## 2. 项目基线
 
 - 产品：UE Agent Kit，面向 **Agent + UE 完整日常开发闭环**（资产/蓝图/代码/配置/Project Memory；PIE 当前保持只读诊断）。
-- 引擎：当前验证基线 **Unreal Engine 5.6 / Windows x64**，源码保持 **UE 5.7 向前兼容**（未在 5.7 实测前不得宣称 5.7 已验收）。
+- 引擎：当前验证基线 **Unreal Engine 5.6 / 5.7（已于 UE 5.6.1 与 UE 5.7.4 / Windows x64 构建与自动化测试通过）**；改动 C++ 时需保持双引擎兼容（不可并行运行多个 UAT 构建）。
 - 写入主路径：**Live Editor 单轨写入**；离线 Commandlet 仅保留只读导出/建索引，不再新增离线写盘路径。
 - Python：3.11–3.14。
 - 版本号以 `pyproject.toml` 与 `Plugin/UEAgentKit/UEAgentKit.uplugin` 为准，两处必须一致；
@@ -71,7 +71,7 @@
 - 文本文件 UTF-8 **无 BOM** + **CRLF**，以 `.gitattributes` 为准。
 - `git diff --check` 通过。
 - Ruff 与相关 Python 测试通过。
-- 改动 C++ 时执行 UE 5.6 Direct Build。
+- 改动 C++ 时执行 UE 5.6 / 5.7 构建与对应 Automation Tests 验证。
 - 改动 Live Editor 行为时执行对应真实 UE 冒烟。
 - 不提交 `Output/`、`Build/`、`Backups/`、`.data/`、日志、缓存、本地配置或测试资产。
 

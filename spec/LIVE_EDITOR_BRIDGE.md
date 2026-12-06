@@ -1,7 +1,7 @@
 # UEAgentKit Live Editor Bridge 1.0 契约
 
 > **摘要**
-> 1. **双模块插件边界**：Bridge 运行时位于 `UEAgentKitEditor`（生产编辑模块），与纯原生测试模块 `UEAgentKitEditorTests` 解耦；当前已验证基线为 **UE 5.6 / Windows x64**，源码保持 **UE 5.7 向前兼容**（尚未在 5.7 实测）。
+> 1. **双模块插件边界**：Bridge 运行时位于 `UEAgentKitEditor`（生产编辑模块），与纯原生测试模块 `UEAgentKitEditorTests` 解耦；当前已验证基线为 **UE 5.6 / 5.7（已于 UE 5.6.1 与 UE 5.7.4 / Windows x64 构建与自动化测试通过）**。
 > 2. **固定端口发现与强工程握手**：插件启动时写 `<ProjectDir>/Saved/UEAgentKit/EditorBridge.json`，Python 客户端在每次调用前校验协议版本、`projectName`、`projectPathHash`（`sha1:`）与超时边界（默认 2s）。
 > 3. **单轨写入核心 RPC**：支持 `editor.inspectAssetLive`（覆盖 Blueprint / DataTable / DataAsset / MaterialInstanceConstant）、原子事务写入、`editor.saveAuthorizedAsset`、只读 PIE 诊断与受双门禁保护的实验性 Graph/Layout 接口。
 
@@ -12,7 +12,7 @@
 - **插件描述**：[`Plugin/UEAgentKit/UEAgentKit.uplugin`](../Plugin/UEAgentKit/UEAgentKit.uplugin)
   - `UEAgentKitEditor`：运行期 Editor 模块（Live Bridge 服务、只读观察、PIE 只读诊断、资产/蓝图/DataTable/材质/Niagara 编辑与只读导出 Commandlet）。
   - `UEAgentKitEditorTests`：纯 C++ Automation Tests 模块，不承载生产业务链路。
-- **平台口径**：已验证 **UE 5.6 / Win64**；源码对 **UE 5.7** 保持向前兼容编译设计，未在 UE 5.7 实测前不得宣称 5.7 已验收。
+- **平台口径**：已验证 **UE 5.6 / 5.7（UE 5.6.1 与 UE 5.7.4 / Win64）**；改动 C++ 时需保持 UE 5.6 与 UE 5.7 双引擎兼容编译。
 - **离线写盘已移除**：不存在 `AssetPatchCommandlet` 或 `BlueprintPatchCommandlet`；实时写入一律通过本 Bridge 在运行中的 Editor 主线程 `FScopedTransaction` 内完成。
 
 ---

@@ -1,6 +1,6 @@
 # UE Agent Kit Roadmap
 
-> **TL;DR**: UE Agent Kit has completed its consolidation from heavy offline patching commandlets into a **Live Editor single-track write architecture + R0–R3 risk tiers + real-time Project Memory v8**. The next focus is real-Editor closed-loop verification (including first real UE 5.7 testing), not adding disconnected meta-tools.
+> **TL;DR**: UE Agent Kit has completed its **Live Editor single-track write + R0–R3 risk tiers + Project Memory v8** consolidation and landed **Blueprint Structural Editing (B1–B4)**, **World Partition / Level / HLOD workflows (P0+P1)**, and **dual-engine UE 5.6.1 / 5.7.4 verification** on `0.11.0-preview`. Next up: Phase P2/P3 declarative test-scene & runtime streaming/benchmark workflows and the `0.11.0` release cut.
 
 Current version: **0.10.0** (`pyproject.toml` and `Plugin/UEAgentKit/UEAgentKit.uplugin` aligned; see [0.10.0 Release Notes](RELEASE_0.10.0_EN.md)).
 
@@ -24,7 +24,7 @@ Current version: **0.10.0** (`pyproject.toml` and `Plugin/UEAgentKit/UEAgentKit.
 |---|---|---|
 | **0.4–0.9.0 Baseline** | Released | Read-only asset/C++/reflection indexing, Live Editor Bridge, read-only PIE, DataTable/Material/Niagara writes, advisory P4, experimental atomic Blueprint patch |
 | **0.10.0 Consolidation** | Current Release | Removed offline write Commandlets and specialized animation families; split plugin into `UEAgentKitEditor` + `UEAgentKitEditorTests`; consolidated MCP surface to 67 exposed tools / 10 facades; R0–R3 risk tiers & `--mode dev/read/live/ci`; `policyMode: "directory"`; Project Memory v8 real-time recall & multi-asset `LiveAssetOverlay`; `ue-agent doctor` |
-| **0.11 Blueprint Structural Editing (In Progress)** | In Progress | **Blueprint structural editing Phases B1–B4 implemented** (continuous multi-turn dirty-package patching, high-frequency K2 nodes/events/full variable types & containers, functions & local variables, Actor SCS component tree & Blueprint interfaces behind unified `[UEAgentKit] BlueprintStructuralEdit=True` gate and `ue_blueprint_edit` facade); next: full live UE 5.6 interactive smoke testing and native UE 5.7 verification |
+| **0.11 Blueprint Structural & World/HLOD (Preview)** | Preview (`0.11.0-preview`) | **Blueprint structural editing Phases B1–B4** (continuous multi-turn dirty-package patching, high-frequency K2 nodes/events/full variable types & containers, functions & local variables, Actor SCS component tree & Blueprint interfaces behind `[UEAgentKit] BlueprintStructuralEdit=True`) and **World Partition / Level / HLOD Phases P0+P1** (`ue_world`, `ue_world_edit`, `analyze_hlod`, standalone Commandlet runner `scripts/hlod_build.py` behind `[UEAgentKit] WorldStructuralEdit=True`) are implemented and verified across **both UE 5.6.1 and UE 5.7.4 builds/Automation Tests plus real UE 5.7.4 WP/multi-tier HLOD/PIE streaming runs**; next: Phase P2/P3 (declarative test scenes & runtime streaming/benchmark capture) and `0.11.0` release cut |
 
 ---
 

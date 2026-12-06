@@ -91,7 +91,7 @@ scripts\RunMcp.cmd -Mode dev -ProjectPath "<PROJECT_ROOT>\ProjectName.uproject" 
 | **PIE Runtime Inspector (Read-Only)** | Consolidated `ue_pie`: Server/Client worlds, paged actor queries, components/Transform/NetRole, and reflected `UPROPERTY` inspection with declaring-class provenance and explicit hop-by-hop reference traversal |
 | **Bounded Live Single-Track Writes** | Blueprint defaults / component properties / pin defaults, DataAsset scalar/reference/structured properties (including `/Game/..._C`), DataTable row CRUD, Material Instance parameters, Niagara Local inputs, and multi-asset atomic batches |
 | **World Partition & HLOD (0.11.0-preview)** | `ue_world` read-only inspection (maps, WP grids/cells, unloaded OFPA actors, DataLayers, LevelInstances, multi-tier HLOD coverage & empty-shell/stale-ref/cross-cell diagnostics); `ue_world_edit` transactional map/actor/component/DataLayer/LevelInstance/WP/multi-tier HLODLayer edits with explicit `save_map`; standalone `scripts/hlod_build.py` Commandlet queue runner with host/process RAM gates & checkpoints |
-| **Experimental Blueprint Graph Edits** | Default-off (dual MCP + INI opt-in): 7 atomic cross-writer operations (`createNode`, `connect`, `disconnect`, `setPinDefault`, `createVariable`, `rewirePin`, `removeNode`), Action Registry node creation, and bounded graph layout Apply |
+| **Blueprint Structural Editing (0.11.0-preview)** | Unified project INI gate `[UEAgentKit] BlueprintStructuralEdit=True` (enabled by default in `--mode dev`, backward-compatible with legacy experimental flags): continuous multi-turn dirty-package graph patching, high-frequency K2 nodes/events/full variable types & containers, functions & local variables, Actor SCS component tree & Blueprint interfaces via `ue_blueprint_edit`, plus bounded graph layout Apply |
 | **Project Memory v8** | Lean SQLite real-time memory with zero vector/mount overhead: 300ms bounded recall in `ue_get_task_context`, read-only piggyback `memoryHints`, business `aliases`, C++ `Source/...` revision anchors, `ue-agent memory maintain`, and local Knowledge Web UI |
 | **Perforce Advisory Helpers (Opt-In)** | Read-only status/CL/lock inspection, exact `p4 edit`, changelist preparation, and bounded plain-text `resolve -am` (never executes `submit`, `revert`, `delete`, or binary resolves) |
 
@@ -99,14 +99,14 @@ scripts\RunMcp.cmd -Mode dev -ProjectPath "<PROJECT_ROOT>\ProjectName.uproject" 
 
 ## Safety Model: R0–R3 Risk Tiers & Non-Negotiable Invariants
 
-All **67 exposed MCP tools** (including 10 domain facades replacing 52 legacy per-verb names) declare their `riskTier` in `ue_get_capabilities`:
+All **69 exposed MCP tools** (including 12 domain facades: 10 replacing 52 legacy per-verb names plus `ue_world` / `ue_world_edit`) declare their `riskTier` in `ue_get_capabilities`:
 
 | Risk Tier | Count | Scope | Runtime Guardrails |
 |---|---:|---|---|
-| **R0 (Read-Only / Diagnostics)** | 50 | Search, impact, PIE, live inspection, compile, validation, `ue_memory` | Bounded pagination, never modifies project files (only `ue_memory(action="get")` records usage hits in the memory DB) |
+| **R0 (Read-Only / Diagnostics)** | 51 | Search, impact, PIE, `ue_world`, live inspection, compile, validation, `ue_memory` | Bounded pagination, never modifies project files (only `ue_memory(action="get")` records usage hits in the memory DB) |
 | **R1 (Single-Asset In-Memory / Memory Write)** | 4 | `ue_set_property`, `ue_asset_property`, `ue_set_niagara_module_input`, `ue_memory_write` | Write opt-in + `WritePolicy` (`directory` / `strict`) scope + atomic `FScopedTransaction` Undo, **never auto-saved** |
 | **R2 (Structural / Batch / Snapshot)** | 5 | `ue_datatable`, `ue_live_write`, `ue_patch`, experimental graph/layout Apply | Bounded Operations + batch recovery or dual experimental gates, **never auto-saved** |
-| **R3 (Explicit Save / SC Prep)** | 8 | `ue_save_asset`, `ue_blueprint_edit`, `ue_change_set`, experimental Save, `ue_source_control_prepare_*` / `resolve_text` | One-time receipt + exact confirmation phrase + backup recovery point + post-save overlay refresh & targeted memory invalidation |
+| **R3 (Explicit Save / Structural Edit / SC Prep)** | 9 | `ue_save_asset`, `ue_blueprint_edit`, `ue_world_edit`, `ue_change_set`, experimental Save, `ue_source_control_prepare_*` / `resolve_text` | One-time receipt + exact confirmation phrase + backup recovery point + post-save overlay refresh & targeted memory invalidation |
 
 **Permanent non-goals**:
 - No arbitrary UObject reflection invocation and no arbitrary Python / Shell / UE Console execution;

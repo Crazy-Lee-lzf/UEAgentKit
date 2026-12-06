@@ -1,6 +1,6 @@
 # UE Agent Kit 路线图
 
-> **TL;DR**：UE Agent Kit 已完成从“离线重型 Commandlet 修补”向 **Live Editor 单轨写入 + R0–R3 风险分级 + Project Memory v8 实时记忆** 的架构整合。下一步重点是完善真机 UE 闭环验证（含 UE 5.7 实测），而非堆砌零散外部工具。
+> **TL;DR**：UE Agent Kit 已完成 **Live Editor 单轨写入 + R0–R3 风险分级 + Project Memory v8** 整合，并在 `0.11.0-preview` 落地了 **蓝图结构编辑 B1–B4**、**World Partition / 关卡 / HLOD 全链路（P0+P1）** 与 **UE 5.6.1 / 5.7.4 双引擎验证**。下一步重点是 Phase P2/P3 自动化场景与流送/性能评测闭环，随后统一收口发布 `0.11.0`。
 
 当前版本 **0.10.0**（版本基线以 `pyproject.toml` 与 `Plugin/UEAgentKit/UEAgentKit.uplugin` 为准；详见 [0.10.0 发布说明](RELEASE_0.10.0.md)）。
 
@@ -26,7 +26,7 @@ AI-Native UE 开发环境围绕三类**正交且互补的事实源**运转：
 |---|---|---|
 | **0.4–0.9.0 基线** | 已发布 | 离线只读索引（Blueprint/Asset/C++/Reflection）、Live Editor Bridge、PIE 只读、DataTable/Material/Niagara、P4 协助与原子 GraphPatch 原型 |
 | **0.10.0 架构整合** | 当前发布 | 移除离线写盘 Commandlet 与专用动画族；双模块插件（`UEAgentKitEditor` + `UEAgentKitEditorTests`）；工具面整合为 67 个工具 / 10 个聚合 Facade；R0–R3 风险分级与 `--mode dev/read/live/ci`；`policyMode: "directory"`；Project Memory v8 实时召回与多资产 `LiveAssetOverlay`；`ue-agent doctor` |
-| **0.11 蓝图结构编辑（开发中）** | 开发中 | **蓝图结构深度编辑 B1–B4 已落地**（多轮脏包编辑、高频 K2 节点/事件/全类型与容器变量、函数与局部变量、Actor SCS 组件树与蓝图接口，统一 `[UEAgentKit] BlueprintStructuralEdit=True` 门禁与 `ue_blueprint_edit` Facade）；后续推进 UE 5.6 完整真机闭环复验与 UE 5.7 原生实测认证 |
+| **0.11 蓝图结构编辑与 World/HLOD（预览分支）** | 预览中（`0.11.0-preview`） | **蓝图结构编辑 B1–B4**（多轮脏包编辑、高频 K2 节点/事件/全类型与容器变量、函数与局部变量、Actor SCS 组件树与蓝图接口，统一 `[UEAgentKit] BlueprintStructuralEdit=True` 门禁）与 **World Partition / 关卡 / HLOD P0+P1**（`ue_world`、`ue_world_edit`、`analyze_hlod`、独立 Commandlet 编排 CLI `scripts/hlod_build.py`，统一 `[UEAgentKit] WorldStructuralEdit=True` 门禁）均已落地，并完成 **UE 5.6.1 与 UE 5.7.4 双引擎构建及自动化测试 + UE 5.7.4 真机 WP/多级 HLOD/PIE 流送实测**；后续推进 Phase P2/P3（声明式测试场景与运行期流送/性能采集）并准备 `0.11.0` 发版 |
 
 ---
 

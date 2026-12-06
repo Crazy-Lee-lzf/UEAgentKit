@@ -1,7 +1,7 @@
 # 构建、导出与运行手册
 
 > **TL;DR（三句话看懂）**
-> 1. **双模块编译**：`BuildPluginDirect.cmd` 会为目标 UE 5.6 工程编译出 `UEAgentKitEditor`（生产运行）与 `UEAgentKitEditorTests`（自动化测试）两枚 DLL；C++ 源码同时保持 UE 5.7 向前兼容（未在 5.7 实测）。
+> 1. **双模块编译**：`BuildPluginDirect.cmd` 会为目标 UE 5.6 / 5.7 工程编译出 `UEAgentKitEditor`（生产运行）与 `UEAgentKitEditorTests`（自动化测试）两枚 DLL（已在 UE 5.6.1 与 UE 5.7.4 / Windows x64 实测通过）。
 > 2. **三件套命令**：`setup_python.cmd -WithMcp` 装 Python 环境、`ue-agent.py doctor` 做 7 项只读体检、`RunMcp.cmd -Mode dev` 或 `ue-agent-mcp.py --mode ...` 启动服务。
 > 3. **离线只读分离**：离线 Commandlet 仅保留只读导出（`AssetCatalogExport` / `BlueprintContextExport` / `ReflectionExport`）；旧的离线写盘脚本 `RunPatch.*` / `RunRollback.*` 已全部移除。
 
@@ -14,7 +14,7 @@
 | 组件 | 当前要求 / 基线 | 说明 |
 |---|---|---|
 | **操作系统** | Windows x64 | 脚本与插件均在 Win64 下验证 |
-| **Unreal Engine** | **UE 5.6（已验证基线）** | 源码保持 **UE 5.7 向前兼容**，尚未在 5.7 实测验收 |
+| **Unreal Engine** | **UE 5.6 / 5.7（已验证基线）** | 已在 **UE 5.6.1** 与 **UE 5.7.4** / Windows x64 完成构建与自动化测试 |
 | **Python** | **3.11 – 3.14** | 需支持 SQLite FTS5；使用 `scripts\setup_python.cmd -WithMcp` 初始化 `.venv` |
 | **构建工具链** | Visual Studio 2022 + MSVC | 仅编译插件 C++ 时需要；纯查询索引可脱离 VS |
 
@@ -33,7 +33,7 @@ scripts\setup_python.cmd -WithMcp
 Direct Build 仅编译 `UEAgentKit` 插件自身的两个 Editor 模块，不触发全量引擎重编：
 
 ```powershell
-scripts\BuildPluginDirect.cmd -EngineRoot "<UE_5.6>"
+scripts\BuildPluginDirect.cmd -EngineRoot "<UE_5.6_OR_5.7>"
 ```
 
 预期产物位于插件输出目录下：
@@ -145,6 +145,7 @@ scripts\RunMcp.cmd -Mode dev -ProjectPath "<PROJECT_ROOT>\ProjectName.uproject" 
 | `ue-agent memory maintain [--index-database <db>] [--archive-task-days 30] [--dry-run]` | 归档陈旧任务记录、按需校对修订并输出记忆健康指标 |
 | `ue-agent knowledge-view [--database <db>] [--memory-database <mdb>]` | 启动本地只读 Knowledge Web UI（仅监听 `127.0.0.1`） |
 | `ue-agent source-control status <paths...>` | 只读查看 Perforce 状态（最多 16 条精确路径） |
+| `py -3.12 scripts\hlod_build.py --engine-root <UE> --project <uproject> --maps <map...>` | 独立编排离线 `WorldPartitionBuilderCommandlet` HLOD 构建（支持多图队列、按层构建、断点续跑、内存门禁与 5 阶段日志解析，永传 `-SkipSubmit -nop4`） |
 
 ---
 

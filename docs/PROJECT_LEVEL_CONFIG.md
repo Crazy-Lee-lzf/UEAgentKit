@@ -99,8 +99,8 @@
 | 能力 | 工程 INI（`[UEAgentKit]`） | MCP Server 启动开关 | 说明 |
 |---|---|---|---|
 | **独立验证/刷新索引子进程** | `SubprocessWorkflow=True` | `--enable-subprocess-workflow` | 仅当需要 `verification_mode="immediate"` 或 `ue_patch(action="refresh_index")` 拉起 `UnrealEditor-Cmd.exe` 时开启；日常 `resident` Save 不需要 |
-| **实验性蓝图图原子修改** | `ExperimentalGraphPatchEdit=True` | `--enable-experimental-graphpatch-edit` | 解锁 `createNode`、`connect`、`disconnect`、`rewirePin`、`removeNode` 等实验工具 |
-| **Action Registry 节点生成** | `ExperimentalNodeSpawn=True` | `--enable-experimental-node-spawn` | 允许 `createNode` 按 `actionId` 创建任意 Action 节点（依赖 GraphPatchEdit） |
+| **蓝图结构编辑（统一开关，0.11.0-preview）** | `BlueprintStructuralEdit=True` | `--mode dev` 默认启用（或 `--enable-experimental-graphpatch-edit --enable-experimental-node-spawn`） | 统一解锁 `ue_blueprint_edit` 的原子图 Patch（含 Action Registry 节点、事件、变量）、函数/局部变量、SCS 组件树与蓝图接口（向后兼容旧 `ExperimentalGraphPatchEdit` / `ExperimentalNodeSpawn`） |
+| **地图 / World Partition / HLOD 结构编辑（0.11.0-preview）** | `WorldStructuralEdit=True` | `--mode dev` 或 `--enable-write-tools --enable-live-editor`（`save_map` 另需 `--enable-commit-tools`） | 解锁 `ue_world_edit`（WorldSettings、WP、LevelInstance、DataLayer、HLODLayer、地图生命周期、Actor/Component 批量编辑与显式 `save_map`）；只读巡检 `ue_world` 无需此开关 |
 | **实验性蓝图自动布局落盘** | `ExperimentalGraphLayoutApply=True` | `--enable-experimental-graph-layout-apply` | 允许将 `LayoutPlan` 坐标写回活跃蓝图编辑器并保存 |
 
 `Config/DefaultEngine.ini` 配置示例（仅在需要开启的测试或开发工程中配置）：
@@ -108,8 +108,8 @@
 ```ini
 [UEAgentKit]
 SubprocessWorkflow=False
-ExperimentalGraphPatchEdit=False
-ExperimentalNodeSpawn=False
+BlueprintStructuralEdit=False
+WorldStructuralEdit=False
 ExperimentalGraphLayoutApply=False
 ```
 

@@ -13,8 +13,8 @@
 | [AI Agent 快速上手（中文）](AGENT_QUICKSTART.md) | 接入 Claude / Codex / Cursor / Antigravity | `--mode dev` 一键启动、`ue-agent doctor` 体检与首个修改闭环 |
 | [Agent Quickstart (EN)](AGENT_QUICKSTART_EN.md) | 英文使用者 / MCP 集成 | Client JSON config、`--mode` presets、read -> edit -> verify -> save |
 | [构建、导出与运行手册](BUILD_AND_RUN.md) | 工程配置与引擎构建负责人 | 编译 `UEAgentKitEditor` + `UEAgentKitEditorTests`、只读导出、`ue-agent` CLI |
-| [当前版本能力与状态（中文）](PROJECT_STATUS.md) | 评估功能边界与架构现状 | 0.9.0 基线 + 0.10 整合特性、R0–R3 风险分级、UE 5.6 验证范围 |
-| [Project Status (EN)](PROJECT_STATUS_EN.md) | 英文现状总览 | Live single-track architecture、Memory v8、explicit limits |
+| [当前版本能力与状态（中文）](PROJECT_STATUS.md) | 评估功能边界与架构现状 | 0.10.0 基线 + 0.11.0-preview（蓝图 B1–B4 / World & HLOD P0+P1）、R0–R3 风险分级、UE 5.6 / 5.7 验证范围 |
+| [Project Status (EN)](PROJECT_STATUS_EN.md) | 英文现状总览 | Live single-track architecture、World/HLOD P0+P1、Memory v8、UE 5.6 / 5.7 baseline |
 
 ---
 
@@ -22,7 +22,7 @@
 
 | 文档 | 适合谁 | 核心内容 |
 |---|---|---|
-| [MCP 工具目录（TOOL_CATALOG）](TOOL_CATALOG.md) | Agent Prompt 设计 / 安全审批 | 67 个暴露工具、10 个聚合 Facade、5 档 Profile、R0–R3 矩阵与调用守则 |
+| [MCP 工具目录（TOOL_CATALOG）](TOOL_CATALOG.md) | Agent Prompt 设计 / 安全审批 | 69 个暴露工具、12 个聚合 Facade、5 档 Profile、R0–R3 矩阵与调用守则 |
 | [开发者日常工作流（中文）](DEVELOPER_WORKFLOWS.md) | 游戏逻辑 / 美术 / 程序日常协作 | 蓝图改值与图编辑、DataTable、DataAsset、材质、C++、PIE 与 P4 |
 | [Developer Workflows (EN)](DEVELOPER_WORKFLOWS_EN.md) | 英文日常场景示例 | End-to-end recipes across Blueprint, Data, C++, PIE, and Perforce |
 | [Agent 使用手册（AI_USAGE）](AI_USAGE.md) | 优化 Agent 推理与上下文预算 | `ue_get_task_context`、Read `memoryHints`、`LiveAssetOverlay`、验证证据链 |

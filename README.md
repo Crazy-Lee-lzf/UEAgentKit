@@ -91,7 +91,7 @@ scripts\RunMcp.cmd -Mode dev -ProjectPath "<PROJECT_ROOT>\ProjectName.uproject" 
 | **PIE 运行期诊断（只读）** | 聚合工具 `ue_pie`：查看 Server/Client World、分页检索 Actor、检查组件/Transform/NetRole 与任意反射 `UPROPERTY`（含声明类来源与引用链逐跳查看） |
 | **受控 Live 单轨写入** | 蓝图默认值 / 组件属性 / Pin 默认值、DataAsset 标量/引用/结构化属性（支持 `/Game/..._C`）、DataTable 增删改重命名行、材质实例参数、Niagara Local 输入、多资产批量事务与整批恢复 |
 | **World Partition 与 HLOD（0.11.0-preview）** | `ue_world` 只读巡检（地图、WP 网格/Cell、OFPA 未加载 Actor、DataLayer、LevelInstance、多级 HLOD 覆盖率与空壳/失效引用/跨格合并诊断）；`ue_world_edit` 事务化编辑地图/Actor/组件/DataLayer/LevelInstance/WP/多级 HLODLayer 与显式 `save_map`；独立 CLI `scripts/hlod_build.py` 编排多图/分层 HLOD Commandlet 构建、内存门禁与断点续跑 |
-| **实验性蓝图图结构编辑** | 默认关闭（MCP + INI 双门禁）：支持 7 种原子跨 Writer 操作（`createNode` / `connect` / `disconnect` / `setPinDefault` / `createVariable` / `rewirePin` / `removeNode`）、Action Registry 节点创建与可控布局 Apply |
+| **蓝图结构编辑（0.11.0-preview）** | 统一工程门禁 `[UEAgentKit] BlueprintStructuralEdit=True`（`--mode dev` 默认启用，向后兼容旧实验开关）：通过 `ue_blueprint_edit` 与原子 Patch 支持连续多轮脏包编辑、高频 K2 节点/事件/全类型与容器变量、函数与局部变量、Actor SCS 组件树与蓝图接口，以及可控布局 Apply |
 | **Project Memory v8** | 零向量/零外挂的纯 SQLite 实时记忆：任务上下文 300ms 有界召回、关键 Read 工具随读附带只读 `memoryHints`、中文/业务别名 `aliases`、C++ `Source/...` 修订锚点、`ue-agent memory maintain` 与本地 Knowledge Web UI |
 | **Perforce 协作辅助（opt-in）** | 只读状态/CL/锁检查、精确 `p4 edit`、建 CL、受限纯文本 `resolve -am`（永不代执行 `submit` / `revert` / `delete` 或二进制 resolve） |
 
@@ -99,14 +99,14 @@ scripts\RunMcp.cmd -Mode dev -ProjectPath "<PROJECT_ROOT>\ProjectName.uproject" 
 
 ## 安全模型：R0–R3 风险分级与永久边界
 
-UE Agent Kit 将全部 **67 个对外 MCP 工具**（含 10 个领域聚合 Facade，替代了 52 个旧碎片单动词工具）按 4 级风险声明在 `ue_get_capabilities` 中：
+UE Agent Kit 将全部 **69 个对外 MCP 工具**（含 12 个领域聚合 Facade，其中 10 个替代了 52 个旧碎片单动词工具，另新增 `ue_world` / `ue_world_edit`）按 4 级风险声明在 `ue_get_capabilities` 中：
 
 | 风险级别 | 数量 | 覆盖范围 | 执行期保护 |
 |---|---:|---|---|
-| **R0（只读 / 诊断）** | 50 | 检索、影响面、PIE、Live 状态、编译蓝图、资产校验、`ue_memory` | 有界分页，不修改工程文件（仅 `ue_memory(action="get")` 记录记忆库使用计数） |
+| **R0（只读 / 诊断）** | 51 | 检索、影响面、PIE、`ue_world`、Live 状态、编译蓝图、资产校验、`ue_memory` | 有界分页，不修改工程文件（仅 `ue_memory(action="get")` 记录记忆库使用计数） |
 | **R1（单资产内存改值 / 记忆写入）** | 4 | `ue_set_property`、`ue_asset_property`、`ue_set_niagara_module_input`、`ue_memory_write` | 写开关 + `WritePolicy`（`directory` / `strict`）作用域校验 + 原子 `FScopedTransaction` 可 Undo，**不自动 Save** |
 | **R2（结构变更 / 批量 / 快照）** | 5 | `ue_datatable`、`ue_live_write`、`ue_patch`、实验性图/布局 Apply | 有界领域 Operation + 整批回滚或双实验门禁，**不自动 Save** |
-| **R3（显式 Save / 源控准备）** | 8 | `ue_save_asset`、`ue_blueprint_edit`、`ue_change_set`、实验性 Save、`ue_source_control_prepare_*` / `resolve_text` | 一次性收据 + 精确确认短语 + 单包备份恢复点 + Post-Save Overlay 刷新与精准记忆失效 |
+| **R3（显式 Save / 结构编辑 / 源控准备）** | 9 | `ue_save_asset`、`ue_blueprint_edit`、`ue_world_edit`、`ue_change_set`、实验性 Save、`ue_source_control_prepare_*` / `resolve_text` | 一次性收据 + 精确确认短语 + 单包备份恢复点 + Post-Save Overlay 刷新与精准记忆失效 |
 
 **永久禁止项（绝不为便利放宽）**：
 - 不提供任意 UObject 反射方法调用，不提供任意 Python / Shell / UE Console 执行；
