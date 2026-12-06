@@ -107,10 +107,11 @@ _GUID_RE = re.compile(
 
 
 class WorldToolError(Exception):
-    def __init__(self, code: str, message: str) -> None:
+    def __init__(self, code: str, message: str, *, details: dict[str, Any] | None = None) -> None:
         super().__init__(message)
         self.code = code
         self.message = message
+        self.details: dict[str, Any] = dict(details) if details else {}
 
 
 def _check_game_path(value: Any, label: str, *, allow_empty: bool = False) -> str:
@@ -1121,7 +1122,7 @@ def register_world_read_tools(
     server: Any,
     live_editor_service: Any,
     read_annotations: Any,
-    error_response: Callable[[str, str, dict[str, Any] | None], dict[str, Any]],
+    error_response: Callable[..., dict[str, Any]],
 ) -> None:
     """Register the R0 ``ue_world`` live inspection facade."""
 
@@ -1246,9 +1247,23 @@ def register_world_read_tools(
             )
             return _call_world_rpc(live_editor_service, WORLD_INSPECT_METHOD, params, action=action)
         except WorldToolError as exc:
-            return error_response(exc.code, exc.message, {"action": action})
+            details = dict(exc.details)
+            details.setdefault("action", action)
+            return error_response(
+                WORLD_INSPECT_TOOL_NAME,
+                WorldToolError(exc.code, exc.message, details=details),
+                read_only=True,
+            )
         except LiveEditorError as exc:
-            return error_response(exc.code, str(exc), {"action": action})
+            details = dict(exc.details)
+            details.setdefault("action", action)
+            return error_response(
+                WORLD_INSPECT_TOOL_NAME,
+                LiveEditorError(exc.code, str(exc), details=details),
+                read_only=True,
+            )
+        except (ValueError, TypeError, RuntimeError) as exc:
+            return error_response(WORLD_INSPECT_TOOL_NAME, exc, read_only=True)
 
 
 def register_world_edit_tools(
@@ -1257,7 +1272,7 @@ def register_world_edit_tools(
     live_editor_service: Any,
     workflow_service: Any | None,
     tool_annotations_type: Any,
-    error_response: Callable[[str, str, dict[str, Any] | None], dict[str, Any]],
+    error_response: Callable[..., dict[str, Any]],
 ) -> None:
     """Register the R2/R3 ``ue_world_edit`` facade for World/WP/LevelInstance/HLOD edits & save."""
 
@@ -1522,19 +1537,23 @@ def register_world_edit_tools(
                 if workflow_service is not None and not getattr(
                     getattr(workflow_service, "config", None), "commit_enabled", False
                 ):
-                    return error_response(
+                    raise WorldToolError(
                         "commit-tools-disabled",
                         "Explicit map save requires --enable-commit-tools (or --mode dev).",
-                        {"action": action},
+                        details={"action": action},
                     )
                 if confirmation.strip() != expected_confirmation:
-                    return error_response(
+                    raise WorldToolError(
                         "world-save-confirmation-mismatch",
                         (
                             f"Save confirmation mismatch. Re-run with dry_run=True and pass "
                             f"confirmation='{expected_confirmation}'."
                         ),
-                        {"expectedConfirmation": expected_confirmation, "dirtyPackageCount": len(dirty_pkgs)},
+                        details={
+                            "action": action,
+                            "expectedConfirmation": expected_confirmation,
+                            "dirtyPackageCount": len(dirty_pkgs),
+                        },
                     )
                 apply_params = dict(params)
                 apply_params["dryRun"] = False
@@ -1543,6 +1562,20 @@ def register_world_edit_tools(
             rpc_method = WORLD_PREVIEW_EDIT_METHOD if dry_run else WORLD_APPLY_EDIT_METHOD
             return _call_world_rpc(live_editor_service, rpc_method, params, action=action)
         except WorldToolError as exc:
-            return error_response(exc.code, exc.message, {"action": action})
+            details = dict(exc.details)
+            details.setdefault("action", action)
+            return error_response(
+                WORLD_EDIT_TOOL_NAME,
+                WorldToolError(exc.code, exc.message, details=details),
+                read_only=False,
+            )
         except LiveEditorError as exc:
-            return error_response(exc.code, str(exc), {"action": action})
+            details = dict(exc.details)
+            details.setdefault("action", action)
+            return error_response(
+                WORLD_EDIT_TOOL_NAME,
+                LiveEditorError(exc.code, str(exc), details=details),
+                read_only=False,
+            )
+        except (ValueError, TypeError, RuntimeError) as exc:
+            return error_response(WORLD_EDIT_TOOL_NAME, exc, read_only=False)

@@ -24,7 +24,7 @@ from .agent_workflow import (
     WorkflowError,
 )
 from .workflow_common import subprocess_workflow_enabled_for_project
-from .change_sets import register_change_set_tools
+from .change_sets import ChangeSetError, register_change_set_tools
 from .config import (
     DEFAULT_DATABASE,
     DEFAULT_MEMORY_DATABASE,
@@ -53,10 +53,15 @@ from .mcp_pure_live_tools import (
     PURE_LIVE_READ_TOOL_NAMES,
     register_pure_live_meta_tools,
 )
-from .blueprint_struct_edit import register_blueprint_struct_edit_handlers
+from .blueprint_struct_edit import (
+    BlueprintStructEditError,
+    register_blueprint_struct_edit_handlers,
+)
+from .live_asset_overlay import LiveOverlayError
 from .world_tools import (
     WORLD_EDIT_TOOL_NAME,
     WORLD_INSPECT_TOOL_NAME,
+    WorldToolError,
     register_world_edit_tools,
     register_world_read_tools,
 )
@@ -1501,6 +1506,8 @@ def _suggested_action(code: str) -> str:
         "semantic-diff-evidence-stale": "Refresh or independently verify the exact affected assets before re-running Semantic Diff.",
         "verification-trust-invalid-arguments": "Use the strict R3 request schema with one explicit Change Set and bounded exact inputs.",
         "verification-plan-empty-change-set": "Bind at least one controlled operation to the explicit Change Set before building its Verification Plan.",
+        "commit-tools-disabled": "Restart the MCP server with --enable-commit-tools (or --mode dev) before explicit map save.",
+        "world-save-confirmation-mismatch": "Run ue_world_edit(action='save_map', dry_run=True) first and pass the returned requiredConfirmation phrase unchanged.",
     }
     if code in exact:
         return exact[code]
@@ -1548,6 +1555,15 @@ def _error_response(tool: str, error: Exception, *, read_only: bool) -> dict[str
     elif isinstance(error, PatchError):
         # 0-3.4: a client-side refusal of the atomic patch keeps its exact code
         # instead of collapsing to the generic envelope code.
+        code = error.code
+    elif isinstance(error, WorldToolError):
+        code = error.code
+        details = error.details
+    elif isinstance(error, BlueprintStructEditError):
+        code = error.code
+    elif isinstance(error, ChangeSetError):
+        code = error.code
+    elif isinstance(error, LiveOverlayError):
         code = error.code
     elif isinstance(error, ValueError):
         code = "invalid-arguments"

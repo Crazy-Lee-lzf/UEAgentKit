@@ -13,7 +13,10 @@ SRC_ROOT = ROOT / "src"
 if str(SRC_ROOT) not in sys.path:
     sys.path.insert(0, str(SRC_ROOT))
 
+from ue_agent_kit.change_sets import ChangeSetError  # noqa: E402
 from ue_agent_kit.editor_bridge import LiveEditorError  # noqa: E402
+from ue_agent_kit.live_asset_overlay import LiveOverlayError  # noqa: E402
+from ue_agent_kit.mcp_server import _error_response as mcp_error_response  # noqa: E402
 from ue_agent_kit.tool_registry import (  # noqa: E402
     TOOL_DEFINITIONS_BY_NAME,
     consolidated_tool_names_for_mode,
@@ -70,13 +73,6 @@ class _DummyLiveEditorService:
         return {"ok": True, "method": method, "params": payload}
 
 
-def _dummy_error(code: str, message: str, details: dict[str, Any] | None = None) -> dict[str, Any]:
-    out: dict[str, Any] = {"ok": False, "error": {"code": code, "message": message}}
-    if details:
-        out["error"]["details"] = details
-    return out
-
-
 def _make_annotations(**kwargs: Any) -> dict[str, Any]:
     return dict(kwargs)
 
@@ -99,14 +95,14 @@ class WorldToolsTests(unittest.TestCase):
             server=server,
             live_editor_service=live,
             read_annotations=_make_annotations(readOnlyHint=True),
-            error_response=_dummy_error,
+            error_response=mcp_error_response,
         )
         register_world_edit_tools(
             server=server,
             live_editor_service=live,
             workflow_service=workflow,
             tool_annotations_type=_make_annotations,
-            error_response=_dummy_error,
+            error_response=mcp_error_response,
         )
         return server, live
 
@@ -542,6 +538,101 @@ class WorldToolsTests(unittest.TestCase):
         with self.assertRaises(WorldToolError) as ctx:
             _check_write_policy_path(wf_dict, "/Game/Forbidden/MapA", "map_path")
         self.assertEqual(ctx.exception.code, "world-policy-root-rejected")
+
+    def test_mcp_server_error_envelopes_for_world_and_blueprint_struct_errors(self) -> None:
+        import asyncio
+        import json
+        import tempfile
+
+        from ue_agent_kit.agent_api import IndexQueryService
+        from ue_agent_kit.agent_workflow import PatchWorkflowService
+        from ue_agent_kit.mcp_server import (
+            _apply_mode_preset,
+            _build_live_editor_service,
+            _build_workflow_config,
+            build_parser,
+            create_mcp_server,
+        )
+
+        # Direct _error_response checks for custom ValueError subclasses
+        cs_err = mcp_error_response("ue_change_set", ChangeSetError("change-set-invalid", "bad id"), read_only=False)
+        self.assertEqual(cs_err["error"]["code"], "change-set-invalid")
+        ov_err = mcp_error_response("ue_inspect_asset_live", LiveOverlayError("overlay-stale", "stale"), read_only=True)
+        self.assertEqual(ov_err["error"]["code"], "overlay-stale")
+
+        # Indeterminate-write protection on destructive ue_world_edit timeout
+        server_unit, live_unit = self._setup_tools()
+        live_unit.raise_error = LiveEditorError("live-editor-timeout", "Timed out waiting for bridge.")
+        timeout_resp = server_unit.tools[WORLD_EDIT_TOOL_NAME](
+            action="set_world_settings",
+            properties={"KillZ": -5000},
+        )
+        self.assertFalse(timeout_resp["ok"])
+        self.assertEqual(timeout_resp["tool"], WORLD_EDIT_TOOL_NAME)
+        self.assertFalse(timeout_resp["readOnly"])
+        self.assertEqual(timeout_resp["error"]["code"], "live-editor-timeout")
+        self.assertFalse(timeout_resp["error"]["retryable"])
+        self.assertTrue(timeout_resp["error"]["details"]["indeterminate"])
+        self.assertEqual(timeout_resp["error"]["details"]["action"], "set_world_settings")
+
+        # End-to-end real FastMCP create_mcp_server(--mode dev) error path check
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            uproject = td_path / "WorldErrProj.uproject"
+            uproject.write_text('{"FileVersion": 3}', encoding="utf-8")
+            missing_db = td_path / "missing.sqlite3"
+            args = build_parser().parse_args(
+                ["--mode", "dev", "--project", str(uproject), "--database", str(missing_db)]
+            )
+            inline_policy = _apply_mode_preset(args)
+            wf_cfg = _build_workflow_config(args, inline_policy=inline_policy)
+            live_svc = _build_live_editor_service(args)
+            idx_svc = IndexQueryService(missing_db)
+            wf_svc = PatchWorkflowService(idx_svc, wf_cfg, live_editor_service=live_svc)
+            mcp_server = create_mcp_server(
+                missing_db,
+                workflow_service=wf_svc,
+                live_editor_service=live_svc,
+                experimental_graphpatch_edit=args.enable_experimental_graphpatch_edit,
+                experimental_node_spawn=args.enable_experimental_node_spawn,
+                tool_profile=args.tool_profile,
+            )
+
+            async def _call(tool_name: str, payload: dict[str, Any]) -> dict[str, Any]:
+                res = await mcp_server.call_tool(tool_name, payload)
+                text = res[0][0].text if isinstance(res, tuple) else res[0].text
+                return json.loads(text)
+
+            world_bad_action = asyncio.run(_call(WORLD_INSPECT_TOOL_NAME, {"action": "not_a_real_action"}))
+            self.assertFalse(world_bad_action["ok"])
+            self.assertEqual(world_bad_action["tool"], WORLD_INSPECT_TOOL_NAME)
+            self.assertTrue(world_bad_action["readOnly"])
+            self.assertEqual(world_bad_action["error"]["code"], "world-unsupported-action")
+            self.assertEqual(world_bad_action["error"]["details"]["action"], "not_a_real_action")
+
+            world_offline = asyncio.run(_call(WORLD_INSPECT_TOOL_NAME, {"action": "list_maps"}))
+            self.assertFalse(world_offline["ok"])
+            self.assertEqual(world_offline["error"]["code"], "live-editor-unavailable")
+            self.assertEqual(world_offline["error"]["details"]["action"], "list_maps")
+
+            world_edit_bad = asyncio.run(_call(WORLD_EDIT_TOOL_NAME, {"action": "not_a_real_action"}))
+            self.assertFalse(world_edit_bad["ok"])
+            self.assertEqual(world_edit_bad["tool"], WORLD_EDIT_TOOL_NAME)
+            self.assertFalse(world_edit_bad["readOnly"])
+            self.assertEqual(world_edit_bad["error"]["code"], "world-unsupported-action")
+
+            world_edit_offline = asyncio.run(_call(WORLD_EDIT_TOOL_NAME, {"action": "save_map", "dry_run": True}))
+            self.assertFalse(world_edit_offline["ok"])
+            self.assertEqual(world_edit_offline["error"]["code"], "live-editor-unavailable")
+
+            bp_err = asyncio.run(
+                _call(
+                    "ue_blueprint_edit",
+                    {"action": "create_function", "asset_path": "/Engine/Invalid", "function_name": "Foo"},
+                )
+            )
+            self.assertFalse(bp_err["ok"])
+            self.assertEqual(bp_err["error"]["code"], "blueprint-struct-invalid-asset-path")
 
 
 if __name__ == "__main__":

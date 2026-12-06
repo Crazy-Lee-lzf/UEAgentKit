@@ -890,6 +890,26 @@ class EditorBridgeTests(unittest.TestCase):
             self.service.call_method("editor.status")
         self.assertEqual(context.exception.code, "live-editor-authentication-failed")
 
+    def test_write_message_loops_until_complete_on_partial_raw_socket_writes(self) -> None:
+        class _ChunkedStream:
+            def __init__(self, max_chunk: int) -> None:
+                self.max_chunk = max_chunk
+                self.received = bytearray()
+                self.write_calls = 0
+
+            def write(self, data: bytes) -> int:
+                self.write_calls += 1
+                piece = data[: self.max_chunk]
+                self.received.extend(piece)
+                return len(piece)
+
+        stream = _ChunkedStream(max_chunk=7)
+        payload = {"requestId": "req-1", "method": "editor.world.applyEdit", "params": {"blob": "x" * 100}}
+        LiveEditorBridgeService._write_message(stream, payload)
+        self.assertGreater(stream.write_calls, 10)
+        self.assertTrue(stream.received.endswith(b"\n"))
+        self.assertEqual(json.loads(stream.received.decode("utf-8")), payload)
+
 
 if __name__ == "__main__":
     unittest.main()

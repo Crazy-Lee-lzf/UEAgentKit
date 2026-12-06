@@ -912,7 +912,16 @@ class LiveEditorBridgeService:
     @staticmethod
     def _write_message(stream: Any, payload: dict[str, Any]) -> None:
         encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8") + b"\n"
-        stream.write(encoded)
+        total_written = 0
+        total_bytes = len(encoded)
+        while total_written < total_bytes:
+            chunk = encoded if total_written == 0 else encoded[total_written:]
+            written = stream.write(chunk)
+            if written is None:
+                break
+            if written <= 0:
+                raise BrokenPipeError("The Editor Bridge connection closed while writing a request.")
+            total_written += written
 
     @staticmethod
     def _read_message(stream: Any, expected_request_id: str) -> dict[str, Any]:
